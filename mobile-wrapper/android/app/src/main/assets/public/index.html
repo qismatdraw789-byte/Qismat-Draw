@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B227A" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="QismatDraw" />
+    <link rel="icon" href="/favicon.ico?v=2" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=2" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=2" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png?v=2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
+    <link rel="apple-touch-startup-image" href="/splash-screen.jpg" />
+    <title>QismatDraw — Verified PKR Online Lucky Draws</title>
+    <meta name="description" content="Transparent online prize ticket selling and cryptographically auditable live lucky draw platform in Pakistani Rupees (PKR)." />
+    <meta property="og:site_name" content="QismatDraw" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_PK" />
+    <meta property="og:title" content="QismatDraw — Verified PKR Online Lucky Draws" />
+    <meta property="og:description" content="Transparent online prize ticket selling and cryptographically auditable live lucky draw platform in Pakistani Rupees (PKR)." />
+    <meta property="og:image" content="/og-preview.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="QismatDraw — Verified PKR Online Lucky Draws" />
+    <link rel="image_src" href="/og-preview.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="QismatDraw — Verified PKR Online Lucky Draws" />
+    <meta name="twitter:description" content="Transparent online prize ticket selling and cryptographically auditable live lucky draw platform in Pakistani Rupees (PKR)." />
+    <meta name="twitter:image" content="/og-preview.jpg" />
+    <meta name="twitter:image:alt" content="QismatDraw — Verified PKR Online Lucky Draws" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "QismatDraw — Verified PKR Online Lucky Draws",
+        "applicationCategory": "EntertainmentApplication",
+        "operatingSystem": "All",
+        "description": "Transparent online prize ticket selling and cryptographically auditable live lucky draw platform in Pakistani Rupees (PKR).",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "PKR"
+        }
+      }
+    </script>
+    <link rel="dns-prefetch" href="https://sandbox.api.getsafepay.com" />
+    <link rel="preconnect" href="https://sandbox.api.getsafepay.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        if (typeof globalThis === 'undefined' && typeof window !== 'undefined') {
+          window.globalThis = window;
+        }
+        if (typeof Object.hasOwn !== 'function') {
+          Object.hasOwn = function (obj, prop) {
+            return obj != null && Object.prototype.hasOwnProperty.call(Object(obj), prop);
+          };
+        }
+        if (typeof Object.fromEntries !== 'function') {
+          Object.fromEntries = function (entries) {
+            var res = {};
+            if (!entries) return res;
+            var arr = Array.from ? Array.from(entries) : entries;
+            for (var i = 0; i < arr.length; i++) {
+              if (arr[i] && arr[i].length >= 2) res[arr[i][0]] = arr[i][1];
+            }
+            return res;
+          };
+        }
+        if (typeof String.prototype.replaceAll !== 'function') {
+          String.prototype.replaceAll = function (search, replacement) {
+            if (search instanceof RegExp) {
+              if (!search.global) throw new TypeError('replaceAll called with non-global RegExp');
+              return this.replace(search, replacement);
+            }
+            return this.split(String(search)).join(String(replacement));
+          };
+        }
+        if (typeof Array.prototype.at !== 'function') {
+          Array.prototype.at = function (n) {
+            var len = this.length >>> 0;
+            var k = Math.trunc(Number(n) || 0);
+            if (k < 0) k += len;
+            return k >= 0 && k < len ? this[k] : undefined;
+          };
+        }
+        function showBootFallback(msg) {
+          if (window.__QISMAT_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;background:#04145E;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">' +
+            '<div style="max-width:420px;width:100%;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);border-radius:20px;padding:24px;">' +
+            '<div style="font-size:20px;font-weight:800;margin-bottom:8px;">Qismat<span style="color:#FCD34D;">Draw</span></div>' +
+            '<p style="font-size:13px;color:#CBD5E1;line-height:1.5;margin:0 0 14px;">Unable to start the app on this device view. Please tap Reload below.</p>' +
+            '<pre style="font-size:11px;background:rgba(0,0,0,0.35);padding:10px;border-radius:10px;overflow:auto;text-align:left;color:#FCA5A5;margin:0 0 16px;white-space:pre-wrap;word-break:break-word;">' +
+            String(msg || 'Startup error').replace(/[<>&]/g, '') +
+            '</pre>' +
+            '<button onclick="window.location.reload()" style="background:#FCD34D;color:#0F172A;border:0;border-radius:999px;padding:10px 20px;font-weight:700;font-size:13px;cursor:pointer;">Reload App</button>' +
+            '</div></div>';
+        }
+        window.addEventListener('error', function (ev) {
+          if (!window.__QISMAT_MOUNTED__) {
+            showBootFallback((ev && ev.message) || 'Script load error');
+          }
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (!window.__QISMAT_MOUNTED__) {
+            var reason = ev && ev.reason;
+            showBootFallback(reason && reason.message ? reason.message : String(reason || 'Startup rejection'));
+          }
+        });
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-Cqmt27M3.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DKoXAWKA.css">
+  <link rel="manifest" href="/manifest.webmanifest"></head>
+  <body class="bg-[#FAFAF9] text-zinc-900 antialiased selection:bg-emerald-900 selection:text-white">
+    <div id="root">
+      <div style="min-height:100vh;background:#04145E;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
+        <img src="/pwa-192x192.png?v=2" alt="QismatDraw" style="width:84px;height:84px;border-radius:22px;object-fit:cover;box-shadow:0 16px 40px rgba(0,0,0,0.35);margin-bottom:16px;" />
+        <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;">Qismat<span style="color:#FCD34D;">Draw</span></div>
+        <div style="font-size:12px;color:#C7D2FE;margin-top:6px;">Loading Verified PKR Draws...</div>
+      </div>
+    </div>
+  </body>
+</html>
+

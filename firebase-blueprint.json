@@ -1,0 +1,524 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered participant profile with Pakistani contact and delivery details.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "city": { "type": "string", "maxLength": 60 },
+        "address": { "type": "string", "maxLength": 250 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "referralCode": { "type": "string", "maxLength": 16, "pattern": "^QD[A-Z0-9]{4,12}$" },
+        "qismatPoints": { "type": "number" },
+        "walletBalancePkr": { "type": "number" },
+        "lastWalletPaymentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastGatewayPaymentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastGatewayTopupId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredBy": { "type": "string", "maxLength": 128 },
+        "firstPurchaseRewarded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator lookup document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "Prize": {
+      "title": "Prize",
+      "description": "Lucky draw prize inventory item with PKR pricing and draw scheduling.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 12, "pattern": "^[A-Z0-9]{2,12}$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "imageUrl": { "type": "string", "maxLength": 100000 },
+        "prizeValuePkr": { "type": "number" },
+        "ticketPricePkr": { "type": "number" },
+        "totalTickets": { "type": "number" },
+        "maxTicketsPerUser": { "type": "number" },
+        "soldTickets": { "type": "number" },
+        "pendingTickets": { "type": "number" },
+        "collectedAmountPkr": { "type": "number" },
+        "nextSequenceNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "sold_out", "draw_scheduled", "completed", "cancelled"] },
+        "drawStatus": { "type": "string", "enum": ["pending", "scheduled", "live", "completed"] },
+        "drawScheduledAt": { "type": "string", "maxLength": 64 },
+        "isDisabled": { "type": "boolean", "description": "Whether this prize campaign is disabled manually by admin or automatically after winner announcement." },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "code", "title", "description", "category", "imageUrl",
+        "prizeValuePkr", "ticketPricePkr", "totalTickets", "maxTicketsPerUser",
+        "soldTickets", "pendingTickets", "collectedAmountPkr", "nextSequenceNumber",
+        "status", "drawStatus", "drawScheduledAt", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "TicketLock": {
+      "title": "TicketLock",
+      "description": "Deterministic sequence lock preventing duplicate ticket numbers and overselling.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketNumber": { "type": "string", "maxLength": 40, "pattern": "^QD-[A-Z0-9]+-[0-9]{4,6}$" },
+        "ticketId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prizeId", "ticketNumber", "ticketId", "userId", "createdAt"]
+    },
+    "UserPrizeLimit": {
+      "title": "UserPrizeLimit",
+      "description": "Per-user ticket allocation counter per prize.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "prizeId", "ticketCount", "updatedAt"]
+    },
+    "Ticket": {
+      "title": "Ticket",
+      "description": "Individual lucky draw ticket linked to a prize and payment verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketNumber": { "type": "string", "maxLength": 40, "pattern": "^QD-[A-Z0-9]+-[0-9]{4,6}$" },
+        "sequenceNumber": { "type": "number" },
+        "prizeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeTitle": { "type": "string", "maxLength": 140 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerDisplayName": { "type": "string", "maxLength": 100 },
+        "paymentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pricePkr": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "cancelled", "won"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ticketNumber", "sequenceNumber", "prizeId", "prizeTitle",
+        "userId", "buyerDisplayName", "paymentId", "pricePkr", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "PKR payment submission and server/admin verification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 100 },
+        "userPhone": { "type": "string", "maxLength": 24 },
+        "prizeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeTitle": { "type": "string", "maxLength": 140 },
+        "ticketIds": { "type": "array" },
+        "ticketNumbers": { "type": "array" },
+        "ticketCount": { "type": "number" },
+        "amountPkr": { "type": "number" },
+        "method": { "type": "string", "enum": ["card", "easypaisa", "jazzcash", "bank_transfer", "raast", "wallet", "safepay"] },
+        "billingCountry": { "type": "string", "maxLength": 80 },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "senderAccount": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "receiptNote": { "type": "string", "maxLength": 300 },
+        "receiptHash": { "type": "string", "maxLength": 128 },
+        "safepayOrderId": { "type": "string", "maxLength": 128 },
+        "safepayCheckoutUrl": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["pending", "paid", "failed", "cancelled", "expired", "verified", "rejected"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "userName", "userPhone", "prizeId", "prizeTitle",
+        "ticketIds", "ticketNumbers", "ticketCount", "amountPkr", "method",
+        "transactionId", "senderAccount", "receiptNote", "receiptHash", "status",
+        "verifiedBy", "rejectionReason", "createdAt", "updatedAt"
+      ]
+    },
+    "DrawResult": {
+      "title": "DrawResult",
+      "description": "Permanent, immutable completed lucky draw result and cryptographic audit proof.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeTitle": { "type": "string", "maxLength": 140 },
+        "prizeImageUrl": { "type": "string", "maxLength": 100000 },
+        "prizeValuePkr": { "type": "number" },
+        "ticketPricePkr": { "type": "number" },
+        "totalTickets": { "type": "number" },
+        "eligibleTicketCount": { "type": "number" },
+        "eligibleTicketSample": { "type": "array" },
+        "eligiblePoolSha256": { "type": "string", "maxLength": 128 },
+        "winningTicketId": { "type": "string", "maxLength": 128 },
+        "winningTicketNumber": { "type": "string", "maxLength": 40 },
+        "winningIndex": { "type": "number" },
+        "winnerUserId": { "type": "string", "maxLength": 128 },
+        "winnerDisplayName": { "type": "string", "maxLength": 100 },
+        "drawScheduledAt": { "type": "string", "maxLength": 64 },
+        "executedAt": { "type": "string", "maxLength": 64 },
+        "executedBy": { "type": "string", "maxLength": 128 },
+        "algorithm": { "type": "string", "maxLength": 80 },
+        "serverSeedHash": { "type": "string", "maxLength": 128 },
+        "auditDigest": { "type": "string", "maxLength": 128 },
+        "claimStatus": { "type": "string", "enum": ["unclaimed", "claimed", "claim_submitted", "processing", "dispatched", "delivered"] },
+        "claimNotes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "prizeId", "prizeTitle", "prizeImageUrl", "prizeValuePkr", "ticketPricePkr",
+        "totalTickets", "eligibleTicketCount", "eligibleTicketSample", "eligiblePoolSha256",
+        "winningTicketId", "winningTicketNumber", "winningIndex", "winnerUserId",
+        "winnerDisplayName", "drawScheduledAt", "executedAt", "executedBy",
+        "algorithm", "serverSeedHash", "auditDigest", "claimStatus", "claimNotes",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification for ticket purchases, payment verification, sellouts, and draw winners.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["ticket_pending", "ticket_confirmed", "payment_rejected", "prize_sold_out", "draw_scheduled", "draw_live", "winner_announced", "claim_update", "referral_reward", "password_reset", "wallet_topup_pending", "wallet_credited", "wallet_topup_rejected"] },
+        "prizeId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "message", "type", "prizeId", "read", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative action log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetType": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorEmail", "action", "targetType", "targetId", "details", "createdAt"]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Configurable PKR payment method accounts for Easypaisa, JazzCash, Bank Transfer, and Raast.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bankName": { "type": "string", "maxLength": 100 },
+        "bankAccountTitle": { "type": "string", "maxLength": 100 },
+        "bankAccountNumber": { "type": "string", "maxLength": 60 },
+        "bankIban": { "type": "string", "maxLength": 60 },
+        "easypaisaTitle": { "type": "string", "maxLength": 100 },
+        "easypaisaNumber": { "type": "string", "maxLength": 30 },
+        "jazzcashTitle": { "type": "string", "maxLength": 100 },
+        "jazzcashNumber": { "type": "string", "maxLength": 30 },
+        "raastId": { "type": "string", "maxLength": 60 },
+        "raastTitle": { "type": "string", "maxLength": 100 },
+        "showCard": { "type": "boolean" },
+        "showGooglePay": { "type": "boolean" },
+        "showEasypaisa": { "type": "boolean" },
+        "showJazzcash": { "type": "boolean" },
+        "showBankTransfer": { "type": "boolean" },
+        "showRaast": { "type": "boolean" },
+        "showWallet": { "type": "boolean" },
+        "showSafepay": { "type": "boolean" },
+        "cardSettlementBank": { "type": "string", "maxLength": 100 },
+        "cardSettlementHolder": { "type": "string", "maxLength": 100 },
+        "cardSettlementIban": { "type": "string", "maxLength": 60 },
+        "cardSettlementAccountNo": { "type": "string", "maxLength": 60 },
+        "cardSettlementSwift": { "type": "string", "maxLength": 24 },
+        "prizeCurrencyEnabled": { "type": "boolean" },
+        "prizeCurrencyCode": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "prizeCurrencyCustomRate": { "type": "number" },
+        "showAllCountryCurrencies": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "bankName", "bankAccountTitle", "bankAccountNumber", "bankIban",
+        "easypaisaTitle", "easypaisaNumber", "jazzcashTitle", "jazzcashNumber",
+        "raastId", "raastTitle", "updatedAt"
+      ]
+    },
+    "MaintenanceSettings": {
+      "title": "MaintenanceSettings",
+      "description": "Global application maintenance mode toggle and customer notice managed exclusively by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 4, "maxLength": 500 },
+        "estimatedReturn": { "type": "string", "maxLength": 100 },
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "enabled", "title", "message", "estimatedReturn", "updatedByUid", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Publicly resolvable referral code lookup without exposing user PII.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 16, "pattern": "^QD[A-Z0-9]{4,12}$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerDisplayName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "ownerDisplayName", "createdAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Friend referral tracking record keyed deterministically by referred user UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referrerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredDisplayName": { "type": "string", "maxLength": 100 },
+        "referralCodeUsed": { "type": "string", "maxLength": 16, "pattern": "^QD[A-Z0-9]{4,12}$" },
+        "status": { "type": "string", "enum": ["invited", "rewarded"] },
+        "pointsAwarded": { "type": "number" },
+        "rewardedPaymentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "referrerUid", "referredUid", "referredDisplayName",
+        "referralCodeUsed", "status", "pointsAwarded", "rewardedPaymentId",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "EmailOutbox": {
+      "title": "EmailOutbox",
+      "description": "Transactional email dispatch records queued for Firebase Cloud Functions upon ticket confirmation or draw win.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["ticket_purchase", "draw_winner"] },
+        "functionName": { "type": "string", "maxLength": 80 },
+        "recipientUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientEmail": { "type": "string", "maxLength": 160 },
+        "recipientName": { "type": "string", "maxLength": 100 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "textBody": { "type": "string", "maxLength": 4000 },
+        "htmlBody": { "type": "string", "maxLength": 12000 },
+        "prizeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["queued", "sent", "failed"] },
+        "providerMessageId": { "type": "string", "maxLength": 160 },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "triggeredBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "eventType", "functionName", "recipientUid", "recipientEmail",
+        "recipientName", "subject", "textBody", "htmlBody", "prizeId",
+        "referenceId", "status", "providerMessageId", "errorMessage",
+        "triggeredBy", "createdAt", "updatedAt"
+      ]
+    },
+    "WinnerMedia": {
+      "title": "WinnerMedia",
+      "description": "Customer, winner, and admin uploaded celebration photos and videos for draw winners.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "drawId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "winnerUserId": { "type": "string", "maxLength": 128 },
+        "prizeId": { "type": "string", "maxLength": 128 },
+        "prizeTitle": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "winningTicketNumber": { "type": "string", "maxLength": 40 },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "mediaUrl": { "type": "string", "minLength": 5, "maxLength": 250000 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "caption": { "type": "string", "maxLength": 300 },
+        "uploaderUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploaderName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "uploaderRole": { "type": "string", "enum": ["winner", "customer", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "drawId", "prizeId", "prizeTitle", "winningTicketNumber",
+        "mediaType", "mediaUrl", "mimeType", "caption",
+        "uploaderUid", "uploaderName", "uploaderRole", "createdAt"
+      ]
+    },
+    "WalletTopup": {
+      "title": "WalletTopup",
+      "description": "User wallet deposit/top-up submission awaiting admin verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 100 },
+        "userPhone": { "type": "string", "maxLength": 24 },
+        "amountPkr": { "type": "number" },
+        "method": { "type": "string", "enum": ["card", "easypaisa", "jazzcash", "bank_transfer", "raast"] },
+        "billingCountry": { "type": "string", "maxLength": 80 },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "senderAccount": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "receiptNote": { "type": "string", "maxLength": 300 },
+        "receiptHash": { "type": "string", "maxLength": 128 },
+        "safepayOrderId": { "type": "string", "maxLength": 128 },
+        "safepayCheckoutUrl": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "userName", "userPhone", "amountPkr", "method",
+        "transactionId", "senderAccount", "receiptNote", "receiptHash", "status",
+        "verifiedBy", "rejectionReason", "createdAt", "updatedAt"
+      ]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable wallet balance ledger record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["topup", "ticket_debit", "refund", "admin_credit", "admin_debit"] },
+        "amountPkr": { "type": "number" },
+        "balanceBeforePkr": { "type": "number" },
+        "balanceAfterPkr": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 300 },
+        "actorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "type", "amountPkr", "balanceBeforePkr",
+        "balanceAfterPkr", "referenceId", "description", "actorId", "createdAt"
+      ]
+    },
+    "LoginAlias": {
+      "title": "LoginAlias",
+      "description": "Zero-PII hashed email/mobile login alias storing server-encrypted Firebase Auth email ciphertext.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 67, "maxLength": 67, "pattern": "^(ph|em)_[a-f0-9]{64}$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sealedAuthEmail": { "type": "string", "minLength": 24, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "sealedAuthEmail", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Registered user profiles isolated by ownership and admin access."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role grants managed exclusively by administrators."
+    },
+    "/prizes/{prizeId}": {
+      "schema": { "$ref": "#/entities/Prize" },
+      "description": "Prize catalog, ticket inventory counts, and automatic draw scheduling state."
+    },
+    "/ticketLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/TicketLock" },
+      "description": "Unique sequence locks preventing duplicate ticket numbers."
+    },
+    "/userPrizeLimits/{limitId}": {
+      "schema": { "$ref": "#/entities/UserPrizeLimit" },
+      "description": "Atomic per-user per-prize ticket purchase counters."
+    },
+    "/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/Ticket" },
+      "description": "Issued tickets with pending, confirmed, cancelled, and won statuses."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "PKR payment submissions and verification states."
+    },
+    "/draws/{drawId}": {
+      "schema": { "$ref": "#/entities/DrawResult" },
+      "description": "Permanent, immutable completed draw results and verifiable audit records."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User-scoped notifications for purchases, draw schedules, and wins."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only administrative audit logs."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Configurable PKR payment method receiving details."
+    },
+    "/settings/maintenance": {
+      "schema": { "$ref": "#/entities/MaintenanceSettings" },
+      "description": "Application maintenance mode status and customer-facing message controlled exclusively by administrators."
+    },
+    "/referralCodes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Referral code lookup mapping codes to referrer UIDs without leaking PII."
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "Friend referral records awarding Qismat Points on first verified ticket purchase."
+    },
+    "/emailOutbox/{emailId}": {
+      "schema": { "$ref": "#/entities/EmailOutbox" },
+      "description": "Transactional email queue and Cloud Function delivery audit records for ticket purchases and draw winners."
+    },
+    "/winnerMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/WinnerMedia" },
+      "description": "Winner handover photos (public) and announcement video clips (readable only by the draw winner and administrators)."
+    },
+    "/walletTopups/{topupId}": {
+      "schema": { "$ref": "#/entities/WalletTopup" },
+      "description": "User wallet deposit/top-up requests queued for admin verification."
+    },
+    "/walletTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable ledger of wallet credits, ticket debits, refunds, and admin adjustments."
+    },
+    "/loginAliases/{aliasId}": {
+      "schema": { "$ref": "#/entities/LoginAlias" },
+      "description": "Zero-PII hashed email and mobile sign-in alias records storing server-encrypted auth identifiers."
+    }
+  }
+}

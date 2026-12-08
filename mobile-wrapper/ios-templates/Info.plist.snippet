@@ -1,0 +1,32 @@
+<!-- Add or merge these keys into mobile-wrapper/ios/App/App/Info.plist -->
+
+<key>UIBackgroundModes</key>
+<array>
+  <string>remote-notification</string>
+</array>
+
+<key>NSCameraUsageDescription</key>
+<string>QismatDraw uses your camera only if you choose to upload a winner verification photo.</string>
+
+<key>NSPhotoLibraryUsageDescription</key>
+<string>QismatDraw accesses your photo library when you upload payment receipts or winner verification photos.</string>
+
+<!-- Custom URL Scheme & Google Sign-In Reversed Client ID Support -->
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleTypeRole</key>
+    <string>Editor</string>
+    <key>CFBundleURLName</key>
+    <string>app.qismatdraw.mobile</string>
+    <key>CFBundleURLSchemes</key>
+    <array>
+      <string>qismatdraw</string>
+    </array>
+  </dict>
+</array>
+
+<!-- Enable Universal Links in Xcode Signing & Capabilities -> Associated Domains:
+     applinks:qismatdraw.app
+     webcredentials:qismatdraw.app
+-->

@@ -1,0 +1,27 @@
+// Signed release APK configuration for mobile-wrapper/android/app/build.gradle
+// Supply ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD via CI secrets or local env vars.
+def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: System.getenv("QISMATDRAW_KEYSTORE_PATH")
+def releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: System.getenv("QISMATDRAW_KEYSTORE_PASSWORD")
+def releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("QISMATDRAW_KEY_ALIAS")
+def releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("QISMATDRAW_KEY_PASSWORD")
+def hasReleaseKeystore = releaseKeystorePath && file(releaseKeystorePath).exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+signingConfigs {
+    if (hasReleaseKeystore) {
+        release {
+            storeFile file(releaseKeystorePath)
+            storePassword releaseStorePassword
+            keyAlias releaseKeyAlias
+            keyPassword releaseKeyPassword
+            enableV1Signing true
+            enableV2Signing true
+        }
+    }
+}
+buildTypes {
+    release {
+        signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+        minifyEnabled false
+        proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    }
+}

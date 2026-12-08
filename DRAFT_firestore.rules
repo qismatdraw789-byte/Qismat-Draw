@@ -1,0 +1,1534 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLimitId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLockId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() in ['qismatdraw@gmail.com', 'qismatdraw789@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin();
+    }
+
+    function isValidReferralCodeStr(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^QD[A-Z0-9]{4,12}$');
+    }
+
+    function canOwnerAutoClearPayment() {
+      return isSignedIn()
+        && existing().userId == request.auth.uid
+        && existing().status in ['paid', 'verified', 'failed', 'cancelled', 'expired', 'rejected']
+        && (
+          (
+            isValidId(existing().prizeId)
+            && exists(/databases/$(database)/documents/prizes/$(existing().prizeId))
+            && (
+              get(/databases/$(database)/documents/prizes/$(existing().prizeId)).data.status in ['completed', 'cancelled']
+              || get(/databases/$(database)/documents/prizes/$(existing().prizeId)).data.drawStatus == 'completed'
+            )
+            && get(/databases/$(database)/documents/prizes/$(existing().prizeId)).data.updatedAt is timestamp
+            && get(/databases/$(database)/documents/prizes/$(existing().prizeId)).data.updatedAt + duration.value(7, 'd') <= request.time
+          )
+          || (
+            (
+              !isValidId(existing().prizeId)
+              || !exists(/databases/$(database)/documents/prizes/$(existing().prizeId))
+              || existing().status in ['failed', 'cancelled', 'expired', 'rejected']
+            )
+            && existing().createdAt is timestamp
+            && existing().createdAt + duration.value(7, 'd') <= request.time
+          )
+        );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'phone', 'city', 'address', 'photoURL',
+          'role', 'referralCode', 'qismatPoints', 'walletBalancePkr', 'lastWalletPaymentId', 'lastGatewayPaymentId', 'lastGatewayTopupId', 'referredBy', 'firstPurchaseRewarded',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 60))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 250))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role is string && data.role in ['user', 'admin']
+        && (!('referralCode' in data) || isValidReferralCodeStr(data.referralCode))
+        && (!('qismatPoints' in data) || (data.qismatPoints is number && data.qismatPoints >= 0 && data.qismatPoints <= 10000000))
+        && (!('walletBalancePkr' in data) || (data.walletBalancePkr is number && data.walletBalancePkr >= 0 && data.walletBalancePkr <= 100000000))
+        && (!('lastWalletPaymentId' in data) || (data.lastWalletPaymentId is string && isValidId(data.lastWalletPaymentId)))
+        && (!('lastGatewayPaymentId' in data) || (data.lastGatewayPaymentId is string && isValidId(data.lastGatewayPaymentId)))
+        && (!('lastGatewayTopupId' in data) || (data.lastGatewayTopupId is string && isValidId(data.lastGatewayTopupId)))
+        && (!('referredBy' in data) || (data.referredBy is string && data.referredBy.size() <= 128))
+        && (!('firstPurchaseRewarded' in data) || (data.firstPurchaseRewarded is bool))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isGatewayBackedPaymentData(pData) {
+      return ('safepayOrderId' in pData)
+        && pData.safepayOrderId is string
+        && pData.safepayOrderId.size() >= 6
+        && pData.safepayOrderId.size() <= 128
+        && pData.transactionId is string
+        && pData.transactionId.matches('^(track_|trk_)[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isGatewayBackedTopupData(tData) {
+      return ('safepayOrderId' in tData)
+        && tData.safepayOrderId is string
+        && tData.safepayOrderId.size() >= 6
+        && tData.safepayOrderId.size() <= 128
+        && tData.transactionId is string
+        && tData.transactionId.matches('^(track_|trk_)[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAtomicGatewayWalletCreditById(userId, rawTid) {
+      let tPath = /databases/$(database)/documents/walletTopups/$(rawTid);
+      let tBefore = get(tPath).data;
+      let tAfter = getAfter(tPath).data;
+      let beforeBal = 'walletBalancePkr' in existing() ? existing().walletBalancePkr : 0;
+      return tBefore.userId == userId
+        && tBefore.status == 'pending'
+        && isGatewayBackedTopupData(tBefore)
+        && tAfter.status == 'approved'
+        && tAfter.verifiedBy == 'gateway_auto'
+        && tAfter.updatedAt == request.time
+        && incoming().walletBalancePkr is number
+        && incoming().walletBalancePkr == (beforeBal + tBefore.amountPkr);
+    }
+
+    function isAtomicGatewayWalletCredit(userId) {
+      let rawTid = ('lastGatewayTopupId' in incoming() && incoming().lastGatewayTopupId is string)
+        ? incoming().lastGatewayTopupId
+        : '';
+      return isValidId(rawTid)
+        && (!('lastGatewayTopupId' in existing()) || rawTid != existing().lastGatewayTopupId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalancePkr', 'lastGatewayTopupId', 'updatedAt'])
+        && isAtomicGatewayWalletCreditById(userId, rawTid);
+    }
+
+    function isAtomicGatewayUserPaymentMarkerById(rawPid) {
+      let pAfter = getAfter(/databases/$(database)/documents/payments/$(rawPid)).data;
+      return pAfter.userId == request.auth.uid
+        && pAfter.verifiedBy == 'gateway_auto'
+        && pAfter.updatedAt == request.time
+        && pAfter.method != 'wallet'
+        && (
+          (isGatewayBackedPaymentData(pAfter) && pAfter.status in ['paid', 'verified'])
+          || pAfter.status in ['failed', 'cancelled', 'expired', 'rejected']
+        );
+    }
+
+    function isAtomicGatewayUserPaymentMarker() {
+      let rawPid = ('lastGatewayPaymentId' in incoming() && incoming().lastGatewayPaymentId is string)
+        ? incoming().lastGatewayPaymentId
+        : '';
+      return isValidId(rawPid)
+        && (!('lastGatewayPaymentId' in existing()) || rawPid != existing().lastGatewayPaymentId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastGatewayPaymentId', 'updatedAt'])
+        && isAtomicGatewayUserPaymentMarkerById(rawPid);
+    }
+
+    function isAtomicGatewayPrizeConfirm(prizeId, pid) {
+      let pPath = /databases/$(database)/documents/payments/$(pid);
+      let pBefore = get(pPath).data;
+      let pAfter = getAfter(pPath).data;
+      let rawPending = (existing().pendingTickets >= pBefore.ticketCount)
+        ? (existing().pendingTickets - pBefore.ticketCount)
+        : 0;
+      let maxRemaining = existing().totalTickets - incoming().soldTickets;
+      let expectedPending = rawPending <= maxRemaining ? rawPending : maxRemaining;
+      return pBefore.userId == request.auth.uid
+        && pBefore.prizeId == prizeId
+        && pBefore.status == 'pending'
+        && isGatewayBackedPaymentData(pBefore)
+        && pAfter.status in ['paid', 'verified']
+        && pAfter.verifiedBy == 'gateway_auto'
+        && pAfter.updatedAt == request.time
+        && (incoming().soldTickets - existing().soldTickets) == pBefore.ticketCount
+        && incoming().soldTickets <= existing().totalTickets
+        && incoming().nextSequenceNumber == existing().nextSequenceNumber
+        && incoming().collectedAmountPkr == existing().collectedAmountPkr + pBefore.amountPkr
+        && (
+          (
+            incoming().soldTickets < existing().totalTickets
+            && incoming().status == existing().status
+            && incoming().drawStatus == existing().drawStatus
+            && incoming().pendingTickets == expectedPending
+            && incoming().diff(existing()).affectedKeys().hasOnly(['soldTickets', 'pendingTickets', 'collectedAmountPkr', 'updatedAt'])
+          )
+          || (
+            incoming().soldTickets == existing().totalTickets
+            && incoming().status == 'sold_out'
+            && incoming().drawStatus == 'scheduled'
+            && incoming().pendingTickets == 0
+            && incoming().drawScheduledAt is string
+            && incoming().drawScheduledAt.size() >= 10
+            && incoming().drawScheduledAt.size() <= 64
+            && incoming().diff(existing()).affectedKeys().hasOnly(['soldTickets', 'pendingTickets', 'collectedAmountPkr', 'status', 'drawStatus', 'drawScheduledAt', 'updatedAt'])
+          )
+        );
+    }
+
+    function isAtomicGatewayPrizeRelease(prizeId, pid) {
+      let pPath = /databases/$(database)/documents/payments/$(pid);
+      let pBefore = get(pPath).data;
+      let pAfter = getAfter(pPath).data;
+      let rawPending = (existing().pendingTickets >= pBefore.ticketCount)
+        ? (existing().pendingTickets - pBefore.ticketCount)
+        : 0;
+      let maxRemaining = existing().totalTickets - existing().soldTickets;
+      let expectedPending = rawPending <= maxRemaining ? rawPending : maxRemaining;
+      return pBefore.userId == request.auth.uid
+        && pBefore.prizeId == prizeId
+        && pBefore.status == 'pending'
+        && pBefore.method != 'wallet'
+        && pAfter.status in ['failed', 'cancelled', 'expired', 'rejected']
+        && pAfter.verifiedBy == 'gateway_auto'
+        && pAfter.updatedAt == request.time
+        && incoming().soldTickets == existing().soldTickets
+        && incoming().collectedAmountPkr == existing().collectedAmountPkr
+        && incoming().nextSequenceNumber == existing().nextSequenceNumber
+        && (incoming().pendingTickets == rawPending || incoming().pendingTickets == expectedPending)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['pendingTickets', 'updatedAt']);
+    }
+
+    function isAtomicGatewayPrizeUpdate(prizeId) {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return ('lastGatewayPaymentId' in uAfter)
+        && isValidId(uAfter.lastGatewayPaymentId)
+        && (
+          (incoming().soldTickets > existing().soldTickets && isAtomicGatewayPrizeConfirm(prizeId, uAfter.lastGatewayPaymentId))
+          || (incoming().soldTickets == existing().soldTickets && isAtomicGatewayPrizeRelease(prizeId, uAfter.lastGatewayPaymentId))
+        );
+    }
+
+    function isValidWalletPurchasePaymentAfter(pid, prizeId, soldDelta) {
+      let pAfter = getAfter(/databases/$(database)/documents/payments/$(pid)).data;
+      return pAfter.userId == request.auth.uid
+        && pAfter.prizeId == prizeId
+        && pAfter.method == 'wallet'
+        && pAfter.status in ['paid', 'verified']
+        && pAfter.createdAt == request.time
+        && pAfter.updatedAt == request.time
+        && pAfter.ticketCount == soldDelta;
+    }
+
+    function isValidGatewayDirectPurchasePaymentAfter(pid, prizeId, soldDelta, expectedCost) {
+      let pAfter = getAfter(/databases/$(database)/documents/payments/$(pid)).data;
+      return pAfter.userId == request.auth.uid
+        && pAfter.prizeId == prizeId
+        && pAfter.method != 'wallet'
+        && pAfter.status in ['paid', 'verified']
+        && pAfter.verifiedBy == 'gateway_auto'
+        && pAfter.createdAt == request.time
+        && pAfter.updatedAt == request.time
+        && isGatewayBackedPaymentData(pAfter)
+        && pAfter.ticketCount == soldDelta
+        && pAfter.amountPkr == expectedCost;
+    }
+
+    function isAtomicDirectPrizePurchase(prizeId) {
+      let soldDelta = incoming().soldTickets - existing().soldTickets;
+      let expectedCost = soldDelta * existing().ticketPricePkr;
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let uBefore = get(uPath).data;
+      let uAfter = getAfter(uPath).data;
+      return existing().status == 'active'
+        && (!('isDisabled' in existing()) || existing().isDisabled == false)
+        && soldDelta > 0
+        && incoming().soldTickets <= existing().totalTickets
+        && incoming().pendingTickets >= 0
+        && incoming().pendingTickets <= existing().pendingTickets
+        && (incoming().soldTickets + incoming().pendingTickets) <= existing().totalTickets
+        && incoming().nextSequenceNumber == existing().nextSequenceNumber + soldDelta
+        && incoming().collectedAmountPkr == existing().collectedAmountPkr + expectedCost
+        && (
+          (
+            incoming().soldTickets < existing().totalTickets
+            && incoming().status == 'active'
+            && incoming().drawStatus == existing().drawStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['soldTickets', 'pendingTickets', 'collectedAmountPkr', 'nextSequenceNumber', 'updatedAt'])
+          )
+          || (
+            incoming().soldTickets == existing().totalTickets
+            && incoming().status == 'sold_out'
+            && incoming().drawStatus == 'scheduled'
+            && incoming().pendingTickets == 0
+            && incoming().drawScheduledAt is string
+            && incoming().drawScheduledAt.size() >= 10
+            && incoming().drawScheduledAt.size() <= 64
+            && incoming().diff(existing()).affectedKeys().hasOnly(['soldTickets', 'pendingTickets', 'collectedAmountPkr', 'nextSequenceNumber', 'status', 'drawStatus', 'drawScheduledAt', 'updatedAt'])
+          )
+        )
+        && (
+          (
+            ('walletBalancePkr' in uBefore)
+            && ('walletBalancePkr' in uAfter)
+            && (uBefore.walletBalancePkr - uAfter.walletBalancePkr) == expectedCost
+            && ('lastWalletPaymentId' in uAfter)
+            && isValidId(uAfter.lastWalletPaymentId)
+            && (!('lastWalletPaymentId' in uBefore) || uAfter.lastWalletPaymentId != uBefore.lastWalletPaymentId)
+            && isValidWalletPurchasePaymentAfter(uAfter.lastWalletPaymentId, prizeId, soldDelta)
+          )
+          || (
+            ('lastGatewayPaymentId' in uAfter)
+            && isValidId(uAfter.lastGatewayPaymentId)
+            && (!('lastGatewayPaymentId' in uBefore) || uAfter.lastGatewayPaymentId != uBefore.lastGatewayPaymentId)
+            && isValidGatewayDirectPurchasePaymentAfter(uAfter.lastGatewayPaymentId, prizeId, soldDelta, expectedCost)
+          )
+        );
+    }
+
+    function isAtomicGatewayLimitReleaseById(prizeId, pid) {
+      let pPath = /databases/$(database)/documents/payments/$(pid);
+      let pBefore = get(pPath).data;
+      let pAfter = getAfter(pPath).data;
+      return pBefore.userId == request.auth.uid
+        && pBefore.prizeId == prizeId
+        && pBefore.status == 'pending'
+        && pBefore.method != 'wallet'
+        && pAfter.status in ['failed', 'cancelled', 'expired', 'rejected']
+        && pAfter.verifiedBy == 'gateway_auto'
+        && pAfter.updatedAt == request.time
+        && incoming().ticketCount == (existing().ticketCount >= pBefore.ticketCount ? existing().ticketCount - pBefore.ticketCount : 0);
+    }
+
+    function isAtomicGatewayLimitRelease(prizeId) {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return ('lastGatewayPaymentId' in uAfter)
+        && isValidId(uAfter.lastGatewayPaymentId)
+        && isAtomicGatewayLimitReleaseById(prizeId, uAfter.lastGatewayPaymentId);
+    }
+
+    function isValidTicketCreatePrize(prizeId, pricePkr) {
+      let prize = get(/databases/$(database)/documents/prizes/$(prizeId)).data;
+      return prize.status == 'active'
+        && (!('isDisabled' in prize) || prize.isDisabled == false)
+        && pricePkr == prize.ticketPricePkr;
+    }
+
+    function isAtomicConfirmedTicketCreate() {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let pid = incoming().paymentId;
+      let pAfter = getAfter(/databases/$(database)/documents/payments/$(pid)).data;
+      return incoming().status == 'confirmed'
+        && pAfter.userId == request.auth.uid
+        && pAfter.prizeId == incoming().prizeId
+        && pAfter.status in ['paid', 'verified']
+        && pAfter.createdAt == request.time
+        && pAfter.updatedAt == request.time
+        && incoming().ticketNumber in pAfter.ticketNumbers
+        && (
+          (
+            pAfter.method == 'wallet'
+            && ('lastWalletPaymentId' in uAfter)
+            && uAfter.lastWalletPaymentId == pid
+          )
+          || (
+            pAfter.method != 'wallet'
+            && pAfter.verifiedBy == 'gateway_auto'
+            && isGatewayBackedPaymentData(pAfter)
+            && ('lastGatewayPaymentId' in uAfter)
+            && uAfter.lastGatewayPaymentId == pid
+          )
+        );
+    }
+
+    function isAtomicGatewayTicketUpdate() {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let pid = existing().paymentId;
+      let pAfter = getAfter(/databases/$(database)/documents/payments/$(pid)).data;
+      return existing().userId == request.auth.uid
+        && existing().status == 'pending'
+        && ('lastGatewayPaymentId' in uAfter)
+        && uAfter.lastGatewayPaymentId == pid
+        && pAfter.userId == request.auth.uid
+        && pAfter.verifiedBy == 'gateway_auto'
+        && pAfter.updatedAt == request.time
+        && (
+          (incoming().status == 'confirmed' && pAfter.status in ['paid', 'verified'])
+          || (incoming().status == 'cancelled' && pAfter.status in ['failed', 'cancelled', 'expired', 'rejected'])
+        );
+    }
+
+    function isAtomicGatewayTicketDelete() {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let pid = existing().paymentId;
+      let pAfter = getAfter(/databases/$(database)/documents/payments/$(pid)).data;
+      return existing().status == 'pending'
+        && ('lastGatewayPaymentId' in uAfter)
+        && uAfter.lastGatewayPaymentId == pid
+        && pAfter.userId == request.auth.uid
+        && pAfter.verifiedBy == 'gateway_auto'
+        && pAfter.updatedAt == request.time
+        && pAfter.status in ['failed', 'cancelled', 'expired', 'rejected'];
+    }
+
+    function isValidPaymentCreatePrize(prizeId, ticketCount, amountPkr) {
+      let prize = get(/databases/$(database)/documents/prizes/$(prizeId)).data;
+      return (!('isDisabled' in prize) || prize.isDisabled == false)
+        && amountPkr == ticketCount * prize.ticketPricePkr;
+    }
+
+    function isAtomicWalletPaymentCreate(paymentId) {
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let uBefore = get(uPath).data;
+      let uAfter = getAfter(uPath).data;
+      return incoming().method == 'wallet'
+        && incoming().status in ['paid', 'verified']
+        && incoming().verifiedBy == 'wallet_auto'
+        && ('walletBalancePkr' in uBefore)
+        && ('walletBalancePkr' in uAfter)
+        && ('lastWalletPaymentId' in uAfter)
+        && uAfter.lastWalletPaymentId == paymentId
+        && (uBefore.walletBalancePkr - uAfter.walletBalancePkr) == incoming().amountPkr;
+    }
+
+    function isAtomicGatewayDirectPaymentCreate(paymentId) {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return incoming().method != 'wallet'
+        && incoming().status in ['paid', 'verified']
+        && incoming().verifiedBy == 'gateway_auto'
+        && incoming().rejectionReason == ''
+        && isGatewayBackedPaymentData(incoming())
+        && ('lastGatewayPaymentId' in uAfter)
+        && uAfter.lastGatewayPaymentId == paymentId;
+    }
+
+    function hasAtomicGatewayPaymentMarker(paymentId) {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return ('lastGatewayPaymentId' in uAfter) && uAfter.lastGatewayPaymentId == paymentId;
+    }
+
+    function hasAtomicGatewayTopupMarker(topupId) {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return ('lastGatewayTopupId' in uAfter) && uAfter.lastGatewayTopupId == topupId;
+    }
+
+    function isAtomicGatewayTopupLedgerCreateById(txId, rawTid) {
+      let tPath = /databases/$(database)/documents/walletTopups/$(rawTid);
+      let tBefore = get(tPath).data;
+      let tAfter = getAfter(tPath).data;
+      return txId == ('wtx_' + rawTid)
+        && tBefore.status == 'pending'
+        && tAfter.status == 'approved'
+        && tAfter.verifiedBy == 'gateway_auto'
+        && tAfter.updatedAt == request.time
+        && incoming().amountPkr == tBefore.amountPkr
+        && incoming().balanceAfterPkr == incoming().balanceBeforePkr + incoming().amountPkr;
+    }
+
+    function isAtomicGatewayTopupLedgerCreate(txId) {
+      let uAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return incoming().userId == request.auth.uid
+        && incoming().actorId == request.auth.uid
+        && incoming().type == 'topup'
+        && ('lastGatewayTopupId' in uAfter)
+        && isValidId(uAfter.lastGatewayTopupId)
+        && isAtomicGatewayTopupLedgerCreateById(txId, uAfter.lastGatewayTopupId);
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPrize(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'title', 'description', 'category', 'imageUrl',
+          'prizeValuePkr', 'ticketPricePkr', 'totalTickets', 'maxTicketsPerUser',
+          'soldTickets', 'pendingTickets', 'collectedAmountPkr', 'nextSequenceNumber',
+          'status', 'drawStatus', 'drawScheduledAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'title', 'description', 'category', 'imageUrl',
+          'prizeValuePkr', 'ticketPricePkr', 'totalTickets', 'maxTicketsPerUser',
+          'soldTickets', 'pendingTickets', 'collectedAmountPkr', 'nextSequenceNumber',
+          'status', 'drawStatus', 'drawScheduledAt', 'isDisabled', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 12 && data.code.matches('^[A-Z0-9]{2,12}$')
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 50
+        && data.imageUrl is string && data.imageUrl.size() <= 100000
+        && data.prizeValuePkr is number && data.prizeValuePkr >= 100
+        && data.ticketPricePkr is number && data.ticketPricePkr >= 10
+        && data.totalTickets is number && data.totalTickets >= 1 && data.totalTickets <= 100000
+        && data.maxTicketsPerUser is number && data.maxTicketsPerUser >= 1 && data.maxTicketsPerUser <= data.totalTickets
+        && data.soldTickets is number && data.soldTickets >= 0 && data.soldTickets <= data.totalTickets
+        && data.pendingTickets is number && data.pendingTickets >= 0 && (data.soldTickets + data.pendingTickets) <= data.totalTickets
+        && data.collectedAmountPkr is number && data.collectedAmountPkr >= 0
+        && data.nextSequenceNumber is number && data.nextSequenceNumber >= 1
+        && data.status is string && data.status in ['active', 'sold_out', 'draw_scheduled', 'completed', 'cancelled']
+        && data.drawStatus is string && data.drawStatus in ['pending', 'scheduled', 'live', 'completed']
+        && data.drawScheduledAt is string && data.drawScheduledAt.size() <= 64
+        && (!('isDisabled' in data) || data.isDisabled is bool)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTicketLock(data) {
+      return data.keys().hasAll(['id', 'prizeId', 'ticketNumber', 'ticketId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'prizeId', 'ticketNumber', 'ticketId', 'userId', 'createdAt'])
+        && isValidLockId(data.id)
+        && isValidId(data.prizeId)
+        && data.ticketNumber is string && data.ticketNumber.size() >= 8 && data.ticketNumber.size() <= 40 && data.ticketNumber.matches('^QD-[A-Z0-9]+-[0-9]{4,6}$')
+        && isValidId(data.ticketId)
+        && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserPrizeLimit(data) {
+      return data.keys().hasAll(['id', 'userId', 'prizeId', 'ticketCount', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'prizeId', 'ticketCount', 'updatedAt'])
+        && isValidLimitId(data.id)
+        && isValidId(data.userId)
+        && isValidId(data.prizeId)
+        && data.ticketCount is number && data.ticketCount >= 0 && data.ticketCount <= 1000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTicket(data) {
+      return data.keys().hasAll([
+          'id', 'ticketNumber', 'sequenceNumber', 'prizeId', 'prizeTitle',
+          'userId', 'buyerDisplayName', 'paymentId', 'pricePkr', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ticketNumber', 'sequenceNumber', 'prizeId', 'prizeTitle',
+          'userId', 'buyerDisplayName', 'paymentId', 'pricePkr', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ticketNumber is string && data.ticketNumber.size() >= 8 && data.ticketNumber.size() <= 40 && data.ticketNumber.matches('^QD-[A-Z0-9]+-[0-9]{4,6}$')
+        && data.sequenceNumber is number && data.sequenceNumber >= 1
+        && isValidId(data.prizeId)
+        && data.prizeTitle is string && data.prizeTitle.size() >= 3 && data.prizeTitle.size() <= 140
+        && isValidId(data.userId)
+        && data.buyerDisplayName is string && data.buyerDisplayName.size() >= 2 && data.buyerDisplayName.size() <= 100
+        && isValidId(data.paymentId)
+        && data.pricePkr is number && data.pricePkr >= 10
+        && data.status is string && data.status in ['pending', 'confirmed', 'cancelled', 'won']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'userPhone', 'prizeId', 'prizeTitle',
+          'ticketIds', 'ticketNumbers', 'ticketCount', 'amountPkr', 'method',
+          'transactionId', 'senderAccount', 'receiptNote', 'receiptHash', 'status',
+          'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userPhone', 'prizeId', 'prizeTitle',
+          'ticketIds', 'ticketNumbers', 'ticketCount', 'amountPkr', 'method',
+          'billingCountry', 'transactionId', 'senderAccount', 'receiptNote', 'receiptHash',
+          'safepayOrderId', 'safepayCheckoutUrl', 'status',
+          'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 100
+        && data.userPhone is string && data.userPhone.size() <= 24
+        && isValidId(data.prizeId)
+        && data.prizeTitle is string && data.prizeTitle.size() >= 3 && data.prizeTitle.size() <= 140
+        && data.ticketIds is list && data.ticketIds.size() >= 1 && data.ticketIds.size() <= 50 && data.ticketIds[0] is string
+        && data.ticketNumbers is list && data.ticketNumbers.size() >= 1 && data.ticketNumbers.size() <= 50 && data.ticketNumbers[0] is string
+        && data.ticketCount is number && data.ticketCount >= 1 && data.ticketCount <= 50
+        && data.amountPkr is number && data.amountPkr >= 10
+        && data.method is string && data.method in ['card', 'easypaisa', 'jazzcash', 'bank_transfer', 'raast', 'wallet', 'safepay']
+        && (!('billingCountry' in data) || (data.billingCountry is string && data.billingCountry.size() <= 80))
+        && data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 80
+        && data.senderAccount is string && data.senderAccount.size() >= 4 && data.senderAccount.size() <= 80
+        && data.receiptNote is string && data.receiptNote.size() <= 300
+        && data.receiptHash is string && data.receiptHash.size() <= 128
+        && (!('safepayOrderId' in data) || (data.safepayOrderId is string && data.safepayOrderId.size() <= 128))
+        && (!('safepayCheckoutUrl' in data) || (data.safepayCheckoutUrl is string && data.safepayCheckoutUrl.size() <= 1200))
+        && data.status is string && data.status in ['pending', 'processing', 'paid', 'failed', 'cancelled', 'expired', 'verified', 'rejected']
+        && data.verifiedBy is string && data.verifiedBy.size() <= 128
+        && data.rejectionReason is string && data.rejectionReason.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDrawResult(data) {
+      return data.keys().hasAll([
+          'id', 'prizeId', 'prizeTitle', 'prizeImageUrl', 'prizeValuePkr', 'ticketPricePkr',
+          'totalTickets', 'eligibleTicketCount', 'eligibleTicketSample', 'eligiblePoolSha256',
+          'winningTicketId', 'winningTicketNumber', 'winningIndex', 'winnerUserId',
+          'winnerDisplayName', 'drawScheduledAt', 'executedAt', 'executedBy',
+          'algorithm', 'serverSeedHash', 'auditDigest', 'claimStatus', 'claimNotes',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'prizeId', 'prizeTitle', 'prizeImageUrl', 'prizeValuePkr', 'ticketPricePkr',
+          'totalTickets', 'eligibleTicketCount', 'eligibleTicketSample', 'eligiblePoolSha256',
+          'winningTicketId', 'winningTicketNumber', 'winningIndex', 'winnerUserId',
+          'winnerDisplayName', 'drawScheduledAt', 'executedAt', 'executedBy',
+          'algorithm', 'serverSeedHash', 'auditDigest', 'claimStatus', 'claimNotes',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.prizeId)
+        && data.prizeTitle is string && data.prizeTitle.size() >= 3 && data.prizeTitle.size() <= 140
+        && data.prizeImageUrl is string && data.prizeImageUrl.size() <= 100000
+        && data.prizeValuePkr is number && data.prizeValuePkr >= 100
+        && data.ticketPricePkr is number && data.ticketPricePkr >= 10
+        && data.totalTickets is number && data.totalTickets >= 1
+        && data.eligibleTicketCount is number && data.eligibleTicketCount >= 1
+        && data.eligibleTicketSample is list && data.eligibleTicketSample.size() >= 1 && data.eligibleTicketSample.size() <= 200 && data.eligibleTicketSample[0] is string
+        && data.eligiblePoolSha256 is string && data.eligiblePoolSha256.size() >= 16 && data.eligiblePoolSha256.size() <= 128
+        && isValidId(data.winningTicketId)
+        && data.winningTicketNumber is string && data.winningTicketNumber.size() >= 8 && data.winningTicketNumber.size() <= 40
+        && data.winningIndex is number && data.winningIndex >= 0
+        && isValidId(data.winnerUserId)
+        && data.winnerDisplayName is string && data.winnerDisplayName.size() >= 2 && data.winnerDisplayName.size() <= 100
+        && data.drawScheduledAt is string && data.drawScheduledAt.size() <= 64
+        && data.executedAt is string && data.executedAt.size() >= 10 && data.executedAt.size() <= 64
+        && isValidId(data.executedBy)
+        && data.algorithm is string && data.algorithm.size() >= 4 && data.algorithm.size() <= 80
+        && data.serverSeedHash is string && data.serverSeedHash.size() >= 16 && data.serverSeedHash.size() <= 128
+        && data.auditDigest is string && data.auditDigest.size() >= 16 && data.auditDigest.size() <= 128
+        && data.claimStatus is string && data.claimStatus in ['unclaimed', 'claimed', 'claim_submitted', 'processing', 'dispatched', 'delivered']
+        && data.claimNotes is string && data.claimNotes.size() <= 500
+        && data.status == 'completed'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'message', 'type', 'prizeId', 'read', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'title', 'message', 'type', 'prizeId', 'read', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 500
+        && data.type is string && data.type in ['ticket_pending', 'ticket_confirmed', 'payment_rejected', 'prize_sold_out', 'draw_scheduled', 'draw_live', 'winner_announced', 'claim_update', 'referral_reward', 'password_reset', 'wallet_topup_pending', 'wallet_credited', 'wallet_topup_rejected']
+        && data.prizeId is string && data.prizeId.size() <= 128
+        && data.read is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorId)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.details is string && data.details.size() >= 2 && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaymentSettings(data) {
+      return data.keys().hasAll([
+          'id', 'bankName', 'bankAccountTitle', 'bankAccountNumber', 'bankIban',
+          'easypaisaTitle', 'easypaisaNumber', 'jazzcashTitle', 'jazzcashNumber',
+          'raastId', 'raastTitle', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'bankName', 'bankAccountTitle', 'bankAccountNumber', 'bankIban',
+          'easypaisaTitle', 'easypaisaNumber', 'jazzcashTitle', 'jazzcashNumber',
+          'raastId', 'raastTitle',
+          'showCard', 'showGooglePay', 'showEasypaisa', 'showJazzcash', 'showBankTransfer', 'showRaast', 'showWallet', 'showSafepay',
+          'cardSettlementBank', 'cardSettlementHolder', 'cardSettlementIban',
+          'cardSettlementAccountNo', 'cardSettlementSwift',
+          'prizeCurrencyEnabled', 'prizeCurrencyCode', 'prizeCurrencyCustomRate', 'showAllCountryCurrencies',
+          'publicShareOrigin',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.bankName is string && data.bankName.size() <= 100
+        && data.bankAccountTitle is string && data.bankAccountTitle.size() <= 100
+        && data.bankAccountNumber is string && data.bankAccountNumber.size() <= 60
+        && data.bankIban is string && data.bankIban.size() <= 60
+        && data.easypaisaTitle is string && data.easypaisaTitle.size() <= 100
+        && data.easypaisaNumber is string && data.easypaisaNumber.size() <= 30
+        && data.jazzcashTitle is string && data.jazzcashTitle.size() <= 100
+        && data.jazzcashNumber is string && data.jazzcashNumber.size() <= 30
+        && data.raastId is string && data.raastId.size() <= 60
+        && data.raastTitle is string && data.raastTitle.size() <= 100
+        && (!('showCard' in data) || data.showCard is bool)
+        && (!('showGooglePay' in data) || data.showGooglePay is bool)
+        && (!('showEasypaisa' in data) || data.showEasypaisa is bool)
+        && (!('showJazzcash' in data) || data.showJazzcash is bool)
+        && (!('showBankTransfer' in data) || data.showBankTransfer is bool)
+        && (!('showRaast' in data) || data.showRaast is bool)
+        && (!('showWallet' in data) || data.showWallet is bool)
+        && (!('showSafepay' in data) || data.showSafepay is bool)
+        && (!('cardSettlementBank' in data) || (data.cardSettlementBank is string && data.cardSettlementBank.size() <= 100))
+        && (!('cardSettlementHolder' in data) || (data.cardSettlementHolder is string && data.cardSettlementHolder.size() <= 100))
+        && (!('cardSettlementIban' in data) || (data.cardSettlementIban is string && data.cardSettlementIban.size() <= 60))
+        && (!('cardSettlementAccountNo' in data) || (data.cardSettlementAccountNo is string && data.cardSettlementAccountNo.size() <= 60))
+        && (!('cardSettlementSwift' in data) || (data.cardSettlementSwift is string && data.cardSettlementSwift.size() <= 24))
+        && (!('prizeCurrencyEnabled' in data) || data.prizeCurrencyEnabled is bool)
+        && (!('prizeCurrencyCode' in data) || (data.prizeCurrencyCode is string && data.prizeCurrencyCode.size() == 3 && data.prizeCurrencyCode.matches('^[A-Z]{3}$')))
+        && (!('prizeCurrencyCustomRate' in data) || (data.prizeCurrencyCustomRate is number && data.prizeCurrencyCustomRate >= 0 && data.prizeCurrencyCustomRate <= 100000))
+        && (!('showAllCountryCurrencies' in data) || data.showAllCountryCurrencies is bool)
+        && (!('publicShareOrigin' in data) || (data.publicShareOrigin is string && data.publicShareOrigin.size() <= 200))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralCodeDoc(data) {
+      return data.keys().hasAll(['code', 'ownerUid', 'ownerDisplayName', 'createdAt'])
+        && data.keys().hasOnly(['code', 'ownerUid', 'ownerDisplayName', 'createdAt'])
+        && isValidReferralCodeStr(data.code)
+        && isValidId(data.ownerUid)
+        && data.ownerDisplayName is string && data.ownerDisplayName.size() >= 2 && data.ownerDisplayName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferral(data) {
+      return data.keys().hasAll([
+          'id', 'referrerUid', 'referredUid', 'referredDisplayName',
+          'referralCodeUsed', 'status', 'pointsAwarded', 'rewardedPaymentId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referrerUid', 'referredUid', 'referredDisplayName',
+          'referralCodeUsed', 'status', 'pointsAwarded', 'rewardedPaymentId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.referrerUid)
+        && isValidId(data.referredUid)
+        && data.referredDisplayName is string && data.referredDisplayName.size() >= 2 && data.referredDisplayName.size() <= 100
+        && isValidReferralCodeStr(data.referralCodeUsed)
+        && data.status is string && data.status in ['invited', 'rewarded']
+        && data.pointsAwarded is number && data.pointsAwarded >= 0 && data.pointsAwarded <= 10000
+        && data.rewardedPaymentId is string && data.rewardedPaymentId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailOutbox(data) {
+      return data.keys().hasAll([
+          'id', 'eventType', 'functionName', 'recipientUid', 'recipientEmail',
+          'recipientName', 'subject', 'textBody', 'htmlBody', 'prizeId',
+          'referenceId', 'status', 'providerMessageId', 'errorMessage',
+          'triggeredBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'eventType', 'functionName', 'recipientUid', 'recipientEmail',
+          'recipientName', 'subject', 'textBody', 'htmlBody', 'prizeId',
+          'referenceId', 'status', 'providerMessageId', 'errorMessage',
+          'triggeredBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.eventType is string && data.eventType in ['ticket_purchase', 'draw_winner']
+        && data.functionName is string && data.functionName.size() >= 3 && data.functionName.size() <= 80
+        && isValidId(data.recipientUid)
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 160
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 100
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 200
+        && data.textBody is string && data.textBody.size() >= 2 && data.textBody.size() <= 4000
+        && data.htmlBody is string && data.htmlBody.size() >= 2 && data.htmlBody.size() <= 12000
+        && isValidId(data.prizeId)
+        && isValidId(data.referenceId)
+        && data.status is string && data.status in ['queued', 'sent', 'failed']
+        && data.providerMessageId is string && data.providerMessageId.size() <= 160
+        && data.errorMessage is string && data.errorMessage.size() <= 500
+        && isValidId(data.triggeredBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWinnerMedia(data) {
+      return data.keys().hasAll([
+          'id', 'drawId', 'prizeId', 'prizeTitle', 'winningTicketNumber',
+          'mediaType', 'mediaUrl', 'mimeType', 'caption',
+          'uploaderUid', 'uploaderName', 'uploaderRole', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'drawId', 'winnerUserId', 'prizeId', 'prizeTitle', 'winningTicketNumber',
+          'mediaType', 'mediaUrl', 'mimeType', 'caption',
+          'uploaderUid', 'uploaderName', 'uploaderRole', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.drawId)
+        && (!('winnerUserId' in data) || (data.winnerUserId is string && data.winnerUserId.size() <= 128 && (data.winnerUserId == '' || isValidId(data.winnerUserId))))
+        && data.prizeId is string && data.prizeId.size() <= 128 && (data.prizeId == '' || isValidId(data.prizeId))
+        && data.prizeTitle is string && data.prizeTitle.size() >= 2 && data.prizeTitle.size() <= 140
+        && data.winningTicketNumber is string && data.winningTicketNumber.size() <= 40
+        && data.mediaType is string && data.mediaType in ['photo', 'video']
+        && data.mediaUrl is string && data.mediaUrl.size() >= 5 && data.mediaUrl.size() <= 250000
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 60
+        && data.caption is string && data.caption.size() <= 300
+        && isValidId(data.uploaderUid)
+        && data.uploaderName is string && data.uploaderName.size() >= 2 && data.uploaderName.size() <= 100
+        && data.uploaderRole is string && data.uploaderRole in ['winner', 'customer', 'admin']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWalletTopup(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'userPhone', 'amountPkr', 'method',
+          'transactionId', 'senderAccount', 'receiptNote', 'receiptHash', 'status',
+          'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userPhone', 'amountPkr', 'method',
+          'billingCountry', 'transactionId', 'senderAccount', 'receiptNote', 'receiptHash',
+          'safepayOrderId', 'safepayCheckoutUrl', 'status',
+          'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 100
+        && data.userPhone is string && data.userPhone.size() <= 24
+        && data.amountPkr is number && data.amountPkr >= 100 && data.amountPkr <= 10000000
+        && data.method is string && data.method in ['card', 'easypaisa', 'jazzcash', 'bank_transfer', 'raast']
+        && (!('billingCountry' in data) || (data.billingCountry is string && data.billingCountry.size() <= 80))
+        && data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 80
+        && data.senderAccount is string && data.senderAccount.size() >= 4 && data.senderAccount.size() <= 80
+        && data.receiptNote is string && data.receiptNote.size() <= 300
+        && data.receiptHash is string && data.receiptHash.size() <= 128
+        && (!('safepayOrderId' in data) || (data.safepayOrderId is string && data.safepayOrderId.size() <= 128))
+        && (!('safepayCheckoutUrl' in data) || (data.safepayCheckoutUrl is string && data.safepayCheckoutUrl.size() <= 1200))
+        && data.status is string && data.status in ['pending', 'approved', 'rejected']
+        && data.verifiedBy is string && data.verifiedBy.size() <= 128
+        && data.rejectionReason is string && data.rejectionReason.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWalletTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'type', 'amountPkr', 'balanceBeforePkr',
+          'balanceAfterPkr', 'referenceId', 'description', 'actorId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'type', 'amountPkr', 'balanceBeforePkr',
+          'balanceAfterPkr', 'referenceId', 'description', 'actorId', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.type is string && data.type in ['topup', 'ticket_debit', 'refund', 'admin_credit', 'admin_debit']
+        && data.amountPkr is number && data.amountPkr >= 1 && data.amountPkr <= 100000000
+        && data.balanceBeforePkr is number && data.balanceBeforePkr >= 0 && data.balanceBeforePkr <= 100000000
+        && data.balanceAfterPkr is number && data.balanceAfterPkr >= 0 && data.balanceAfterPkr <= 100000000
+        && data.referenceId is string && data.referenceId.size() <= 128
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 300
+        && isValidId(data.actorId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLoginAliasId(id) {
+      return id is string && id.size() == 67 && id.matches('^(ph|em)_[a-f0-9]{64}$');
+    }
+
+    function isValidLoginAlias(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'sealedAuthEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'sealedAuthEmail', 'createdAt', 'updatedAt'])
+        && isValidLoginAliasId(data.id)
+        && isValidId(data.ownerUid)
+        && data.sealedAuthEmail is string && data.sealedAuthEmail.size() >= 24 && data.sealedAuthEmail.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (Strict PII Isolation & Referral Point Guards)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().role == 'user'
+        && (!('qismatPoints' in incoming()) || incoming().qismatPoints == 0)
+        && (!('walletBalancePkr' in incoming()) || incoming().walletBalancePkr == 0)
+        && !('lastWalletPaymentId' in incoming())
+        && !('lastGatewayPaymentId' in incoming())
+        && !('lastGatewayTopupId' in incoming())
+        && (!('referredBy' in incoming()) || incoming().referredBy == '')
+        && (!('firstPurchaseRewarded' in incoming()) || incoming().firstPurchaseRewarded == false)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && (!('qismatPoints' in existing())
+              ? (!('qismatPoints' in incoming()) || incoming().qismatPoints == 0)
+              : incoming().qismatPoints == existing().qismatPoints)
+            && (
+              (
+                ('lastGatewayTopupId' in incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalancePkr', 'lastGatewayTopupId', 'updatedAt'])
+                && isAtomicGatewayWalletCredit(userId)
+              )
+              || (
+                (!('lastGatewayTopupId' in existing())
+                  ? !('lastGatewayTopupId' in incoming())
+                  : incoming().lastGatewayTopupId == existing().lastGatewayTopupId)
+                && (!('walletBalancePkr' in existing())
+                  ? (
+                      (!('walletBalancePkr' in incoming()) || incoming().walletBalancePkr == 0)
+                      && !('lastWalletPaymentId' in incoming())
+                    )
+                  : (
+                      (
+                        incoming().walletBalancePkr == existing().walletBalancePkr
+                        && (!('lastWalletPaymentId' in existing())
+                          ? !('lastWalletPaymentId' in incoming())
+                          : incoming().lastWalletPaymentId == existing().lastWalletPaymentId)
+                      )
+                      || (
+                        incoming().walletBalancePkr is number
+                        && incoming().walletBalancePkr >= 0
+                        && incoming().walletBalancePkr < existing().walletBalancePkr
+                        && ('lastWalletPaymentId' in incoming())
+                        && incoming().lastWalletPaymentId is string
+                        && isValidId(incoming().lastWalletPaymentId)
+                        && (!('lastWalletPaymentId' in existing()) || incoming().lastWalletPaymentId != existing().lastWalletPaymentId)
+                        && incoming().diff(existing()).affectedKeys().hasOnly(['walletBalancePkr', 'lastWalletPaymentId', 'updatedAt'])
+                      )
+                    ))
+              )
+            )
+            && (
+              (
+                !('lastGatewayPaymentId' in existing())
+                  ? !('lastGatewayPaymentId' in incoming())
+                  : incoming().lastGatewayPaymentId == existing().lastGatewayPaymentId
+              )
+              || (
+                ('lastGatewayPaymentId' in incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly(['lastGatewayPaymentId', 'updatedAt'])
+                && isAtomicGatewayUserPaymentMarker()
+              )
+            )
+            && (!('firstPurchaseRewarded' in existing())
+              ? (!('firstPurchaseRewarded' in incoming()) || incoming().firstPurchaseRewarded == false)
+              : incoming().firstPurchaseRewarded == existing().firstPurchaseRewarded)
+            && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
+            && ((!('referredBy' in existing()) || existing().referredBy == '')
+              ? (!('referredBy' in incoming()) || incoming().referredBy == '' || incoming().referredBy != userId)
+              : incoming().referredBy == existing().referredBy)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'city', 'address', 'photoURL',
+              'referralCode', 'qismatPoints', 'walletBalancePkr', 'lastWalletPaymentId', 'lastGatewayPaymentId', 'lastGatewayTopupId', 'referredBy', 'firstPurchaseRewarded', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || (isAdmin() && userId != request.auth.uid));
+    }
+
+    // 2. Admins (Delegated admin creation disabled; strictly main bootstrapped admin only)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if false;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Prizes (Public catalog, admin managed, atomic ticket reservation updates)
+    match /prizes/{prizeId} {
+      allow get: if isValidId(prizeId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(prizeId)
+        && isValidPrize(incoming())
+        && incoming().id == prizeId
+        && incoming().createdBy == request.auth.uid
+        && incoming().soldTickets == 0
+        && incoming().pendingTickets == 0
+        && incoming().collectedAmountPkr == 0
+        && incoming().nextSequenceNumber == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(prizeId)
+        && isValidPrize(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin management (includes state correction when deleting a draw announcement)
+          isAdmin()
+          ||
+          // Tier 2: Authenticated buyer submitting a manual payment without reserving inventory
+          (
+            existing().status == 'active'
+            && (!('isDisabled' in existing()) || existing().isDisabled == false)
+            && incoming().status == 'active'
+            && incoming().drawStatus == existing().drawStatus
+            && incoming().soldTickets == existing().soldTickets
+            && incoming().collectedAmountPkr == existing().collectedAmountPkr
+            && incoming().pendingTickets >= 0
+            && incoming().pendingTickets <= existing().pendingTickets
+            && incoming().nextSequenceNumber > existing().nextSequenceNumber
+            && (incoming().nextSequenceNumber - existing().nextSequenceNumber) <= 50
+            && (incoming().soldTickets + (incoming().nextSequenceNumber - existing().nextSequenceNumber)) <= existing().totalTickets
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pendingTickets', 'nextSequenceNumber', 'updatedAt'])
+          )
+          ||
+          // Tier 3: Authenticated buyer issuing confirmed tickets atomically (Wallet balance or verified Gateway payment)
+          (
+            incoming().soldTickets > existing().soldTickets
+            && incoming().nextSequenceNumber > existing().nextSequenceNumber
+            && isAtomicDirectPrizePurchase(prizeId)
+          )
+          ||
+          // Tier 4: Authenticated buyer atomically confirming or releasing a legacy pending gateway order
+          (
+            incoming().nextSequenceNumber == existing().nextSequenceNumber
+            && isAtomicGatewayPrizeUpdate(prizeId)
+          )
+        );
+      allow delete: if isAdmin() && isValidId(prizeId);
+    }
+
+    // 4. Ticket Locks (Prevents duplicate ticket numbers)
+    match /ticketLocks/{lockId} {
+      allow get: if isValidLockId(lockId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidLockId(lockId)
+        && isValidTicketLock(incoming())
+        && incoming().id == lockId
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && get(/databases/$(database)/documents/prizes/$(incoming().prizeId)).data.id == incoming().prizeId;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidLockId(lockId);
+    }
+
+    // 5. User Prize Limits (Enforces maxTicketsPerUser per customer)
+    match /userPrizeLimits/{limitId} {
+      allow get: if isValidLimitId(limitId) && isSignedIn() && (limitId.matches('^' + request.auth.uid + '_.*$') || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidLimitId(limitId)
+        && isValidUserPrizeLimit(incoming())
+        && incoming().id == limitId
+        && limitId == (request.auth.uid + '_' + incoming().prizeId)
+        && incoming().userId == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().ticketCount >= 1
+        && incoming().ticketCount <= get(/databases/$(database)/documents/prizes/$(incoming().prizeId)).data.maxTicketsPerUser;
+      allow update: if isSignedIn()
+        && isValidLimitId(limitId)
+        && isValidUserPrizeLimit(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().prizeId == existing().prizeId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ticketCount', 'updatedAt'])
+        && (
+          isAdmin() || (
+            existing().userId == request.auth.uid
+            && (
+              (
+                incoming().ticketCount > existing().ticketCount
+                && incoming().ticketCount <= get(/databases/$(database)/documents/prizes/$(existing().prizeId)).data.maxTicketsPerUser
+              )
+              || isAtomicGatewayLimitRelease(existing().prizeId)
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidLimitId(limitId);
+    }
+
+    // 6. Tickets (Confirmed/won publicly auditable without PII; pending private to owner/admin)
+    match /tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (
+        existing().status == 'confirmed'
+        || existing().status == 'won'
+        || (isSignedIn() && existing().userId == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if existing().status == 'confirmed'
+        || existing().status == 'won'
+        || (isSignedIn() && existing().userId == request.auth.uid)
+        || isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(ticketId)
+        && isValidTicket(incoming())
+        && incoming().id == ticketId
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidTicketCreatePrize(incoming().prizeId, incoming().pricePkr)
+        && (
+          incoming().status == 'pending'
+          || isAtomicConfirmedTicketCreate()
+        );
+      allow update: if isSignedIn()
+        && isValidId(ticketId)
+        && isValidTicket(incoming())
+        && incoming().id == existing().id
+        && incoming().ticketNumber == existing().ticketNumber
+        && incoming().sequenceNumber == existing().sequenceNumber
+        && incoming().prizeId == existing().prizeId
+        && incoming().userId == existing().userId
+        && incoming().paymentId == existing().paymentId
+        && incoming().pricePkr == existing().pricePkr
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          isAdmin()
+          || isAtomicGatewayTicketUpdate()
+        );
+      allow delete: if isValidId(ticketId) && (
+        isAdmin()
+        || (
+          isSignedIn()
+          && existing().userId == request.auth.uid
+          && (
+            existing().status == 'cancelled'
+            || isAtomicGatewayTicketDelete()
+          )
+        )
+      );
+    }
+
+    // 7. Payments (Private to owner and admin; wallet payments auto-verify atomically with balance debit)
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && ((isSignedIn() && existing().userId == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().userId == request.auth.uid
+        && incoming().rejectionReason == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidPaymentCreatePrize(incoming().prizeId, incoming().ticketCount, incoming().amountPkr)
+        && (
+          (
+            incoming().method != 'wallet'
+            && incoming().status == 'pending'
+            && incoming().verifiedBy == ''
+          )
+          || (incoming().method == 'wallet' && isAtomicWalletPaymentCreate(paymentId))
+          || (incoming().method != 'wallet' && isAtomicGatewayDirectPaymentCreate(paymentId))
+        );
+      allow update: if isSignedIn()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().prizeId == existing().prizeId
+        && incoming().amountPkr == existing().amountPkr
+        && incoming().ticketCount == existing().ticketCount
+        && incoming().method == existing().method
+        && incoming().transactionId == existing().transactionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && incoming().status in ['paid', 'failed', 'cancelled', 'expired', 'verified', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedBy', 'rejectionReason', 'updatedAt'])
+        && (
+          (
+            isAdmin()
+            && incoming().verifiedBy in [request.auth.uid, 'gateway_auto']
+          )
+          || (
+            existing().userId == request.auth.uid
+            && incoming().verifiedBy == 'gateway_auto'
+            && (
+              (
+                isGatewayBackedPaymentData(existing())
+                && incoming().status in ['paid', 'verified']
+                && incoming().rejectionReason == ''
+              )
+              || (
+                existing().method != 'wallet'
+                && incoming().status in ['failed', 'cancelled', 'expired', 'rejected']
+                && incoming().rejectionReason.size() >= 4
+              )
+            )
+            && hasAtomicGatewayPaymentMarker(paymentId)
+          )
+        );
+      allow delete: if isValidId(paymentId) && (isAdmin() || canOwnerAutoClearPayment());
+    }
+
+    // 8. Draws (Permanent, Immutable Results - Admin CANNOT alter winning outcome!)
+    match /draws/{drawId} {
+      allow get: if isValidId(drawId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(drawId)
+        && isValidDrawResult(incoming())
+        && incoming().id == drawId
+        && incoming().executedBy == request.auth.uid
+        && incoming().status == 'completed'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/prizes/$(incoming().prizeId));
+      allow update: if isSignedIn()
+        && isValidId(drawId)
+        && isValidDrawResult(incoming())
+        && incoming().id == existing().id
+        && incoming().prizeId == existing().prizeId
+        && incoming().winningTicketId == existing().winningTicketId
+        && incoming().winningTicketNumber == existing().winningTicketNumber
+        && incoming().winningIndex == existing().winningIndex
+        && incoming().winnerUserId == existing().winnerUserId
+        && incoming().eligiblePoolSha256 == existing().eligiblePoolSha256
+        && incoming().serverSeedHash == existing().serverSeedHash
+        && incoming().auditDigest == existing().auditDigest
+        && incoming().executedAt == existing().executedAt
+        && incoming().executedBy == existing().executedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().status == 'completed'
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['claimStatus', 'claimNotes', 'updatedAt', 'winnerDisplayName']))
+          || (
+            existing().winnerUserId == request.auth.uid
+            && incoming().winnerDisplayName == existing().winnerDisplayName
+            && existing().claimStatus == 'unclaimed'
+            && incoming().claimStatus == 'claim_submitted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimStatus', 'claimNotes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(drawId);
+    }
+
+    // 9. Notifications (User-scoped)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && ((isSignedIn() && existing().userId == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().userId == request.auth.uid);
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().userId == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    // 10. Audit Logs (Append-only by Admin)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // 11. Settings (Payment Receiving Accounts)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && isValidId(settingId)
+        && isValidPaymentSettings(incoming())
+        && incoming().id == settingId
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 12. Referral Codes (Lookup without exposing PII)
+    match /referralCodes/{code} {
+      allow get: if isSignedIn() && isValidReferralCodeStr(code);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidReferralCodeStr(code)
+        && isValidReferralCodeDoc(incoming())
+        && incoming().code == code
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 13. Referrals (One referrer per invited user; only admin verification awards points)
+    match /referrals/{referralId} {
+      allow get: if isValidId(referralId) && (
+        isAdmin() || (isSignedIn() && (
+          referralId == request.auth.uid
+          || (resource != null && (existing().referrerUid == request.auth.uid || existing().referredUid == request.auth.uid))
+        ))
+      );
+      allow list: if isAdmin() || (isSignedIn() && (existing().referrerUid == request.auth.uid || existing().referredUid == request.auth.uid));
+      allow create: if isSignedIn()
+        && isValidId(referralId)
+        && referralId == request.auth.uid
+        && isValidReferral(incoming())
+        && incoming().id == referralId
+        && incoming().referredUid == request.auth.uid
+        && incoming().referrerUid != request.auth.uid
+        && incoming().status == 'invited'
+        && incoming().pointsAwarded == 0
+        && incoming().rewardedPaymentId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/referralCodes/$(incoming().referralCodeUsed))
+        && get(/databases/$(database)/documents/referralCodes/$(incoming().referralCodeUsed)).data.ownerUid == incoming().referrerUid;
+      allow update: if isAdmin()
+        && isValidId(referralId)
+        && isValidReferral(incoming())
+        && incoming().id == existing().id
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().referredUid == existing().referredUid
+        && incoming().referralCodeUsed == existing().referralCodeUsed
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'invited'
+        && incoming().status == 'rewarded'
+        && incoming().pointsAwarded == 250
+        && incoming().rewardedPaymentId.size() >= 1
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'pointsAwarded', 'rewardedPaymentId', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(referralId);
+    }
+
+    // 14. Transactional Email Outbox (PII-isolated; admin-triggered Cloud Function queue)
+    match /emailOutbox/{emailId} {
+      allow get: if isValidId(emailId) && (isAdmin() || (isSignedIn() && existing().recipientUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().recipientUid == request.auth.uid);
+      allow create: if isAdmin()
+        && isValidId(emailId)
+        && isValidEmailOutbox(incoming())
+        && incoming().id == emailId
+        && incoming().triggeredBy == request.auth.uid
+        && incoming().status == 'queued'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(emailId)
+        && isValidEmailOutbox(incoming())
+        && incoming().id == existing().id
+        && incoming().eventType == existing().eventType
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().recipientEmail == existing().recipientEmail
+        && incoming().prizeId == existing().prizeId
+        && incoming().referenceId == existing().referenceId
+        && incoming().triggeredBy == existing().triggeredBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'providerMessageId', 'errorMessage', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(emailId);
+    }
+
+    // 15. Winner Photos & Announcement Video Clips (Photos public; videos restricted to the draw winner & admin)
+    match /winnerMedia/{mediaId} {
+      allow get: if isValidId(mediaId) && (
+        isAdmin()
+        || existing().mediaType == 'photo'
+        || (isSignedIn() && existing().mediaType == 'video' && (
+          ('winnerUserId' in existing() && existing().winnerUserId == request.auth.uid)
+          || (existing().drawId != 'general'
+            && exists(/databases/$(database)/documents/draws/$(existing().drawId))
+            && get(/databases/$(database)/documents/draws/$(existing().drawId)).data.winnerUserId == request.auth.uid)
+        ))
+      );
+      allow list: if isAdmin()
+        || existing().mediaType == 'photo'
+        || (isSignedIn() && existing().winnerUserId == request.auth.uid);
+      allow create: if isAdmin()
+        && isValidId(mediaId)
+        && isValidWinnerMedia(incoming())
+        && incoming().id == mediaId
+        && incoming().uploaderUid == request.auth.uid
+        && incoming().uploaderRole == 'admin'
+        && incoming().createdAt == request.time
+        && (
+          (incoming().drawId == 'general' && (!('winnerUserId' in incoming()) || incoming().winnerUserId == ''))
+          || (
+            exists(/databases/$(database)/documents/draws/$(incoming().drawId))
+            && (!('winnerUserId' in incoming()) || incoming().winnerUserId == get(/databases/$(database)/documents/draws/$(incoming().drawId)).data.winnerUserId)
+          )
+        );
+      allow update: if isAdmin()
+        && isValidId(mediaId)
+        && isValidWinnerMedia(incoming())
+        && existing().drawId != 'general'
+        && exists(/databases/$(database)/documents/draws/$(existing().drawId))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['winnerUserId'])
+        && incoming().winnerUserId == get(/databases/$(database)/documents/draws/$(existing().drawId)).data.winnerUserId;
+      allow delete: if isValidId(mediaId) && isAdmin();
+    }
+
+    // 16. Wallet Top-Ups (User-submitted deposit requests; admin or atomic Safepay gateway verification)
+    match /walletTopups/{topupId} {
+      allow get: if isValidId(topupId) && ((isSignedIn() && existing().userId == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(topupId)
+        && isValidWalletTopup(incoming())
+        && incoming().id == topupId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().verifiedBy == ''
+        && incoming().rejectionReason == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(topupId)
+        && isValidWalletTopup(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().amountPkr == existing().amountPkr
+        && incoming().method == existing().method
+        && incoming().transactionId == existing().transactionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedBy', 'rejectionReason', 'updatedAt'])
+        && (
+          (
+            isAdmin()
+            && incoming().verifiedBy in [request.auth.uid, 'gateway_auto']
+          )
+          || (
+            existing().userId == request.auth.uid
+            && isGatewayBackedTopupData(existing())
+            && incoming().verifiedBy == 'gateway_auto'
+            && (
+              (
+                incoming().status == 'approved'
+                && incoming().rejectionReason == ''
+                && hasAtomicGatewayTopupMarker(topupId)
+              )
+              || (
+                incoming().status == 'rejected'
+                && incoming().rejectionReason.size() >= 4
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(topupId);
+    }
+
+    // 17. Wallet Transactions Ledger (Append-only audit trail)
+    match /walletTransactions/{txId} {
+      allow get: if isValidId(txId) && ((isSignedIn() && existing().userId == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(txId)
+        && isValidWalletTransaction(incoming())
+        && incoming().id == txId
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().userId == request.auth.uid
+            && incoming().actorId == request.auth.uid
+            && incoming().type == 'ticket_debit'
+            && incoming().amountPkr >= 10
+            && incoming().balanceAfterPkr == incoming().balanceBeforePkr - incoming().amountPkr
+            && incoming().balanceAfterPkr >= 0
+          )
+          || (incoming().type == 'topup' && isAtomicGatewayTopupLedgerCreate(txId))
+        );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(txId);
+    }
+
+    // 18. Login Aliases (Zero-PII hashed email/mobile lookup storing server-encrypted ciphertext)
+    match /loginAliases/{aliasId} {
+      allow get: if isValidLoginAliasId(aliasId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidLoginAliasId(aliasId)
+        && isValidLoginAlias(incoming())
+        && incoming().id == aliasId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidLoginAliasId(aliasId)
+        && isValidLoginAlias(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().ownerUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['sealedAuthEmail', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidLoginAliasId(aliasId)
+        && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+    }
+  }
+}

@@ -1,0 +1,189 @@
+name: Build QismatDraw Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional Android versionName (defaults to 1.1.<run_number>)'
+        required: false
+        default: ''
+      api_origin:
+        description: 'Optional backend API origin (VITE_MOBILE_API_ORIGIN)'
+        required: false
+        default: ''
+      app_url:
+        description: 'Optional remote HTTPS URL (leave blank to bundle latest dist inside APK)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    name: Build & Verify Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK & Build Tools 35
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install root web dependencies & run typecheck
+        run: |
+          npm ci || npm install
+          npm run lint
+
+      - name: Build latest production web bundle
+        env:
+          VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+        run: |
+          npm run build
+          rm -rf dist/downloads
+          test -f dist/index.html
+          ls -la dist/assets
+
+      - name: Install Capacitor wrapper dependencies & sync Android project
+        working-directory: mobile-wrapper
+        env:
+          QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
+        run: |
+          npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          node scripts/prepare-assets.mjs
+          npx cap sync android
+          test -f android/app/src/main/assets/public/index.html
+
+      - name: Configure Android signing (Release via GitHub Secrets or automatic Debug fallback)
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/qismatdraw-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            if [ ! -s "$KEYSTORE_FILE" ]; then
+              echo "::error::Decoded ANDROID_KEYSTORE_BASE64 is empty. Check your Base64 secret."
+              exit 1
+            fi
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "build_variant=release" >> "$GITHUB_OUTPUT"
+            echo "Release signing keystore decoded securely from GitHub Secrets."
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "build_variant=debug" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release signing secrets are not configured. Building an installable Debug APK automatically."
+          fi
+
+      - name: Build Android APK (Release or Debug)
+        working-directory: mobile-wrapper/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
+          BUILD_VARIANT: ${{ steps.signing.outputs.build_variant }}
+        run: |
+          chmod +x ./gradlew
+          if [ "$BUILD_VARIANT" = "release" ]; then
+            echo "Building signed Release APK..."
+            ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --stacktrace
+          else
+            echo "Building Debug APK..."
+            ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace
+          fi
+
+      - name: Verify APK contents & signature
+        id: verify_apk
+        env:
+          BUILD_VARIANT: ${{ steps.signing.outputs.build_variant }}
+        run: |
+          if [ "$BUILD_VARIANT" = "release" ]; then
+            APK_SOURCE="mobile-wrapper/android/app/build/outputs/apk/release/app-release.apk"
+          else
+            APK_SOURCE="mobile-wrapper/android/app/build/outputs/apk/debug/app-debug.apk"
+          fi
+
+          if [ ! -f "$APK_SOURCE" ]; then
+            echo "::error::Expected APK not found at $APK_SOURCE"
+            find mobile-wrapper/android/app/build/outputs/apk -maxdepth 3 -ls || true
+            exit 1
+          fi
+
+          mkdir -p artifacts
+          cp "$APK_SOURCE" "artifacts/qismatdraw.apk"
+          cp "$APK_SOURCE" "artifacts/qismatdraw-${BUILD_VARIANT}-v1.1.${{ github.run_number }}.apk"
+
+          # Verify latest web bundle is packaged inside the APK
+          unzip -l "artifacts/qismatdraw.apk" | grep -q "assets/public/index.html"
+          BUNDLED_JS=$(unzip -l "artifacts/qismatdraw.apk" | grep -oE 'assets/public/assets/index-[^[:space:]]+\.js' | head -n 1 || true)
+          if [ -z "$BUNDLED_JS" ]; then
+            echo "::error::Compiled JS bundle missing from APK!"
+            exit 1
+          fi
+
+          # Verify APK signature with apksigner
+          APKSIGNER_BIN="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          if [ -x "$APKSIGNER_BIN" ]; then
+            "$APKSIGNER_BIN" verify --print-certs "artifacts/qismatdraw.apk"
+          fi
+
+          APK_SIZE=$(du -h "artifacts/qismatdraw.apk" | cut -f1)
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          echo "bundled_js=$BUNDLED_JS" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## QismatDraw Android APK Build Summary"
+            echo "- **Build Type:** \`$BUILD_VARIANT\`"
+            echo "- **Version:** \`${{ inputs.version_name || format('1.1.{0}', github.run_number) }}\` (code \`${{ github.run_number }}\`)"
+            echo "- **APK File:** \`qismatdraw.apk\` (\`$APK_SIZE\`)"
+            echo "- **Bundled Web Bundle:** \`$BUNDLED_JS\`"
+            if [ "$BUILD_VARIANT" = "debug" ]; then
+              echo "- **Note:** Add \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, and \`ANDROID_KEY_PASSWORD\` to GitHub Secrets to automatically produce a release-signed APK."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/qismatdraw-release.keystore"
+
+      - name: Upload downloadable Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qismatdraw-android-apk
+          path: artifacts/qismatdraw.apk
+          retention-days: 30
+          if-no-files-found: error

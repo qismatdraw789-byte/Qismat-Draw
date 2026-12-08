@@ -1,0 +1,351 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Minus, Plus, Share2, ShoppingBag, Ticket as TicketIcon, Trophy } from 'lucide-react';
+import {
+  computeNextCalendarDayDrawIso,
+  formatPkr,
+  formatPktDateTime,
+} from '../lib/formatters';
+import type { DrawResult, Prize } from '../types/draw';
+import { CountdownTimer } from './CountdownTimer';
+import { PrizePhotoFrame } from './PrizePhotoFrame';
+
+interface PrizeCardProps {
+  prize: Prize;
+  winnerDraw?: DrawResult;
+  formatMoney?: (amountPkr: number) => string;
+  onBuyTicket: (prize: Prize, quantity: number) => void;
+  onAddToCart: (prize: Prize, quantity: number) => void;
+  onInspectDraw: (prize: Prize) => void;
+  onSharePrize?: (prize: Prize) => void;
+}
+
+export function PrizeCard({
+  prize,
+  winnerDraw,
+  formatMoney = formatPkr,
+  onBuyTicket,
+  onAddToCart,
+  onInspectDraw,
+  onSharePrize,
+}: PrizeCardProps) {
+
+  const isCompleted = prize.status === 'completed' || prize.drawStatus === 'completed';
+  const isActuallySoldOut =
+    !isCompleted &&
+    (prize.status === 'sold_out' ||
+      prize.status === 'draw_scheduled' ||
+      prize.drawStatus === 'scheduled' ||
+      prize.drawStatus === 'live' ||
+      (prize.totalTickets > 0 && prize.soldTickets >= prize.totalTickets));
+  const remainingTickets =
+    isCompleted || isActuallySoldOut
+      ? 0
+      : Math.max(0, prize.totalTickets - prize.soldTickets);
+  const maxSelectable = Math.max(1, Math.min(remainingTickets, prize.maxTicketsPerUser, 50));
+  const [qtyInput, setQtyInput] = useState<string>('1');
+
+  useEffect(() => {
+    setQtyInput((prev) => {
+      const parsed = Number.parseInt(prev, 10);
+      if (!Number.isFinite(parsed) || parsed < 1) return '1';
+      if (parsed > maxSelectable) return String(maxSelectable);
+      return prev;
+    });
+  }, [maxSelectable]);
+
+  const parsedQty = Number.parseInt(qtyInput, 10);
+  const selectedQty = Number.isFinite(parsedQty)
+    ? Math.max(1, Math.min(maxSelectable, parsedQty))
+    : 1;
+
+  const setClampedQty = (next: number) => {
+    const clamped = Math.max(1, Math.min(maxSelectable, Math.floor(next)));
+    setQtyInput(String(clamped));
+  };
+
+  const confirmedPercent = Math.min(
+    100,
+    Math.round((prize.soldTickets / Math.max(1, prize.totalTickets)) * 100)
+  );
+  const progressArcPercent =
+    prize.soldTickets > 0 ? Math.max(4, confirmedPercent) : 0;
+
+  const isSalesClosed = isCompleted || isActuallySoldOut || remainingTickets === 0;
+  const fallbackDrawIso = useMemo(() => computeNextCalendarDayDrawIso(), []);
+  const soldCountdownIso = prize.drawScheduledAt || fallbackDrawIso;
+
+  const drawDateText =
+    isCompleted
+      ? winnerDraw
+        ? `Announced: ${formatPktDateTime(winnerDraw.executedAt)}`
+        : 'Draw Completed'
+      : prize.drawScheduledAt
+        ? `Draw Date: ${formatPktDateTime(prize.drawScheduledAt)}`
+        : 'Draw Date: Next Calendar Day on 100% Sellout';
+
+  return (
+    <article className="bg-white border border-zinc-200/90 rounded-3xl shadow-xs overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5">
+      {/* Top Line: Countdown on Sold-Out Prizes, Winner Banner on Completed Prizes */}
+      {isCompleted ? (
+        <div className="bg-zinc-900 text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide">
+          <span className="inline-flex items-center gap-1.5">
+            <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>WINNER ANNOUNCED</span>
+          </span>
+          <span className="font-mono-tabular text-amber-300 truncate">
+            {winnerDraw
+              ? winnerDraw.winningTicketNumber
+              : `${prize.soldTickets.toLocaleString('en-PK')}/${prize.totalTickets.toLocaleString('en-PK')}`}
+          </span>
+        </div>
+      ) : isActuallySoldOut ? (
+        <div className="bg-[#F43F5E] text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide">
+          <span>SOLD OUT · DRAW COUNTDOWN</span>
+          <span className="font-mono-tabular">
+            <CountdownTimer targetIso={soldCountdownIso} compact />
+          </span>
+        </div>
+      ) : null}
+
+      {/* Top Green Capsule Progress Ring (Sold & Available Tickets) */}
+      <div className="px-3.5 pt-3.5 pb-2.5 flex items-center justify-between gap-3">
+        <div
+          aria-label={`${prize.soldTickets} sold, ${remainingTickets} available out of ${prize.totalTickets} tickets`}
+          className="relative w-[196px] max-w-[66%] h-[58px] shrink-0"
+        >
+          <svg
+            viewBox="0 0 196 58"
+            className="w-full h-full overflow-visible"
+            aria-hidden="true"
+          >
+            <path
+              d="M 98 4 H 167 A 25 25 0 0 1 167 54 H 29 A 25 25 0 0 1 29 4 Z"
+              fill="#FFFFFF"
+              stroke="#DCFCE7"
+              strokeWidth="5.5"
+            />
+            {progressArcPercent > 0 && (
+              <path
+                d="M 98 4 H 167 A 25 25 0 0 1 167 54 H 29 A 25 25 0 0 1 29 4 Z"
+                fill="none"
+                stroke="#16A34A"
+                strokeWidth="5.5"
+                strokeLinecap="round"
+                pathLength={100}
+                strokeDasharray={100}
+                strokeDashoffset={100 - progressArcPercent}
+              />
+            )}
+          </svg>
+          <div className="absolute inset-0 flex items-center justify-center px-3.5">
+            <div className="flex-1 min-w-0 flex flex-col items-center justify-center text-center leading-none pr-1.5">
+              <span className="text-sm font-extrabold font-mono-tabular text-zinc-900">
+                {prize.soldTickets.toLocaleString('en-PK')}
+              </span>
+              <span className="text-[9px] font-bold tracking-wider uppercase text-zinc-500 mt-0.5">
+                SOLD
+              </span>
+            </div>
+            <div className="w-px h-7 bg-zinc-200 shrink-0" />
+            <div className="flex-1 min-w-0 flex flex-col items-center justify-center text-center leading-none pl-1.5">
+              <span className="text-sm font-extrabold font-mono-tabular text-[#15803D]">
+                {remainingTickets.toLocaleString('en-PK')}
+              </span>
+              <span className="text-[9px] font-bold tracking-wider uppercase text-zinc-500 mt-0.5">
+                AVAILABLE
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="text-right text-[11px] leading-tight text-zinc-500 font-mono-tabular min-w-0">
+          <div className="font-bold text-zinc-800">
+            Out of {prize.totalTickets.toLocaleString('en-PK')}
+          </div>
+          <div className="mt-0.5">
+            Max {prize.maxTicketsPerUser}/user
+          </div>
+        </div>
+      </div>
+
+      {/* Top Prize Image + Overlapping Coral WIN / Gold WINNER Emblem */}
+      <div className="px-3.5">
+        <PrizePhotoFrame
+          src={prize.imageUrl}
+          alt={prize.title}
+          fallbackTitle={prize.title}
+          aspectClassName="aspect-[4/3]"
+          roundedClassName="rounded-2xl"
+          fitMode="fit"
+          onClick={() => (!isSalesClosed ? onBuyTicket(prize, selectedQty) : onInspectDraw(prize))}
+        >
+          {/* Subtle Category Marker Top-Left */}
+          <div className="absolute top-3 left-3 z-10 bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-md text-[11px] font-semibold text-zinc-800 border border-zinc-200/70">
+            {prize.category}
+          </div>
+
+          {onSharePrize && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSharePrize(prize);
+              }}
+              aria-label={`Share ${prize.title}`}
+              title="Share campaign link"
+              className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/95 hover:bg-white backdrop-blur-xs border border-zinc-200/80 flex items-center justify-center text-zinc-700 hover:text-[#312ECB] shadow-xs transition-colors cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </PrizePhotoFrame>
+
+        {/* Overlapping WIN / WINNER Emblem */}
+        <div className="flex justify-center -mt-3.5 relative z-10">
+          {prize.status === 'completed' ? (
+            <div className="bg-emerald-700 text-white font-display font-extrabold text-xs tracking-wider px-6 py-1.5 rounded-full shadow-md inline-flex items-center gap-1.5">
+              <Trophy className="w-3.5 h-3.5 text-amber-300" />
+              <span>WINNER</span>
+            </div>
+          ) : (
+            <div className="bg-[#F43F5E] text-white font-display font-extrabold text-sm tracking-wider px-7 py-1.5 rounded-full shadow-md">
+              WIN
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Centered Card Content */}
+      <div className="px-5 pt-3 pb-5 flex-1 flex flex-col justify-between gap-4 text-center">
+        <div>
+          <div className="text-xl sm:text-2xl font-extrabold text-zinc-900 font-display tracking-tight leading-snug">
+            {formatMoney(prize.prizeValuePkr)}
+          </div>
+          <h3 className="text-sm font-semibold text-zinc-700 mt-1 line-clamp-2">
+            {prize.title}
+          </h3>
+        </div>
+
+        {/* Manual Ticket Quantity Selector + Buy / Cart Actions OR Winner Announcement Result */}
+        <div className="space-y-2.5">
+          {!isSalesClosed ? (
+            <>
+              <div className="bg-zinc-50 border border-zinc-200/90 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+                <div>
+                  <div className="text-[11px] font-bold text-zinc-700">Tickets to Buy</div>
+                  <div className="text-[11px] font-mono-tabular text-zinc-500">
+                    {formatMoney(prize.ticketPricePkr)} each · Total{' '}
+                    <strong className="text-[#312ECB]">
+                      {formatMoney(selectedQty * prize.ticketPricePkr)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-white border border-zinc-200 rounded-full px-1.5 py-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={selectedQty <= 1}
+                    onClick={() => setClampedQty(selectedQty - 1)}
+                    aria-label={`Decrease tickets for ${prize.title}`}
+                    className="w-7 h-7 rounded-full hover:bg-zinc-100 disabled:opacity-40 flex items-center justify-center text-zinc-800 cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={maxSelectable}
+                    inputMode="numeric"
+                    aria-label={`Number of tickets for ${prize.title}`}
+                    value={qtyInput}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/\D/g, '');
+                      if (raw === '') {
+                        setQtyInput('');
+                        return;
+                      }
+                      const num = Number.parseInt(raw, 10);
+                      setQtyInput(String(Math.min(maxSelectable, Math.max(1, num))));
+                    }}
+                    onBlur={() => setClampedQty(selectedQty)}
+                    className="w-11 text-center font-mono-tabular text-xs font-extrabold text-zinc-900 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={selectedQty >= maxSelectable}
+                    onClick={() => setClampedQty(selectedQty + 1)}
+                    aria-label={`Increase tickets for ${prize.title}`}
+                    className="w-7 h-7 rounded-full hover:bg-zinc-100 disabled:opacity-40 flex items-center justify-center text-zinc-800 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onBuyTicket(prize, selectedQty)}
+                  className="flex-1 min-h-[48px] px-4 py-3 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.99] text-white text-xs sm:text-sm font-extrabold tracking-wide rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <TicketIcon className="w-4 h-4 shrink-0" />
+                  BUY {selectedQty} TICKET{selectedQty === 1 ? '' : 'S'} ·{' '}
+                  {formatMoney(selectedQty * prize.ticketPricePkr)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAddToCart(prize, selectedQty)}
+                  title={`Add ${selectedQty} ticket(s) to Cart`}
+                  aria-label={`Add ${selectedQty} ticket(s) for ${prize.title} to cart`}
+                  className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-800 transition-colors cursor-pointer shrink-0"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-2.5">
+              {prize.status === 'completed' && winnerDraw && (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-left space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                    <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>Official Prize Winner</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-zinc-600 font-medium">Winner Name</span>
+                    <span className="font-bold text-zinc-900 truncate">
+                      {winnerDraw.winnerDisplayName}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-zinc-600 font-medium">Ticket No.</span>
+                    <span className="font-mono-tabular font-extrabold text-emerald-800 truncate">
+                      {winnerDraw.winningTicketNumber}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onInspectDraw(prize)}
+                className="w-full min-h-[48px] px-5 py-3 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-bold tracking-wide rounded-full transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {isCompleted
+                  ? 'WINNER ANNOUNCED · VIEW RESULT'
+                  : 'ALL TICKETS SOLD · VIEW NEXT-DAY DRAW'}
+              </button>
+            </div>
+          )}
+
+          {/* Clean Unboxed Footer Line */}
+          <div className="text-[11px] text-zinc-500 leading-relaxed">
+            <span>{drawDateText}</span>
+            <span aria-hidden="true"> · </span>
+            <span className="font-mono-tabular">Campaign ID: {prize.code}</span>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}

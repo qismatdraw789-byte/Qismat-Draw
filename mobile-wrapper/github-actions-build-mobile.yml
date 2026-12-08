@@ -1,0 +1,103 @@
+# Mirror of .github/workflows/build-android-apk.yml (primary active workflow is in .github/workflows/build-android-apk.yml)
+name: Build QismatDraw Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional Android versionName (defaults to 1.1.<run_number>)'
+        required: false
+        default: ''
+      api_origin:
+        description: 'Optional backend API origin (VITE_MOBILE_API_ORIGIN)'
+        required: false
+        default: ''
+      app_url:
+        description: 'Optional remote HTTPS URL (leave blank to bundle latest dist inside APK)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build production web app
+        env:
+          VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+        run: |
+          npm ci || npm install
+          npm run build
+          rm -rf dist/downloads
+      - name: Sync Capacitor Android project
+        working-directory: mobile-wrapper
+        env:
+          QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
+        run: |
+          npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          node scripts/prepare-assets.mjs
+          npx cap sync android
+      - name: Configure signing or debug fallback
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/qismatdraw-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "build_variant=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "build_variant=debug" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Android APK
+        working-directory: mobile-wrapper/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
+          BUILD_VARIANT: ${{ steps.signing.outputs.build_variant }}
+        run: |
+          chmod +x ./gradlew
+          if [ "$BUILD_VARIANT" = "release" ]; then
+            ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk ../../qismatdraw.apk
+          else
+            ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk ../../qismatdraw.apk
+          fi
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/qismatdraw-release.keystore"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qismatdraw-android-apk
+          path: qismatdraw.apk
+          retention-days: 30

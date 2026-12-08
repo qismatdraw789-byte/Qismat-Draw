@@ -1,0 +1,8 @@
+{
+  "name": "QismatDraw",
+  "description": "Transparent online prize ticket selling and cryptographically auditable live lucky draw platform in Pakistani Rupees (PKR).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

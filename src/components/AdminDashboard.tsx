@@ -1,0 +1,6344 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ApplicationVerifier, ConfirmationResult } from 'firebase/auth';
+import {
+  Bell,
+  Check,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Link2,
+  Mail,
+  Minus,
+  Phone,
+  Plus,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Trophy,
+  Upload,
+  Wallet,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import {
+  detectDefaultCountryIso,
+  parsePhoneToCountryAndNational,
+  validateInternationalCallingNumber,
+} from '../lib/callingCodes';
+import {
+  convertCurrencyToPkr,
+  convertPkrToCurrency,
+  formatMoneyFromPkr,
+  getCurrencyOption,
+  getEffectivePkrRate,
+  resolveAdminDefaultCurrencyCode,
+  WORLD_CURRENCIES,
+} from '../lib/currencies';
+import {
+  adminAdjustUserWallet,
+  approveWalletTopup,
+  autoConfirmGatewayPayment,
+  autoConfirmGatewayWalletTopup,
+  autoRejectGatewayWalletTopup,
+  autoReleaseGatewayPayment,
+  clearAlertsHistoryByAdmin,
+  clearAllSoldTicketHistoryByAdmin,
+  clearAllUsersHistoryByAdmin,
+  clearAllWinnerHistoryByAdmin,
+  clearPaymentHistoryByAdmin,
+  clearSafepayPaymentsHistory,
+  clearSelectedUsersHistoryByAdmin,
+  createOrUpdatePrize,
+  DEFAULT_MAINTENANCE_SETTINGS,
+  DEFAULT_PAYMENT_SETTINGS,
+  deleteCustomerByAdmin,
+  deletePaymentHistoryByAdmin,
+  deletePrizeByAdmin,
+  deleteSoldTicketRecordByAdmin,
+  deleteWinnerAnnouncement,
+  fitPrizePhotoToFrameDataUrl,
+  HISTORY_AUTO_CLEAR_DAYS,
+  isBootstrappedAdminEmail,
+  readFileAsDataUrl,
+  reconcilePrizePendingTickets,
+  rejectWalletTopup,
+  restoreAllActiveSoldTicketsByAdmin,
+  restoreSoldTicketByAdmin,
+  saveMaintenanceSettings,
+  savePaymentSettings,
+  seedStarterCatalogIfEmpty,
+  sendCustomBroadcastNotification,
+  setPrizeDisabledByAdmin,
+  updateDrawClaimStatus,
+} from '../lib/drawService';
+import {
+  copyTextToClipboard,
+  downloadCsvReport,
+  formatPkr,
+  formatPktDateTime,
+  isSyntheticPhoneAuthEmail,
+  normalizeCallingNumberDigits,
+} from '../lib/formatters';
+import {
+  clearSafepayHistory,
+  createSafepaySession,
+  deleteSafepayOrder,
+  fetchSafepayConfig,
+  fetchSafepayTransactions,
+  type SafepayClearScope,
+  type SafepayClearTimeframe,
+  verifySafepayPayment,
+} from '../lib/safepayClient';
+import { formatUserFriendlyFirebaseError } from '../lib/firebase';
+import { AdminWinnerDetailsPanel } from './AdminWinnerDetailsPanel';
+import { CallingNumberInput } from './CallingNumberInput';
+import {
+  PasswordResetPanel,
+  type SelfPasswordResetPayload,
+} from './PasswordResetPanel';
+import { PrizePhotoFrame } from './PrizePhotoFrame';
+import { SafepayMobileWalletPanel } from './SafepayMobileWalletPanel';
+import type {
+  AppNotification,
+  AuditLogEntry,
+  ClaimStatus,
+  DrawResult,
+  MaintenanceSettings,
+  Payment,
+  PaymentSettings,
+  Prize,
+  SafepayConfigStatus,
+  SafepayOrderRecord,
+  SafepayPaymentMethodId,
+  Ticket,
+  UserProfile,
+  WalletTopup,
+  WalletTransaction,
+} from '../types/draw';
+
+interface AdminDashboardProps {
+  admin: UserProfile;
+  authProvider?: 'google' | 'password' | 'phone';
+  prizes: Prize[];
+  payments: Payment[];
+  tickets: Ticket[];
+  draws: DrawResult[];
+  customers: UserProfile[];
+  auditLogs: AuditLogEntry[];
+  notifications?: AppNotification[];
+  walletTopups?: WalletTopup[];
+  walletTransactions?: WalletTransaction[];
+  paymentSettings: PaymentSettings;
+  maintenanceSettings?: MaintenanceSettings;
+  formatMoney?: (amountPkr: number) => string;
+  onOpenLiveDraw: (prizeId: string) => void;
+  onOpenWinnersWindow?: (drawId?: string | null) => void;
+  onResetOwnPassword?: (req: SelfPasswordResetPayload) => Promise<string>;
+  onSendOwnPhoneOtp?: (
+    callingNumber: string,
+    verifier: ApplicationVerifier
+  ) => Promise<ConfirmationResult>;
+  onConfirmOwnPhoneOtp?: (
+    confirmation: ConfirmationResult,
+    otpCode: string,
+    newPassword: string,
+    callingNumber: string
+  ) => Promise<string>;
+  onResetClientPassword?: (
+    targetUser: UserProfile,
+    method: 'email' | 'phone',
+    targetEmailOverride?: string
+  ) => Promise<string>;
+  relaunchPrizeRequest?: Prize | null;
+  onClearRelaunchRequest?: () => void;
+}
+
+type AdminTab =
+  | 'payments'
+  | 'tickets'
+  | 'safepay'
+  | 'wallet'
+  | 'prizes'
+  | 'draws'
+  | 'customers'
+  | 'gateways'
+  | 'security'
+  | 'audit';
+
+function isoToLocalDateTimeInput(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function suggestRelaunchPrizeCode(sourceCode: string, existingPrizes: Prize[]): string {
+  const existing = new Set(existingPrizes.map((p) => p.code.trim().toUpperCase()));
+  const cleaned = sourceCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const baseMatch = cleaned.match(/^([A-Z0-9]*?)(\d+)?$/);
+  const rawPrefix = (baseMatch?.[1] || cleaned || 'PRIZE').slice(0, 9) || 'PRIZE';
+  const startNum = baseMatch?.[2] ? Number.parseInt(baseMatch[2], 10) + 1 : 2;
+  const padWidth = baseMatch?.[2] ? Math.min(3, baseMatch[2].length) : 0;
+
+  for (let n = Math.max(2, startNum); n < startNum + 999; n += 1) {
+    const suffix = padWidth > 0 ? String(n).padStart(padWidth, '0') : String(n);
+    const maxPrefixLen = Math.max(2, 12 - suffix.length);
+    const candidate = `${rawPrefix.slice(0, maxPrefixLen)}${suffix}`;
+    if (/^[A-Z0-9]{2,12}$/.test(candidate) && !existing.has(candidate)) {
+      return candidate;
+    }
+  }
+  const fallback = `R${Date.now().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-8)}`;
+  return fallback.length >= 2 ? fallback.slice(0, 12) : 'NEW02';
+}
+
+export function AdminDashboard({
+  admin,
+  authProvider = 'password',
+  prizes,
+  payments,
+  tickets,
+  draws,
+  customers,
+  auditLogs,
+  notifications = [],
+  walletTopups = [],
+  walletTransactions = [],
+  paymentSettings,
+  maintenanceSettings = DEFAULT_MAINTENANCE_SETTINGS,
+  formatMoney,
+  onOpenLiveDraw,
+  onOpenWinnersWindow,
+  onResetOwnPassword,
+  onSendOwnPhoneOtp,
+  onConfirmOwnPhoneOtp,
+  onResetClientPassword,
+  relaunchPrizeRequest = null,
+  onClearRelaunchRequest,
+}: AdminDashboardProps) {
+  const [tab, setTab] = useState<AdminTab>('payments');
+  const [busyId, setBusyId] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [showMaintEditor, setShowMaintEditor] = useState(false);
+  const [confirmStopApp, setConfirmStopApp] = useState(false);
+  const [maintTitle, setMaintTitle] = useState(
+    maintenanceSettings.title || DEFAULT_MAINTENANCE_SETTINGS.title
+  );
+  const [maintMessage, setMaintMessage] = useState(
+    maintenanceSettings.message || DEFAULT_MAINTENANCE_SETTINGS.message
+  );
+  const [maintEstimatedReturn, setMaintEstimatedReturn] = useState(
+    maintenanceSettings.estimatedReturn || ''
+  );
+  const [maintNotice, setMaintNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<
+    'all' | 'paid' | 'failed' | 'cancelled' | 'expired' | 'pending'
+  >('all');
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+  const [confirmRefreshUid, setConfirmRefreshUid] = useState<string | null>(null);
+  const [selectedCustomerUids, setSelectedCustomerUids] = useState<string[]>([]);
+  const [confirmClearSelectedUsers, setConfirmClearSelectedUsers] = useState(false);
+  const [confirmDeletePrizeId, setConfirmDeletePrizeId] = useState<string | null>(null);
+  const [confirmRestoreTicketId, setConfirmRestoreTicketId] = useState<string | null>(null);
+  const [confirmRestoreAllSoldTickets, setConfirmRestoreAllSoldTickets] = useState(false);
+  const [confirmClearAllPaymentHistory, setConfirmClearAllPaymentHistory] = useState(false);
+  const [confirmClearAllAlertsHistory, setConfirmClearAllAlertsHistory] = useState(false);
+  const [topupRejectReasons, setTopupRejectReasons] = useState<Record<string, string>>({});
+  const [adjustTargetUid, setAdjustTargetUid] = useState('');
+  const [adjustAction, setAdjustAction] = useState<'credit' | 'debit'>('credit');
+  const [adjustAmount, setAdjustAmount] = useState('500');
+  const [adjustNote, setAdjustNote] = useState('');
+  const [walletAdminNotice, setWalletAdminNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Admin-assisted client password reset state
+  const [clientResetMethod, setClientResetMethod] = useState<'email' | 'phone'>('email');
+  const [clientResetEmailQuery, setClientResetEmailQuery] = useState('');
+  const [clientResetCountryIso, setClientResetCountryIso] = useState<string>(() =>
+    detectDefaultCountryIso()
+  );
+  const [clientResetNationalPhone, setClientResetNationalPhone] = useState('');
+  const [clientResetOverrideEmail, setClientResetOverrideEmail] = useState('');
+  const [clientResetNotice, setClientResetNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Prize Editor State
+  const [editingPrizeId, setEditingPrizeId] = useState<string | null>(null);
+  const [relaunchSourcePrize, setRelaunchSourcePrize] = useState<Prize | null>(null);
+  const [showPrizeForm, setShowPrizeForm] = useState(false);
+  const prizeFormRef = useRef<HTMLFormElement | null>(null);
+  const [pCode, setPCode] = useState('');
+  const [pTitle, setPTitle] = useState('');
+  const [pCategory, setPCategory] = useState('Electronics');
+  const [pDesc, setPDesc] = useState('');
+  const [pImageUrl, setPImageUrl] = useState('/src/assets/images/prize_flagship_tech_1794929358209.jpg');
+  const [rawUploadedPhotoUrl, setRawUploadedPhotoUrl] = useState<string>('');
+  const [photoFitMode, setPhotoFitMode] = useState<'fit' | 'cover'>('fit');
+  const [photoFocalPosition, setPhotoFocalPosition] = useState<'top' | 'center' | 'bottom'>('center');
+  const [photoZoomPercent, setPhotoZoomPercent] = useState<number>(100);
+  const [photoOffsetX, setPhotoOffsetX] = useState<number>(0);
+  const [photoOffsetY, setPhotoOffsetY] = useState<number>(0);
+  const [photoFrameError, setPhotoFrameError] = useState<string>('');
+  const photoBakeSeqRef = useRef(0);
+  const photoBakeTimerRef = useRef<number | null>(null);
+  const photoDragStartRef = useRef<{
+    pointerId: number;
+    clientX: number;
+    clientY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [pValue, setPValue] = useState('1500000');
+  const [pTicketPrice, setPTicketPrice] = useState('1000');
+  const [pInputCurrency, setPInputCurrency] = useState('PKR');
+  const [pTotalTickets, setPTotalTickets] = useState('100');
+  const [pMaxPerUser, setPMaxPerUser] = useState('5');
+  const [pSchedule, setPSchedule] = useState('');
+
+  // Safepay Sandbox State
+  const [safepayConfig, setSafepayConfig] = useState<SafepayConfigStatus | null>(null);
+  const [safepayTxs, setSafepayTxs] = useState<SafepayOrderRecord[]>([]);
+  const [safepayLoading, setSafepayLoading] = useState(false);
+  const [safepayTestAmount, setSafepayTestAmount] = useState('');
+  const [safepayTestMethod, setSafepayTestMethod] = useState<SafepayPaymentMethodId>('card');
+  const [safepayNotice, setSafepayNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [safepayCopiedKey, setSafepayCopiedKey] = useState('');
+  const [latestGeneratedSafepayOrder, setLatestGeneratedSafepayOrder] =
+    useState<SafepayOrderRecord | null>(null);
+  const [safepayStatusFilter, setSafepayStatusFilter] = useState<
+    'all' | 'paid' | 'failed' | 'cancelled' | 'expired' | 'pending'
+  >('all');
+  const [confirmSafepayClearScope, setConfirmSafepayClearScope] =
+    useState<SafepayClearScope | null>(null);
+  const [safepayPaidTimeframe, setSafepayPaidTimeframe] =
+    useState<SafepayClearTimeframe>('current');
+  const [confirmSafepayDeleteOrderId, setConfirmSafepayDeleteOrderId] = useState<string | null>(
+    null
+  );
+  const [confirmPaymentsSafepayClearScope, setConfirmPaymentsSafepayClearScope] =
+    useState<SafepayClearScope | null>(null);
+
+  // Payment Gateway & Currency Settings Form
+  const [gwForm, setGwForm] = useState<Omit<PaymentSettings, 'updatedAt'>>({
+    ...DEFAULT_PAYMENT_SETTINGS,
+    ...paymentSettings,
+    showCard: paymentSettings.showCard !== false,
+    showGooglePay: paymentSettings.showGooglePay !== false,
+    showEasypaisa: paymentSettings.showEasypaisa !== false,
+    showJazzcash: paymentSettings.showJazzcash !== false,
+    showBankTransfer: paymentSettings.showBankTransfer !== false,
+    showRaast: paymentSettings.showRaast !== false,
+    showWallet: paymentSettings.showWallet !== false,
+    showSafepay: paymentSettings.showSafepay !== false,
+    cardSettlementBank: '',
+    cardSettlementHolder: '',
+    cardSettlementIban: '',
+    cardSettlementAccountNo: '',
+    cardSettlementSwift: '',
+    prizeCurrencyEnabled: paymentSettings.prizeCurrencyEnabled === true,
+    prizeCurrencyCode: (paymentSettings.prizeCurrencyCode || 'PKR').toUpperCase(),
+    prizeCurrencyCustomRate: paymentSettings.prizeCurrencyCustomRate || 0,
+    showAllCountryCurrencies: paymentSettings.showAllCountryCurrencies !== false,
+  });
+  const [revealReceivingNumbers, setRevealReceivingNumbers] = useState(true);
+
+  useEffect(() => {
+    setGwForm({
+      ...DEFAULT_PAYMENT_SETTINGS,
+      ...paymentSettings,
+      showCard: paymentSettings.showCard !== false,
+      showGooglePay: paymentSettings.showGooglePay !== false,
+      showEasypaisa: paymentSettings.showEasypaisa !== false,
+      showJazzcash: paymentSettings.showJazzcash !== false,
+      showBankTransfer: paymentSettings.showBankTransfer !== false,
+      showRaast: paymentSettings.showRaast !== false,
+      showWallet: paymentSettings.showWallet !== false,
+      showSafepay: paymentSettings.showSafepay !== false,
+      cardSettlementBank: '',
+      cardSettlementHolder: '',
+      cardSettlementIban: '',
+      cardSettlementAccountNo: '',
+      cardSettlementSwift: '',
+      prizeCurrencyEnabled: paymentSettings.prizeCurrencyEnabled === true,
+      prizeCurrencyCode: (paymentSettings.prizeCurrencyCode || 'PKR').toUpperCase(),
+      prizeCurrencyCustomRate: paymentSettings.prizeCurrencyCustomRate || 0,
+      showAllCountryCurrencies: paymentSettings.showAllCountryCurrencies !== false,
+    });
+  }, [paymentSettings]);
+
+  const loadSafepayDashboardData = async (forceRefresh = false) => {
+    setSafepayLoading(true);
+    try {
+      const [cfg, txs] = await Promise.all([
+        fetchSafepayConfig(forceRefresh, true),
+        fetchSafepayTransactions(),
+      ]);
+      setSafepayConfig(cfg);
+      setSafepayTxs(txs);
+    } catch (err) {
+      setSafepayNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to fetch Safepay Sandbox data.',
+      });
+    } finally {
+      setSafepayLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSafepayDashboardData();
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'safepay') return;
+    void loadSafepayDashboardData();
+  }, [tab]);
+
+  useEffect(() => {
+    if (!adjustTargetUid && customers.length > 0) {
+      setAdjustTargetUid(customers[0].uid);
+    }
+  }, [customers, adjustTargetUid]);
+
+  const adminDefaultCurrencyCode = resolveAdminDefaultCurrencyCode(paymentSettings);
+  const formatAmount =
+    formatMoney ||
+    ((amountPkr: number) =>
+      formatMoneyFromPkr(amountPkr, adminDefaultCurrencyCode, paymentSettings));
+
+  // Notification Broadcast Form
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifMsg, setNotifMsg] = useState('');
+  const [notifPrizeId, setNotifPrizeId] = useState('');
+
+  const pendingPayments = payments.filter((p) => p.status === 'pending');
+  const paidPayments = payments.filter((p) => p.status === 'paid' || p.status === 'verified');
+  const pendingWalletTopups = walletTopups.filter((w) => w.status === 'pending');
+  const soldTickets = tickets.filter((t) => t.status === 'confirmed' || t.status === 'won');
+  const totalCollected = prizes.reduce((acc, p) => acc + p.collectedAmountPkr, 0);
+  const totalSold = prizes.reduce((acc, p) => acc + p.soldTickets, 0);
+  const totalPending = prizes.reduce((acc, p) => acc + p.pendingTickets, 0);
+
+  const handleReconcilePendingTickets = async (prize: Prize) => {
+    setBusyId(`reconcile_${prize.id}`);
+    setFeedback('');
+    try {
+      const res = await reconcilePrizePendingTickets(prize, admin.uid, admin.email);
+      if (res.nextPending === 0) {
+        setFeedback(
+          `Fixed "${prize.title}": cleared stale pending count (${res.previousPending} → 0). Confirmed sold: ${res.soldTickets}/${prize.totalTickets}.`
+        );
+      } else if (res.nextPending !== res.previousPending) {
+        setFeedback(
+          `Synced "${prize.title}": pending count updated (${res.previousPending} → ${res.nextPending}) matching ${res.pendingPaymentsCount} unverified payment(s) in Payments Queue.`
+        );
+      } else {
+        setFeedback(
+          `"${prize.title}" has ${res.pendingPaymentsCount} unverified pending payment(s) (${res.nextPending} tickets). Open Payments Queue to Approve or Reject them.`
+        );
+      }
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to reconcile pending tickets.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const [confirmDeleteDrawId, setConfirmDeleteDrawId] = useState<string | null>(null);
+  const [confirmClearAllWinners, setConfirmClearAllWinners] = useState(false);
+  const [confirmDeleteTicketId, setConfirmDeleteTicketId] = useState<string | null>(null);
+  const [confirmClearAllSoldTickets, setConfirmClearAllSoldTickets] = useState(false);
+  const [confirmDeletePaymentId, setConfirmDeletePaymentId] = useState<string | null>(null);
+  const [confirmClearAllUsersHistory, setConfirmClearAllUsersHistory] = useState(false);
+  const [ticketHistoryQuery, setTicketHistoryQuery] = useState('');
+
+  const handleDeleteWinnerAnnouncement = async (draw: DrawResult) => {
+    setBusyId(`del_draw_${draw.id}`);
+    setFeedback('');
+    try {
+      const res = await deleteWinnerAnnouncement(draw, admin.uid, admin.email);
+      setConfirmDeleteDrawId(null);
+      setFeedback(
+        `Deleted winner announcement for "${draw.prizeTitle}" (Ticket ${draw.winningTicketNumber})${
+          res.prizeRevertedTo
+            ? ` — prize reverted to ${res.prizeRevertedTo.replace('_', ' ')}.`
+            : '.'
+        }`
+      );
+    } catch (err) {
+      setFeedback(
+        err instanceof Error ? err.message : 'Unable to delete winner announcement.'
+      );
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleClearAllWinnerHistory = async () => {
+    setBusyId('clear_all_winners');
+    setFeedback('');
+    try {
+      const res = await clearAllWinnerHistoryByAdmin(admin.uid, admin.email);
+      setConfirmClearAllWinners(false);
+      setConfirmDeleteDrawId(null);
+      setFeedback(
+        `Cleared all winner history: removed ${res.deletedDrawsCount} winner draw(s), ${res.deletedMediaCount} winner media item(s), and ${res.deletedNotificationsCount} winner notification(s).`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to clear winner history.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleClearAllUsersHistory = async () => {
+    setBusyId('clear_all_users_history');
+    setFeedback('');
+    try {
+      const fsRes = await clearAllUsersHistoryByAdmin(admin.uid, admin.email);
+      setConfirmClearAllUsersHistory(false);
+      setSelectedCustomerUids([]);
+      setConfirmClearSelectedUsers(false);
+      setConfirmRefreshUid(null);
+      setFeedback(
+        `Account Refresh completed for ${fsRes.resetUsersCount} user account(s) (cleared ${fsRes.deletedDocsCount} payment/alert record(s)). All tickets, wallet balances, wallet payments, and profile details remain intact.`
+      );
+    } catch (err) {
+      setFeedback(
+        err instanceof Error ? err.message : 'Unable to refresh user accounts right now.'
+      );
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const toggleCustomerSelection = (uid: string) => {
+    setSelectedCustomerUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+    setConfirmClearSelectedUsers(false);
+  };
+
+  const toggleSelectAllCustomers = () => {
+    const allIds = customers.map((c) => c.uid);
+    const allSelected =
+      allIds.length > 0 && allIds.every((id) => selectedCustomerUids.includes(id));
+    setSelectedCustomerUids(allSelected ? [] : allIds);
+    setConfirmClearSelectedUsers(false);
+  };
+
+  const handleClearSelectedUsersHistory = async (targetUsers: UserProfile[], singleUid?: string) => {
+    if (targetUsers.length === 0) return;
+    setBusyId(singleUid ? `refresh_user_${singleUid}` : 'clear_selected_users_history');
+    setFeedback('');
+    try {
+      const res = await clearSelectedUsersHistoryByAdmin(targetUsers, admin.uid, admin.email);
+      setConfirmClearSelectedUsers(false);
+      setConfirmRefreshUid(null);
+      setSelectedCustomerUids((prev) =>
+        prev.filter((uid) => !targetUsers.some((u) => u.uid === uid))
+      );
+      const label =
+        targetUsers.length === 1
+          ? `"${targetUsers[0].displayName}"`
+          : `${res.resetUsersCount} selected account(s)`;
+      setFeedback(
+        `Refreshed ${label} (cleared ${res.deletedDocsCount} payment/alert record(s)). All tickets, wallet balance, wallet payments, and profile details remain untouched.`
+      );
+    } catch (err) {
+      setFeedback(
+        err instanceof Error ? err.message : 'Unable to refresh selected user account(s).'
+      );
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleDeleteSoldTicket = async (ticket: Ticket) => {
+    setBusyId(`del_tkt_${ticket.id}`);
+    setFeedback('');
+    try {
+      await deleteSoldTicketRecordByAdmin(ticket, admin.uid, admin.email);
+      setConfirmDeleteTicketId(null);
+      setFeedback(`Deleted sold ticket ${ticket.ticketNumber} (${ticket.buyerDisplayName}).`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to delete sold ticket.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleRestoreSoldTicket = async (ticket: Ticket) => {
+    setBusyId(`rst_tkt_${ticket.id}`);
+    setFeedback('');
+    try {
+      const res = await restoreSoldTicketByAdmin(ticket, admin.uid, admin.email);
+      setConfirmRestoreTicketId(null);
+      setFeedback(
+        `Restored sold ticket ${ticket.ticketNumber} (${ticket.buyerDisplayName}) back to available pool.${
+          res.refundedToWallet ? ` Refunded PKR ${ticket.pricePkr.toLocaleString('en-PK')} to wallet.` : ''
+        }${res.reopenedPrize ? ' Prize reopened to Active.' : ''}`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to restore sold ticket.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleRestoreAllActiveSoldTickets = async (activeTickets: Ticket[]) => {
+    if (activeTickets.length === 0) return;
+    setBusyId('restore_all_sold_tickets');
+    setFeedback('');
+    try {
+      const res = await restoreAllActiveSoldTicketsByAdmin(activeTickets, admin.uid, admin.email);
+      setConfirmRestoreAllSoldTickets(false);
+      setConfirmRestoreTicketId(null);
+      setFeedback(
+        `Restored ${res.restoredCount} sold ticket(s) back to available inventory.${
+          res.refundedCount > 0 ? ` Refunded ${res.refundedCount} wallet-paid ticket(s).` : ''
+        }${res.reopenedPrizesCount > 0 ? ` Reopened ${res.reopenedPrizesCount} sold-out prize(s) to Active.` : ''}`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to restore sold tickets.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleClearAllSoldTicketHistory = async () => {
+    setBusyId('clear_all_sold_tickets');
+    setFeedback('');
+    try {
+      const res = await clearAllSoldTicketHistoryByAdmin(admin.uid, admin.email);
+      setConfirmClearAllSoldTickets(false);
+      setConfirmDeleteTicketId(null);
+      setFeedback(
+        `Cleared post-winner sold ticket history: removed ${res.deletedTicketsCount} ticket(s) and ${res.deletedPaymentsCount} payment record(s).${
+          res.keptActiveTicketsCount > 0
+            ? ` Kept ${res.keptActiveTicketsCount} active-draw sold ticket(s) protected until winner announcement.`
+            : ''
+        }`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to clear sold ticket history.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleDeletePaymentHistory = async (payment: Payment) => {
+    setBusyId(`del_pay_${payment.id}`);
+    setFeedback('');
+    try {
+      const res = await deletePaymentHistoryByAdmin(payment, admin.uid, admin.email);
+      setConfirmDeletePaymentId(null);
+      setFeedback(
+        `Deleted payment record ${payment.transactionId} (${payment.userName}) and ${res.deletedTicketsCount} linked ticket(s).`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to delete payment history.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleApproveWalletTopup = async (topup: WalletTopup) => {
+    setBusyId(topup.id);
+    setWalletAdminNotice(null);
+    setFeedback('');
+    try {
+      const res = await approveWalletTopup(topup, admin.uid, admin.email);
+      setFeedback(
+        `Approved wallet top-up of PKR ${topup.amountPkr.toLocaleString('en-PK')} for ${topup.userName}. New balance: PKR ${res.newBalancePkr.toLocaleString('en-PK')}.`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to approve wallet top-up.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleRejectWalletTopup = async (topup: WalletTopup) => {
+    setBusyId(topup.id);
+    setWalletAdminNotice(null);
+    setFeedback('');
+    try {
+      const reason =
+        topupRejectReasons[topup.id] || 'Top-up transaction could not be verified on statement.';
+      await rejectWalletTopup(topup, reason, admin.uid, admin.email);
+      setFeedback(`Wallet top-up ${topup.transactionId} rejected.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to reject wallet top-up.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleAdjustCustomerWallet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWalletAdminNotice(null);
+    const target = customers.find((c) => c.uid === adjustTargetUid);
+    if (!target) {
+      setWalletAdminNotice({ kind: 'error', text: 'Please select a customer account.' });
+      return;
+    }
+    const amountNum = Math.round(Number(adjustAmount));
+    if (!Number.isFinite(amountNum) || amountNum < 1 || amountNum > 10000000) {
+      setWalletAdminNotice({
+        kind: 'error',
+        text: 'Adjustment amount must be between PKR 1 and PKR 10,000,000.',
+      });
+      return;
+    }
+
+    setBusyId('wallet_adjust');
+    try {
+      const res = await adminAdjustUserWallet({
+        targetUser: target,
+        action: adjustAction,
+        amountPkr: amountNum,
+        note: adjustNote,
+        adminUid: admin.uid,
+        adminEmail: admin.email,
+      });
+      setAdjustNote('');
+      setWalletAdminNotice({
+        kind: 'success',
+        text: `${adjustAction === 'credit' ? 'Credited' : 'Debited'} PKR ${amountNum.toLocaleString('en-PK')} for ${target.displayName}. New balance: PKR ${res.newBalancePkr.toLocaleString('en-PK')}.`,
+      });
+    } catch (err) {
+      setWalletAdminNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to adjust wallet balance.',
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleRemoveCustomer = async (customer: UserProfile) => {
+    setBusyId(customer.uid);
+    setFeedback('');
+    try {
+      await deleteCustomerByAdmin(customer, admin.uid, admin.email);
+      setConfirmRemoveUid(null);
+      setFeedback(`User profile "${customer.displayName}" removed from customer directory.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to remove user.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const openCreatePrize = () => {
+    const activeCurr = resolveAdminDefaultCurrencyCode(gwForm);
+    setEditingPrizeId(null);
+    setRelaunchSourcePrize(null);
+    setPCode('');
+    setPTitle('');
+    setPCategory('Electronics');
+    setPDesc('');
+    setPImageUrl('/src/assets/images/prize_flagship_tech_1794929358209.jpg');
+    setRawUploadedPhotoUrl('/src/assets/images/prize_flagship_tech_1794929358209.jpg');
+    setPhotoFitMode('fit');
+    setPhotoFocalPosition('center');
+    setPhotoZoomPercent(100);
+    setPhotoOffsetX(0);
+    setPhotoOffsetY(0);
+    setPhotoFrameError('');
+    setPInputCurrency(activeCurr);
+    if (activeCurr === 'PKR') {
+      setPValue('1000000');
+      setPTicketPrice('1000');
+    } else {
+      const opt = getCurrencyOption(activeCurr);
+      const valConv = convertPkrToCurrency(1000000, activeCurr, gwForm);
+      const tktConv = convertPkrToCurrency(1000, activeCurr, gwForm);
+      setPValue(valConv.toFixed(opt.decimals));
+      setPTicketPrice(tktConv.toFixed(opt.decimals));
+    }
+    setPTotalTickets('100');
+    setPMaxPerUser('5');
+    setPSchedule('');
+    setShowPrizeForm(true);
+  };
+
+  const openEditPrize = (p: Prize) => {
+    const activeCurr = resolveAdminDefaultCurrencyCode(gwForm);
+    setEditingPrizeId(p.id);
+    setRelaunchSourcePrize(null);
+    setPCode(p.code);
+    setPTitle(p.title);
+    setPCategory(p.category);
+    setPDesc(p.description);
+    setPImageUrl(p.imageUrl);
+    setRawUploadedPhotoUrl(p.imageUrl);
+    setPhotoFitMode('fit');
+    setPhotoFocalPosition('center');
+    setPhotoZoomPercent(100);
+    setPhotoOffsetX(0);
+    setPhotoOffsetY(0);
+    setPhotoFrameError('');
+    setPInputCurrency(activeCurr);
+    if (activeCurr === 'PKR') {
+      setPValue(String(p.prizeValuePkr));
+      setPTicketPrice(String(p.ticketPricePkr));
+    } else {
+      const opt = getCurrencyOption(activeCurr);
+      setPValue(convertPkrToCurrency(p.prizeValuePkr, activeCurr, gwForm).toFixed(opt.decimals));
+      setPTicketPrice(convertPkrToCurrency(p.ticketPricePkr, activeCurr, gwForm).toFixed(opt.decimals));
+    }
+    setPTotalTickets(String(p.totalTickets));
+    setPMaxPerUser(String(p.maxTicketsPerUser));
+    setPSchedule(isoToLocalDateTimeInput(p.drawScheduledAt));
+    setShowPrizeForm(true);
+  };
+
+  const openRelaunchPrize = (p: Prize) => {
+    const activeCurr = resolveAdminDefaultCurrencyCode(gwForm);
+    const nextCode = suggestRelaunchPrizeCode(p.code, prizes);
+    setTab('prizes');
+    setEditingPrizeId(null);
+    setRelaunchSourcePrize(p);
+    setPCode(nextCode);
+    setPTitle(p.title);
+    setPCategory(p.category);
+    setPDesc(p.description);
+    setPImageUrl(p.imageUrl || '/src/assets/images/prize_flagship_tech_1794929358209.jpg');
+    setRawUploadedPhotoUrl(p.imageUrl || '/src/assets/images/prize_flagship_tech_1794929358209.jpg');
+    setPhotoFitMode('fit');
+    setPhotoFocalPosition('center');
+    setPhotoZoomPercent(100);
+    setPhotoOffsetX(0);
+    setPhotoOffsetY(0);
+    setPhotoFrameError('');
+    setPInputCurrency(activeCurr);
+    if (activeCurr === 'PKR') {
+      setPValue(String(p.prizeValuePkr));
+      setPTicketPrice(String(p.ticketPricePkr));
+    } else {
+      const opt = getCurrencyOption(activeCurr);
+      setPValue(convertPkrToCurrency(p.prizeValuePkr, activeCurr, gwForm).toFixed(opt.decimals));
+      setPTicketPrice(convertPkrToCurrency(p.ticketPricePkr, activeCurr, gwForm).toFixed(opt.decimals));
+    }
+    setPTotalTickets(String(p.totalTickets));
+    setPMaxPerUser(String(p.maxTicketsPerUser));
+    setPSchedule('');
+    setShowPrizeForm(true);
+    setFeedback(
+      `Ready to edit & relaunch "${p.title}" as a brand-new prize (${nextCode}). Tickets on completed draw ${p.code} remain permanently disabled.`
+    );
+    window.setTimeout(() => {
+      prizeFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  useEffect(() => {
+    if (!relaunchPrizeRequest) return;
+    openRelaunchPrize(relaunchPrizeRequest);
+    onClearRelaunchRequest?.();
+  }, [relaunchPrizeRequest]);
+
+  useEffect(() => {
+    return () => {
+      if (photoBakeTimerRef.current !== null) {
+        window.clearTimeout(photoBakeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const applyPhotoToSelectedFrame = async (
+    rawSource: string,
+    nextFit: 'fit' | 'cover',
+    nextFocal: 'top' | 'center' | 'bottom',
+    nextZoom: number,
+    nextOffsetX: number,
+    nextOffsetY: number
+  ) => {
+    const seq = ++photoBakeSeqRef.current;
+    const framedDataUrl = await fitPrizePhotoToFrameDataUrl(rawSource, {
+      fitMode: nextFit,
+      focalPosition: nextFocal,
+      zoomPercent: nextZoom,
+      offsetXPercent: nextOffsetX,
+      offsetYPercent: nextOffsetY,
+      frameWidth: 800,
+      frameHeight: 600,
+      maxBytes: 85000,
+    });
+    if (seq === photoBakeSeqRef.current) {
+      setPImageUrl(framedDataUrl);
+      setPhotoFrameError('');
+    }
+    return framedDataUrl;
+  };
+
+  const schedulePhotoFrameBake = (
+    nextFit: 'fit' | 'cover',
+    nextFocal: 'top' | 'center' | 'bottom',
+    nextZoom: number,
+    nextOffsetX: number,
+    nextOffsetY: number,
+    immediate = false
+  ) => {
+    setPhotoFitMode(nextFit);
+    setPhotoFocalPosition(nextFocal);
+    setPhotoZoomPercent(nextZoom);
+    setPhotoOffsetX(nextOffsetX);
+    setPhotoOffsetY(nextOffsetY);
+
+    const source = rawUploadedPhotoUrl || pImageUrl;
+    if (!source) return;
+
+    if (photoBakeTimerRef.current !== null) {
+      window.clearTimeout(photoBakeTimerRef.current);
+      photoBakeTimerRef.current = null;
+    }
+
+    const run = async () => {
+      try {
+        await applyPhotoToSelectedFrame(
+          source,
+          nextFit,
+          nextFocal,
+          nextZoom,
+          nextOffsetX,
+          nextOffsetY
+        );
+      } catch {
+        setPhotoFrameError(
+          'External image blocks browser resizing; upload the photo file to adjust size.'
+        );
+      }
+    };
+
+    if (immediate) {
+      void run();
+    } else {
+      photoBakeTimerRef.current = window.setTimeout(() => {
+        photoBakeTimerRef.current = null;
+        void run();
+      }, 60);
+    }
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const rawDataUrl = await readFileAsDataUrl(file);
+      setRawUploadedPhotoUrl(rawDataUrl);
+      setPhotoZoomPercent(100);
+      setPhotoOffsetX(0);
+      setPhotoOffsetY(0);
+      await applyPhotoToSelectedFrame(rawDataUrl, photoFitMode, photoFocalPosition, 100, 0, 0);
+      setFeedback('Prize photo loaded. Adjust size or position in the frame below if needed.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to process image.');
+    }
+  };
+
+  const handlePhotoFrameOptionChange = (
+    nextFit: 'fit' | 'cover',
+    nextFocal: 'top' | 'center' | 'bottom'
+  ) => {
+    const nextY = nextFocal === 'top' ? 20 : nextFocal === 'bottom' ? -20 : 0;
+    schedulePhotoFrameBake(nextFit, nextFocal, 100, 0, nextFit === 'cover' ? nextY : 0, true);
+  };
+
+  const handleResetPhotoAdjustments = () => {
+    schedulePhotoFrameBake('fit', 'center', 100, 0, 0, true);
+  };
+
+  const prizeValuePkrConverted = convertCurrencyToPkr(Number(pValue || 0), pInputCurrency, gwForm);
+  const ticketPricePkrConverted = convertCurrencyToPkr(Number(pTicketPrice || 0), pInputCurrency, gwForm);
+
+  const handleSavePrize = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback('');
+
+    const totalNum = Math.floor(Number(pTotalTickets));
+    const maxPerUserNum = Math.floor(Number(pMaxPerUser));
+    if (!Number.isFinite(totalNum) || totalNum < 1 || totalNum > 100000) {
+      setFeedback('Total tickets must be between 1 and 100,000.');
+      return;
+    }
+    if (!Number.isFinite(maxPerUserNum) || maxPerUserNum < 1 || maxPerUserNum > totalNum) {
+      setFeedback(`Max tickets per customer must be between 1 and ${totalNum}.`);
+      return;
+    }
+
+    let isoSchedule = '';
+    if (pSchedule.trim()) {
+      const parsedDate = new Date(pSchedule);
+      if (Number.isNaN(parsedDate.getTime())) {
+        setFeedback('Please enter a valid scheduled draw date and time.');
+        return;
+      }
+      isoSchedule = parsedDate.toISOString();
+    }
+
+    const cleanCodeCheck = pCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    if (
+      !editingPrizeId &&
+      prizes.some((pr) => pr.code.trim().toUpperCase() === cleanCodeCheck)
+    ) {
+      setFeedback(
+        `Prize code "${cleanCodeCheck}" is already used by an existing campaign. Please enter a unique code for the new prize.`
+      );
+      return;
+    }
+
+    setBusyId('prize_form');
+    try {
+      let finalImageUrl = pImageUrl;
+      if (photoBakeTimerRef.current !== null) {
+        window.clearTimeout(photoBakeTimerRef.current);
+        photoBakeTimerRef.current = null;
+        const source = rawUploadedPhotoUrl || pImageUrl;
+        if (source) {
+          try {
+            finalImageUrl = await applyPhotoToSelectedFrame(
+              source,
+              photoFitMode,
+              photoFocalPosition,
+              photoZoomPercent,
+              photoOffsetX,
+              photoOffsetY
+            );
+          } catch {
+            finalImageUrl = pImageUrl;
+          }
+        }
+      }
+      const existing = editingPrizeId ? prizes.find((x) => x.id === editingPrizeId) : undefined;
+      const isAlreadyCompleted =
+        existing?.status === 'completed' || existing?.drawStatus === 'completed';
+      const nextDrawStatus = isAlreadyCompleted
+        ? 'completed'
+        : existing?.drawStatus === 'live'
+          ? 'live'
+          : isoSchedule
+            ? 'scheduled'
+            : existing?.status === 'sold_out'
+              ? 'scheduled'
+              : 'pending';
+      await createOrUpdatePrize(
+        {
+          id: editingPrizeId || undefined,
+          code: pCode,
+          title: pTitle,
+          description: pDesc,
+          category: pCategory,
+          imageUrl: finalImageUrl,
+          prizeValuePkr: prizeValuePkrConverted,
+          ticketPricePkr: ticketPricePkrConverted,
+          totalTickets: totalNum,
+          maxTicketsPerUser: maxPerUserNum,
+          drawScheduledAt: isoSchedule,
+          status: isAlreadyCompleted ? 'completed' : existing?.status,
+          drawStatus: nextDrawStatus,
+          isDisabled: editingPrizeId ? (isAlreadyCompleted ? true : Boolean(existing?.isDisabled)) : false,
+        },
+        admin.uid,
+        admin.email
+      );
+      const wasRelaunch = Boolean(relaunchSourcePrize && !editingPrizeId);
+      const relaunchFromCode = relaunchSourcePrize?.code;
+      setShowPrizeForm(false);
+      setRelaunchSourcePrize(null);
+      setFeedback(
+        editingPrizeId
+          ? 'Prize updated successfully.'
+          : wasRelaunch
+            ? `New prize "${pTitle.trim()}" (${pCode.trim().toUpperCase()}) relaunched and enabled for ticket sales. Completed draw ${relaunchFromCode} remains archived & disabled.`
+            : 'New prize published and enabled.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to save prize.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleTogglePrizeDisabled = async (p: Prize) => {
+    const nextDisabled = !Boolean(p.isDisabled);
+    setBusyId(`toggle_${p.id}`);
+    setFeedback('');
+    try {
+      await setPrizeDisabledByAdmin(p, nextDisabled, admin.uid, admin.email);
+      setFeedback(
+        nextDisabled
+          ? `Disabled prize "${p.title}" (${p.code}). It is now hidden from ticket sales until re-enabled.`
+          : `Enabled prize "${p.title}" (${p.code}). It is now live on the storefront.`
+      );
+    } catch (err) {
+      setFeedback(
+        err instanceof Error
+          ? err.message
+          : `Unable to ${nextDisabled ? 'disable' : 'enable'} prize.`
+      );
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleDeletePrize = async (p: Prize) => {
+    setBusyId(p.id);
+    setFeedback('');
+    try {
+      const res = await deletePrizeByAdmin(p, admin.uid, admin.email);
+      setConfirmDeletePrizeId(null);
+      const extras: string[] = [];
+      if (res.deletedDrawsCount > 0) extras.push(`${res.deletedDrawsCount} winner draw(s)`);
+      if (res.deletedTicketsCount > 0) extras.push(`${res.deletedTicketsCount} ticket(s)`);
+      if (res.deletedMediaCount > 0) extras.push(`${res.deletedMediaCount} media item(s)`);
+      setFeedback(
+        `Deleted prize "${p.title}"${extras.length > 0 ? ` (removed ${extras.join(', ')})` : ''}.`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Cannot delete prize.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleExportSalesCsv = () => {
+    downloadCsvReport(
+      `qismatdraw-sales-report-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Payment ID', 'Prize', 'Buyer', 'Phone', 'Method', 'Billing Country', 'Transaction ID', 'Tickets', 'Amount (PKR)', 'Status'],
+      payments.map((p) => [
+        p.id,
+        p.prizeTitle,
+        p.userName,
+        p.userPhone,
+        p.method,
+        p.billingCountry || 'Pakistan',
+        p.transactionId,
+        p.ticketNumbers.join(' | '),
+        p.amountPkr,
+        p.status,
+      ])
+    );
+  };
+
+  const handleExportDrawsCsv = () => {
+    downloadCsvReport(
+      `qismatdraw-winners-audit-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Draw ID', 'Prize', 'Winning Ticket', 'Winner', 'Eligible Pool', 'Executed At', 'Claim Status', 'Audit Digest'],
+      draws.map((d) => [
+        d.id,
+        d.prizeTitle,
+        d.winningTicketNumber,
+        d.winnerDisplayName,
+        d.eligibleTicketCount,
+        d.executedAt,
+        d.claimStatus,
+        d.auditDigest,
+      ])
+    );
+  };
+
+  const handleExportSoldTicketsCsv = () => {
+    if (soldTickets.length === 0) {
+      setFeedback('No confirmed sold tickets available to export yet.');
+      return;
+    }
+
+    const prizeById = new Map(prizes.map((p) => [p.id, p]));
+    const paymentById = new Map(payments.map((p) => [p.id, p]));
+    const customerById = new Map(customers.map((c) => [c.uid, c]));
+
+    const sortedSoldTickets = [...soldTickets].sort((a, b) => {
+      const prizeCmp = (a.prizeTitle || '').localeCompare(b.prizeTitle || '');
+      if (prizeCmp !== 0) return prizeCmp;
+      return (a.sequenceNumber ?? 0) - (b.sequenceNumber ?? 0);
+    });
+
+    downloadCsvReport(
+      `qismatdraw-sold-tickets-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        'Ticket ID',
+        'Ticket Number',
+        'Sequence #',
+        'Prize Code',
+        'Prize Title',
+        'Ticket Price (PKR)',
+        'Ticket Status',
+        'User ID',
+        'Buyer Name',
+        'Buyer Email',
+        'Buyer Phone',
+        'Payment ID',
+        'Transaction ID',
+        'Payment Method',
+        'Billing Country',
+        'Issued At (PKT)',
+        'Updated At (PKT)',
+      ],
+      sortedSoldTickets.map((t) => {
+        const prize = prizeById.get(t.prizeId);
+        const payment = paymentById.get(t.paymentId);
+        const customer = customerById.get(t.userId);
+        return [
+          t.id,
+          t.ticketNumber,
+          t.sequenceNumber,
+          prize?.code || '',
+          t.prizeTitle || prize?.title || '',
+          t.pricePkr,
+          t.status,
+          t.userId,
+          customer?.displayName || t.buyerDisplayName || payment?.userName || '',
+          customer?.email || '',
+          customer?.phone || payment?.userPhone || '',
+          t.paymentId,
+          payment?.transactionId || '',
+          payment?.method || '',
+          payment?.billingCountry || 'Pakistan',
+          formatPktDateTime(t.createdAt),
+          formatPktDateTime(t.updatedAt),
+        ];
+      })
+    );
+
+    setFeedback(`Exported ${sortedSoldTickets.length} sold ticket record(s) to CSV.`);
+  };
+
+  const handleSendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (notifTitle.trim().length < 2 || notifMsg.trim().length < 2) {
+      setFeedback('Notification title and message must each be at least 2 characters.');
+      return;
+    }
+    setBusyId('broadcast');
+    setFeedback('');
+    try {
+      const targetUserIds = notifPrizeId
+        ? Array.from(
+            new Set(
+              tickets
+                .filter((t) => t.prizeId === notifPrizeId && t.status === 'confirmed')
+                .map((t) => t.userId)
+            )
+          )
+        : customers.map((c) => c.uid);
+      if (targetUserIds.length === 0) {
+        setFeedback('No eligible recipients found for that selection.');
+        return;
+      }
+      await sendCustomBroadcastNotification(
+        targetUserIds,
+        notifTitle.trim(),
+        notifMsg.trim(),
+        'draw_live',
+        notifPrizeId,
+        admin.uid,
+        admin.email
+      );
+      setNotifTitle('');
+      setNotifMsg('');
+      setFeedback(`Sent announcement to ${targetUserIds.length} recipient(s).`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to send announcement.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleUpdateClaimStatus = async (draw: DrawResult, nextStatus: ClaimStatus) => {
+    setBusyId(`claim_${draw.id}`);
+    setFeedback('');
+    try {
+      await updateDrawClaimStatus(
+        draw,
+        nextStatus,
+        draw.claimNotes,
+        admin.uid,
+        admin.email,
+        true
+      );
+      setFeedback(
+        `Claim status for ticket ${draw.winningTicketNumber} updated to ${nextStatus.replace('_', ' ')}.`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to update claim status.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSaveGateways = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyId('gateways');
+    setFeedback('');
+    try {
+      await savePaymentSettings(gwForm, admin.uid, admin.email);
+      setFeedback('Payment receiving account details and visibility saved.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to save payment account settings.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  type VisibilityKey =
+    | 'showWallet'
+    | 'showSafepay'
+    | 'showCard'
+    | 'showGooglePay'
+    | 'showBankTransfer'
+    | 'showEasypaisa'
+    | 'showJazzcash'
+    | 'showRaast';
+
+  const handleCopySafepayText = async (key: string, value: string) => {
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      setSafepayCopiedKey(key);
+      window.setTimeout(() => setSafepayCopiedKey(''), 1800);
+    }
+  };
+
+  const handleGenerateSafepayTestLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSafepayNotice(null);
+    const rawNum = Number(safepayTestAmount);
+    const amountNum = Math.round(rawNum * 100) / 100;
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      setSafepayNotice({
+        kind: 'error',
+        text: 'Please enter a valid custom PKR amount greater than 0.',
+      });
+      return;
+    }
+    setBusyId('safepay_test_link');
+    try {
+      const order = await createSafepaySession({
+        isTestPayment: true,
+        purpose: 'ticket',
+        paymentMethod: safepayTestMethod,
+        amountPkr: amountNum,
+        userId: admin.uid,
+        userName: admin.displayName,
+        userEmail: admin.email,
+        userPhone: admin.phone,
+        prizeId: 'safepay_sandbox_test',
+        prizeTitle: `Admin Safepay Sandbox Test (${safepayTestMethod.toUpperCase()} · PKR ${amountNum.toLocaleString('en-PK')})`,
+        ticketCount: 0,
+      });
+      setLatestGeneratedSafepayOrder(order);
+      setSafepayTxs((prev) => [order, ...prev.filter((o) => o.orderId !== order.orderId)]);
+      setSafepayNotice({
+        kind: 'success',
+        text: `Generated Safepay Sandbox ${safepayTestMethod.toUpperCase()} link for PKR ${amountNum.toLocaleString('en-PK')} (${order.orderId}).`,
+      });
+    } catch (err) {
+      setSafepayNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to generate Safepay Sandbox link.',
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleVerifySafepayTx = async (tx: SafepayOrderRecord) => {
+    setBusyId(`sf_verify_${tx.orderId}`);
+    setSafepayNotice(null);
+    try {
+      const res = await verifySafepayPayment({ orderId: tx.orderId, tracker: tx.tracker });
+      setSafepayTxs((prev) =>
+        prev.map((item) => (item.orderId === res.order.orderId ? res.order : item))
+      );
+
+      let syncedCount = 0;
+      let syncedWalletTopup = false;
+      if (res.verified && res.status === 'paid') {
+        if (res.order.purpose === 'wallet_topup' && res.order.topupId) {
+          const topupDoc = walletTopups.find((t) => t.id === res.order.topupId);
+          if (topupDoc && topupDoc.status === 'pending') {
+            const out = await autoConfirmGatewayWalletTopup({
+              topup: topupDoc,
+              actorUid: admin.uid,
+              actorEmail: admin.email,
+              isAdmin: true,
+            });
+            syncedWalletTopup = out.confirmed;
+          }
+        }
+        if (res.order.paymentIds.length > 0) {
+          for (const pid of res.order.paymentIds) {
+            const payDoc = payments.find((p) => p.id === pid);
+            if (payDoc && payDoc.status === 'pending') {
+              await autoConfirmGatewayPayment({
+                payment: payDoc,
+                actorUid: admin.uid,
+                actorEmail: admin.email,
+                isAdmin: true,
+              });
+              syncedCount++;
+            }
+          }
+        }
+      } else if (
+        res.status === 'cancelled' ||
+        res.status === 'failed' ||
+        res.status === 'expired'
+      ) {
+        const reason =
+          res.status === 'cancelled'
+            ? 'Cancelled on Safepay Sandbox checkout.'
+            : res.status === 'expired'
+              ? 'Payment session expired without completion.'
+              : 'Payment failed on Safepay Sandbox checkout.';
+        if (res.order.purpose === 'wallet_topup' && res.order.topupId) {
+          const topupDoc = walletTopups.find((t) => t.id === res.order.topupId);
+          if (topupDoc && topupDoc.status === 'pending') {
+            await autoRejectGatewayWalletTopup({
+              topup: topupDoc,
+              reason,
+              actorUid: admin.uid,
+              actorEmail: admin.email,
+              isAdmin: true,
+            });
+            syncedWalletTopup = true;
+          }
+        }
+        if (res.order.paymentIds.length > 0) {
+          for (const pid of res.order.paymentIds) {
+            const payDoc = payments.find((p) => p.id === pid);
+            if (payDoc && payDoc.status === 'pending') {
+              await autoReleaseGatewayPayment({
+                payment: payDoc,
+                reason,
+                targetStatus: res.status,
+                actorUid: admin.uid,
+                actorEmail: admin.email,
+                isAdmin: true,
+              });
+              syncedCount++;
+            }
+          }
+        }
+      }
+
+      setSafepayNotice({
+        kind: res.verified ? 'success' : 'error',
+        text: res.verified
+          ? `Synced PAID from Safepay (${res.safepayState})${syncedWalletTopup ? ' — wallet balance credited automatically' : ''}${syncedCount > 0 ? ` — ${syncedCount} ticket order(s) confirmed automatically` : ''}.`
+          : `Safepay status for ${res.order.orderId}: ${res.status.toUpperCase()} (${res.safepayState})${res.reporterError ? ` — ${res.reporterError}` : ''}.`,
+      });
+
+      // Auto-refresh payment status 1 time after verification; if still pending, refresh 1 more time then stop
+      void fetchSafepayTransactions()
+        .then((txs) => setSafepayTxs(txs))
+        .catch(() => {});
+      if (!res.verified && res.status === 'pending') {
+        window.setTimeout(() => {
+          void verifySafepayPayment({ orderId: tx.orderId, tracker: tx.tracker })
+            .then(async (retryRes) => {
+              setSafepayTxs((prev) =>
+                prev.map((item) => (item.orderId === retryRes.order.orderId ? retryRes.order : item))
+              );
+              if (retryRes.verified && retryRes.status === 'paid') {
+                if (retryRes.order.purpose === 'wallet_topup' && retryRes.order.topupId) {
+                  const topupDoc = walletTopups.find((t) => t.id === retryRes.order.topupId);
+                  if (topupDoc && topupDoc.status === 'pending') {
+                    await autoConfirmGatewayWalletTopup({
+                      topup: topupDoc,
+                      actorUid: admin.uid,
+                      actorEmail: admin.email,
+                      isAdmin: true,
+                    });
+                  }
+                }
+                if (retryRes.order.paymentIds.length > 0) {
+                  for (const pid of retryRes.order.paymentIds) {
+                    const payDoc = payments.find((p) => p.id === pid);
+                    if (payDoc && payDoc.status === 'pending') {
+                      await autoConfirmGatewayPayment({
+                        payment: payDoc,
+                        actorUid: admin.uid,
+                        actorEmail: admin.email,
+                        isAdmin: true,
+                      });
+                    }
+                  }
+                }
+              }
+            })
+            .catch(() => {});
+        }, 1500);
+      }
+    } catch (err) {
+      setSafepayNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to sync Safepay transaction.',
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const safepayTimeframeLabel = (tf: SafepayClearTimeframe): string => {
+    if (tf === 'current') return 'Current (Today)';
+    if (tf === 'last_week') return 'Last Week (7 Days)';
+    if (tf === 'last_month') return 'Last Month (30 Days)';
+    if (tf === 'older_than_week') return 'Older than 1 Week';
+    if (tf === 'older_than_month') return 'Older than 1 Month';
+    return 'All Paid History';
+  };
+
+  const matchesSafepayTimeframe = (
+    tx: SafepayOrderRecord,
+    tf: SafepayClearTimeframe
+  ): boolean => {
+    if (tf === 'all') return true;
+    const rawTs = tx.verifiedAt || tx.updatedAt || tx.createdAt;
+    const tsMs = new Date(rawTs).getTime();
+    if (!Number.isFinite(tsMs)) {
+      return tf === 'older_than_week' || tf === 'older_than_month';
+    }
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const ageMs = Math.max(0, Date.now() - tsMs);
+    if (tf === 'current') return ageMs <= DAY_MS;
+    if (tf === 'last_week') return ageMs <= 7 * DAY_MS;
+    if (tf === 'last_month') return ageMs <= 30 * DAY_MS;
+    if (tf === 'older_than_week') return ageMs > 7 * DAY_MS;
+    if (tf === 'older_than_month') return ageMs > 30 * DAY_MS;
+    return true;
+  };
+
+  const handleClearSafepayHistory = async (
+    scope: SafepayClearScope,
+    timeframe: SafepayClearTimeframe = 'all'
+  ) => {
+    const activeTimeframe: SafepayClearTimeframe = scope === 'paid' ? timeframe : 'all';
+    setBusyId(`sf_clear_${scope}`);
+    setSafepayNotice(null);
+    setConfirmSafepayClearScope(null);
+    try {
+      const res = await clearSafepayHistory(scope, activeTimeframe);
+      setSafepayTxs(res.transactions);
+      if (
+        latestGeneratedSafepayOrder &&
+        res.clearedOrderIds.includes(latestGeneratedSafepayOrder.orderId)
+      ) {
+        setLatestGeneratedSafepayOrder(null);
+      }
+
+      let firestoreCleared = 0;
+      const clearedIdSet = new Set(res.clearedOrderIds);
+      const isUnsuccessfulStatus = (s: Payment['status']) =>
+        s === 'failed' || s === 'cancelled' || s === 'expired' || s === 'rejected';
+      const matchingFirestoreSafepay = payments.filter((p) => {
+        const isGatewayPayment = Boolean(p.safepayOrderId) || p.method === 'safepay';
+        if (!isGatewayPayment) return false;
+        if (scope === 'paid') {
+          if (p.status !== 'paid' && p.status !== 'verified') return false;
+          return Boolean(p.safepayOrderId && clearedIdSet.has(p.safepayOrderId));
+        }
+        if (scope === 'pending') return p.status === 'pending';
+        if (scope === 'rejected') return isUnsuccessfulStatus(p.status);
+        return p.status === 'pending' || isUnsuccessfulStatus(p.status);
+      });
+      if (matchingFirestoreSafepay.length > 0) {
+        const fsRes = await clearSafepayPaymentsHistory({
+          payments: matchingFirestoreSafepay,
+          scope,
+          adminUid: admin.uid,
+          adminEmail: admin.email,
+        });
+        firestoreCleared = fsRes.clearedCount;
+      }
+
+      const scopeLabel =
+        scope === 'paid'
+          ? `paid (${safepayTimeframeLabel(activeTimeframe)})`
+          : scope === 'pending'
+            ? 'in-progress'
+            : scope === 'rejected'
+              ? 'failed / cancelled / expired'
+              : 'unpaid (in-progress, failed, cancelled, expired)';
+
+      if (res.clearedCount === 0 && firestoreCleared === 0) {
+        setSafepayNotice({
+          kind: 'success',
+          text: `No ${scopeLabel} Safepay records were found to clear.`,
+        });
+      } else {
+        setSafepayNotice({
+          kind: 'success',
+          text: `Cleared ${res.clearedCount} ${scopeLabel} Safepay Sandbox record(s)${
+            firestoreCleared > 0
+              ? ` and ${firestoreCleared} linked payment history record(s)`
+              : ''
+          }.${
+            scope === 'paid'
+              ? ' All issued tickets, draws, and user wallet balances remain intact.'
+              : ' Paid records were kept intact.'
+          }`,
+        });
+      }
+    } catch (err) {
+      setSafepayNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to clear Safepay history.',
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleDeleteSingleSafepayTx = async (tx: SafepayOrderRecord) => {
+    setBusyId(`sf_del_${tx.orderId}`);
+    setSafepayNotice(null);
+    setConfirmSafepayDeleteOrderId(null);
+    try {
+      const updated = await deleteSafepayOrder(tx.orderId);
+      setSafepayTxs(updated);
+      if (latestGeneratedSafepayOrder?.orderId === tx.orderId) {
+        setLatestGeneratedSafepayOrder(null);
+      }
+
+      const linkedPayments = payments.filter((p) => {
+        const matchesOrder =
+          (tx.paymentIds.length > 0 && tx.paymentIds.includes(p.id)) ||
+          p.safepayOrderId === tx.orderId;
+        if (!matchesOrder) return false;
+        const isGateway = Boolean(p.safepayOrderId) || p.method === 'safepay';
+        if (!isGateway) return false;
+        if (tx.status === 'paid') {
+          return p.status === 'paid' || p.status === 'verified';
+        }
+        return p.status !== 'paid' && p.status !== 'verified';
+      });
+      if (linkedPayments.length > 0) {
+        await clearSafepayPaymentsHistory({
+          payments: linkedPayments,
+          scope: tx.status === 'paid' ? 'paid' : 'pending_and_rejected',
+          adminUid: admin.uid,
+          adminEmail: admin.email,
+        });
+      }
+
+      setSafepayNotice({
+        kind: 'success',
+        text: `Removed ${tx.orderId} (${tx.status.toUpperCase()}) from Safepay Sandbox history.${
+          tx.status === 'paid' ? ' Issued tickets and wallet balances remain untouched.' : ''
+        }`,
+      });
+    } catch (err) {
+      setSafepayNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to remove Safepay record.',
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleClearPaymentsTabSafepayHistory = async (scope: SafepayClearScope) => {
+    setBusyId(`pay_sf_clear_${scope}`);
+    setFeedback('');
+    setConfirmPaymentsSafepayClearScope(null);
+    try {
+      const fsRes = await clearSafepayPaymentsHistory({
+        payments,
+        scope,
+        adminUid: admin.uid,
+        adminEmail: admin.email,
+      });
+      const scopeLabel =
+        scope === 'pending'
+          ? 'pending'
+          : scope === 'rejected'
+            ? 'rejected'
+            : 'pending and rejected';
+      setFeedback(
+        fsRes.clearedCount > 0
+          ? `Cleared ${fsRes.clearedCount} Safepay ${scopeLabel} payment record(s)${
+              fsRes.releasedPendingCount > 0
+                ? ` and released ${fsRes.releasedPendingCount} pending ticket reservation(s)`
+                : ''
+            }.`
+          : `No Safepay ${scopeLabel} payment records to clear.`
+      );
+    } catch (err) {
+      setFeedback(
+        err instanceof Error ? err.message : 'Unable to clear Safepay payment history.'
+      );
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleClearAllPaymentHistory = async () => {
+    setBusyId('clear_all_payment_history');
+    setFeedback('');
+    setConfirmClearAllPaymentHistory(false);
+    try {
+      const res = await clearPaymentHistoryByAdmin(admin.uid, admin.email);
+      if (res.totalDeleted === 0) {
+        setFeedback(
+          res.keptPendingCount > 0
+            ? `No finalized payment history to clear (${res.keptPendingCount} active checkout session(s) preserved).`
+            : 'No payment history records to clear.'
+        );
+      } else {
+        setFeedback(
+          `Cleared ${res.deletedPaymentsCount} payment history record(s). Wallet payments and saved payment details remain intact.${
+            res.keptPendingCount > 0
+              ? ` ${res.keptPendingCount} active checkout session(s) kept safe.`
+              : ''
+          }`
+        );
+      }
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to clear payment history.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleClearAllAlertsHistory = async () => {
+    setBusyId('clear_all_alerts_history');
+    setFeedback('');
+    setConfirmClearAllAlertsHistory(false);
+    try {
+      const res = await clearAlertsHistoryByAdmin(admin.uid, admin.email);
+      setFeedback(
+        res.deletedAlertsCount > 0
+          ? `Cleared ${res.deletedAlertsCount} alert notification(s) from history.`
+          : 'No alerts history to clear.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to clear alerts history.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleToggleAccountVisibility = async (key: VisibilityKey, label: string) => {
+    const nextValue = gwForm[key] === false;
+    const nextForm = { ...gwForm, [key]: nextValue };
+    setGwForm(nextForm);
+    setBusyId(`vis_${key}`);
+    setFeedback('');
+    try {
+      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      setFeedback(
+        nextValue
+          ? `${label} is now ENABLED for customers at checkout.`
+          : `${label} is now DISABLED for customers at checkout.`
+      );
+    } catch (err) {
+      setGwForm(gwForm);
+      setFeedback(err instanceof Error ? err.message : 'Unable to update payment option status.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSetAllCheckoutPaymentOptions = async (enableAll: boolean) => {
+    const nextForm = {
+      ...gwForm,
+      showCard: enableAll,
+      showGooglePay: enableAll,
+      showJazzcash: enableAll,
+      showEasypaisa: enableAll,
+      showRaast: enableAll,
+      showWallet: enableAll,
+      showBankTransfer: enableAll,
+    };
+    setGwForm(nextForm);
+    setBusyId(enableAll ? 'vis_all_on' : 'vis_all_off');
+    setFeedback('');
+    try {
+      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      setFeedback(
+        enableAll
+          ? 'All checkout payment options are now ENABLED for customers.'
+          : 'All checkout payment options are now DISABLED for customers.'
+      );
+    } catch (err) {
+      setGwForm(gwForm);
+      setFeedback(err instanceof Error ? err.message : 'Unable to update payment options.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleTogglePrizeCurrency = async () => {
+    const nextEnabled = !(gwForm.prizeCurrencyEnabled === true);
+    const nextForm = { ...gwForm, prizeCurrencyEnabled: nextEnabled };
+    setGwForm(nextForm);
+    setBusyId('toggle_prize_currency');
+    setFeedback('');
+    try {
+      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      const code = (nextForm.prizeCurrencyCode || 'PKR').toUpperCase();
+      setFeedback(
+        nextEnabled
+          ? `Manual Prize Currency turned ON — prizes now display in ${code}.`
+          : 'Manual Prize Currency turned OFF — prizes reverted to default PKR.'
+      );
+    } catch (err) {
+      setGwForm(gwForm);
+      setFeedback(err instanceof Error ? err.message : 'Unable to update prize currency setting.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleToggleShowAllCurrencies = async () => {
+    const nextShow = gwForm.showAllCountryCurrencies === false;
+    const nextForm = { ...gwForm, showAllCountryCurrencies: nextShow };
+    setGwForm(nextForm);
+    setBusyId('toggle_all_currencies');
+    setFeedback('');
+    try {
+      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      setFeedback(
+        nextShow
+          ? 'All Countries Currency Option turned ON for customers.'
+          : 'All Countries Currency Option turned OFF for customers.'
+      );
+    } catch (err) {
+      setGwForm(gwForm);
+      setFeedback(err instanceof Error ? err.message : 'Unable to update all-countries currency setting.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSaveCurrencySelection = async (
+    nextCode: string,
+    nextCustomRate = gwForm.prizeCurrencyCustomRate ?? 0
+  ) => {
+    const cleanCode = nextCode.toUpperCase();
+    const nextForm = {
+      ...gwForm,
+      prizeCurrencyCode: cleanCode,
+      prizeCurrencyCustomRate: nextCustomRate,
+    };
+    setGwForm(nextForm);
+    setBusyId('save_currency_code');
+    setFeedback('');
+    try {
+      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      const opt = getCurrencyOption(cleanCode);
+      setFeedback(
+        `Prize currency updated to ${opt.code} — ${opt.country} (${opt.name})${
+          nextForm.prizeCurrencyEnabled ? ' (Active).' : ' (Saved — turn ON to activate).'
+        }`
+      );
+    } catch (err) {
+      setGwForm(gwForm);
+      setFeedback(err instanceof Error ? err.message : 'Unable to save selected prize currency.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSeedStarter = async () => {
+    setBusyId('seed');
+    setFeedback('');
+    try {
+      const seeded = await seedStarterCatalogIfEmpty(admin.uid, admin.email);
+      setFeedback(
+        seeded
+          ? 'Starter PKR prizes and payment gateways initialized.'
+          : 'Prizes already exist in catalog.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to initialize starter prizes.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  useEffect(() => {
+    if (!showMaintEditor) {
+      setMaintTitle(maintenanceSettings.title || DEFAULT_MAINTENANCE_SETTINGS.title);
+      setMaintMessage(maintenanceSettings.message || DEFAULT_MAINTENANCE_SETTINGS.message);
+      setMaintEstimatedReturn(maintenanceSettings.estimatedReturn || '');
+    }
+  }, [
+    maintenanceSettings.title,
+    maintenanceSettings.message,
+    maintenanceSettings.estimatedReturn,
+    showMaintEditor,
+  ]);
+
+  const handleToggleAppMaintenance = async (nextEnabled: boolean) => {
+    setBusyId('app_maintenance');
+    setMaintNotice(null);
+    setConfirmStopApp(false);
+    try {
+      await saveMaintenanceSettings(admin.uid, admin.email, {
+        enabled: nextEnabled,
+        title: maintTitle,
+        message: maintMessage,
+        estimatedReturn: maintEstimatedReturn,
+      });
+      const msg = nextEnabled
+        ? 'Application stopped for maintenance. Customers now see the maintenance screen.'
+        : 'Application started. Qismat Draw is now live for all customers.';
+      setMaintNotice({ kind: 'success', text: msg });
+      setFeedback(msg);
+    } catch (err) {
+      setMaintNotice({
+        kind: 'error',
+        text: formatUserFriendlyFirebaseError(
+          err,
+          'Unable to update application maintenance status.'
+        ),
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSaveMaintenanceNotice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyId('app_maintenance_msg');
+    setMaintNotice(null);
+    try {
+      await saveMaintenanceSettings(admin.uid, admin.email, {
+        enabled: maintenanceSettings.enabled,
+        title: maintTitle,
+        message: maintMessage,
+        estimatedReturn: maintEstimatedReturn,
+      });
+      setMaintNotice({
+        kind: 'success',
+        text: 'Maintenance notice message saved.',
+      });
+      setShowMaintEditor(false);
+    } catch (err) {
+      setMaintNotice({
+        kind: 'error',
+        text: formatUserFriendlyFirebaseError(err, 'Unable to save maintenance message.'),
+      });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  return (
+    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold text-emerald-800 mb-1">Administrator Operations</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-zinc-900 font-display">
+            Draw & Payment Control Center
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleExportSoldTicketsCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Sold Tickets CSV ({soldTickets.length})
+          </button>
+          <button
+            onClick={handleExportSalesCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Sales CSV
+          </button>
+          <button
+            onClick={handleExportDrawsCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Draws CSV
+          </button>
+          {prizes.length === 0 && (
+            <button
+              onClick={handleSeedStarter}
+              disabled={busyId === 'seed'}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-emerald-900 text-white hover:bg-emerald-800 rounded-lg cursor-pointer"
+            >
+              Initialize Starter Prizes
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Application Start / Stop Maintenance Control */}
+      <div
+        className={`rounded-xl border p-5 space-y-4 ${
+          maintenanceSettings.enabled
+            ? 'bg-amber-50/80 border-amber-300'
+            : 'bg-white border-zinc-200'
+        }`}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                maintenanceSettings.enabled
+                  ? 'bg-amber-200/80 text-amber-900'
+                  : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+              }`}
+            >
+              {maintenanceSettings.enabled ? (
+                <Wrench className="w-5 h-5" />
+              ) : (
+                <Power className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-zinc-900">
+                  {maintenanceSettings.enabled
+                    ? 'Application Stopped — Maintenance Mode Active'
+                    : 'Application Running — Live for Customers'}
+                </h2>
+              </div>
+              <p className="text-xs text-zinc-600 mt-1">
+                {maintenanceSettings.enabled
+                  ? 'Customers currently see the maintenance notice and cannot browse or purchase tickets. Admin access remains active.'
+                  : 'Customers can browse draws, sign in, and purchase tickets normally. Stop the application anytime for maintenance.'}
+              </p>
+              {maintenanceSettings.estimatedReturn && (
+                <p className="text-xs text-zinc-700 font-medium mt-1">
+                  Expected return: {maintenanceSettings.estimatedReturn}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowMaintEditor((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-800 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              {showMaintEditor ? 'Hide Notice Form' : 'Edit Maintenance Notice'}
+            </button>
+
+            {maintenanceSettings.enabled ? (
+              <button
+                type="button"
+                disabled={busyId === 'app_maintenance'}
+                onClick={() => handleToggleAppMaintenance(false)}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Power className="w-3.5 h-3.5" />
+                {busyId === 'app_maintenance' ? 'Starting...' : 'Start Application (Go Live)'}
+              </button>
+            ) : confirmStopApp ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busyId === 'app_maintenance'}
+                  onClick={() => handleToggleAppMaintenance(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-bold bg-red-700 hover:bg-red-800 text-white rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  {busyId === 'app_maintenance' ? 'Stopping...' : 'Confirm Stop App'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmStopApp(false)}
+                  className="inline-flex items-center min-h-[40px] px-3 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busyId === 'app_maintenance'}
+                onClick={() => setConfirmStopApp(true)}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-bold bg-red-700 hover:bg-red-800 text-white rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Power className="w-3.5 h-3.5" />
+                Stop Application (Maintenance)
+              </button>
+            )}
+          </div>
+        </div>
+
+        {maintNotice && (
+          <div
+            className={`p-3 rounded-lg text-xs font-medium border ${
+              maintNotice.kind === 'error'
+                ? 'bg-red-50 border-red-200 text-red-800'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            }`}
+          >
+            {maintNotice.text}
+          </div>
+        )}
+
+        {showMaintEditor && (
+          <form
+            onSubmit={handleSaveMaintenanceNotice}
+            className="pt-4 border-t border-zinc-200 grid grid-cols-1 md:grid-cols-2 gap-4"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Maintenance Title
+              </label>
+              <input
+                type="text"
+                value={maintTitle}
+                onChange={(e) => setMaintTitle(e.target.value)}
+                maxLength={120}
+                required
+                placeholder="Scheduled Maintenance"
+                className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/15"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Expected Return Time (Optional)
+              </label>
+              <input
+                type="text"
+                value={maintEstimatedReturn}
+                onChange={(e) => setMaintEstimatedReturn(e.target.value)}
+                maxLength={100}
+                placeholder="e.g., Back online in 30 minutes"
+                className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/15"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Customer Maintenance Message
+              </label>
+              <textarea
+                value={maintMessage}
+                onChange={(e) => setMaintMessage(e.target.value)}
+                maxLength={500}
+                rows={3}
+                required
+                placeholder="Explain why Qismat Draw is paused and when customers can return."
+                className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/15"
+              />
+            </div>
+
+            <div className="md:col-span-2 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowMaintEditor(false)}
+                className="px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 rounded-lg cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === 'app_maintenance_msg'}
+                className="px-4 py-2 text-xs font-bold bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {busyId === 'app_maintenance_msg' ? 'Saving...' : 'Save Maintenance Notice'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* KPI Metrics */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-zinc-200 rounded-xl p-5">
+          <div className="text-xs text-zinc-500">Total Collected Sales</div>
+          <div className="text-2xl font-bold font-mono-tabular text-emerald-900 mt-1.5">
+            {formatAmount(totalCollected)}
+          </div>
+        </div>
+        <div className="bg-white border border-zinc-200 rounded-xl p-5">
+          <div className="text-xs text-zinc-500">Confirmed Sold Tickets</div>
+          <div className="text-2xl font-bold font-mono-tabular text-zinc-900 mt-1.5">
+            {totalSold}
+          </div>
+        </div>
+        <div className="bg-white border border-zinc-200 rounded-xl p-5">
+          <div className="text-xs text-zinc-500">Auto-Verified Paid Orders</div>
+          <div className="text-2xl font-bold font-mono-tabular text-emerald-800 mt-1.5">
+            {paidPayments.length}
+            {pendingPayments.length > 0 ? (
+              <span className="text-xs font-semibold text-amber-700 ml-2">
+                ({pendingPayments.length} in checkout · {totalPending} reserved)
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <div className="bg-white border border-zinc-200 rounded-xl p-5">
+          <div className="text-xs text-zinc-500">Completed Draws</div>
+          <div className="text-2xl font-bold font-mono-tabular text-zinc-900 mt-1.5">
+            {draws.length}
+          </div>
+        </div>
+      </div>
+
+      {feedback && (
+        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900">
+          {feedback}
+        </div>
+      )}
+
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-100 rounded-lg w-fit">
+        {[
+          { id: 'payments', label: `Transactions (${payments.length})` },
+          { id: 'tickets', label: `Sold Tickets (${soldTickets.length})` },
+          { id: 'safepay', label: `Safepay Sandbox (${safepayTxs.length})` },
+          { id: 'wallet', label: `Wallet (${pendingWalletTopups.length})` },
+          { id: 'prizes', label: `Prizes (${prizes.length})` },
+          { id: 'draws', label: `Draws & Winners (${draws.length})` },
+          { id: 'gateways', label: 'Payment Accounts' },
+          { id: 'customers', label: `Customers (${customers.length})` },
+          { id: 'security', label: 'Security & Password Reset' },
+          { id: 'audit', label: `Audit & Alerts (${notifications.length})` },
+        ].map((item) => (
+          <button
+            key={item.id}
+            onClick={() => setTab(item.id as AdminTab)}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === item.id
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 1. Automatic Payment Transactions History */}
+      {tab === 'payments' && (() => {
+        const isGatewayPayment = (p: Payment) =>
+          Boolean(p.safepayOrderId) || p.method === 'safepay';
+        const isUnsuccessfulStatus = (s: Payment['status']) =>
+          s === 'failed' || s === 'cancelled' || s === 'expired' || s === 'rejected';
+
+        const paidCount = payments.filter((p) => p.status === 'paid' || p.status === 'verified').length;
+        const failedCount = payments.filter((p) => p.status === 'failed' || p.status === 'rejected').length;
+        const cancelledCount = payments.filter((p) => p.status === 'cancelled').length;
+        const expiredCount = payments.filter((p) => p.status === 'expired').length;
+        const processingCount = payments.filter((p) => p.status === 'pending').length;
+
+        const safepayPendingCount = payments.filter(
+          (p) => isGatewayPayment(p) && p.status === 'pending'
+        ).length;
+        const safepayUnsuccessfulCount = payments.filter(
+          (p) => isGatewayPayment(p) && isUnsuccessfulStatus(p.status)
+        ).length;
+        const safepayClearableTotal = safepayPendingCount + safepayUnsuccessfulCount;
+
+        const filteredPayments = payments.filter((p) => {
+          if (paymentStatusFilter === 'paid') return p.status === 'paid' || p.status === 'verified';
+          if (paymentStatusFilter === 'failed') return p.status === 'failed' || p.status === 'rejected';
+          if (paymentStatusFilter === 'cancelled') return p.status === 'cancelled';
+          if (paymentStatusFilter === 'expired') return p.status === 'expired';
+          if (paymentStatusFilter === 'pending') return p.status === 'pending';
+          return true;
+        });
+
+        const getStatusBadge = (status: Payment['status']) => {
+          if (status === 'paid' || status === 'verified') {
+            return {
+              label: 'PAID',
+              cls: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+            };
+          }
+          if (status === 'failed' || status === 'rejected') {
+            return {
+              label: 'FAILED',
+              cls: 'bg-red-50 border-red-200 text-red-700',
+            };
+          }
+          if (status === 'cancelled') {
+            return {
+              label: 'CANCELLED',
+              cls: 'bg-zinc-100 border-zinc-300 text-zinc-700',
+            };
+          }
+          if (status === 'expired') {
+            return {
+              label: 'EXPIRED',
+              cls: 'bg-orange-50 border-orange-200 text-orange-800',
+            };
+          }
+          return {
+            label: 'PROCESSING',
+            cls: 'bg-amber-50 border-amber-200 text-amber-800',
+          };
+        };
+
+        return (
+        <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+          <div className="p-6 border-b border-zinc-200 flex flex-col gap-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-zinc-900">
+                    Automatic Payment Transactions
+                  </h2>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase">
+                    <ShieldCheck className="w-3 h-3" />
+                    Auto-Verified
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-500 mt-1">
+                  All online gateway and Wallet payments are verified automatically by the backend. Tickets are issued only after confirmed payment verification and atomic inventory allocation; unpaid sessions expire automatically after {Math.round((safepayConfig?.checkoutTimeoutSeconds || 600) / 60)} minutes. Payment and alerts history clears automatically 1 week ({HISTORY_AUTO_CLEAR_DAYS} days) after draw announcement.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {payments.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_payment_history'}
+                    onClick={() => {
+                      setConfirmPaymentsSafepayClearScope(null);
+                      setConfirmClearAllAlertsHistory(false);
+                      setConfirmClearAllPaymentHistory(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-45 text-white rounded-lg cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {busyId === 'clear_all_payment_history'
+                      ? 'Clearing...'
+                      : 'Clear Payment History'}
+                  </button>
+                )}
+                {notifications.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_alerts_history'}
+                    onClick={() => {
+                      setConfirmPaymentsSafepayClearScope(null);
+                      setConfirmClearAllPaymentHistory(false);
+                      setConfirmClearAllAlertsHistory(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-amber-900 border border-amber-200 rounded-lg cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    {busyId === 'clear_all_alerts_history'
+                      ? 'Clearing...'
+                      : `Clear Alerts History (${notifications.length})`}
+                  </button>
+                )}
+                {safepayClearableTotal > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={safepayUnsuccessfulCount === 0 || busyId.startsWith('pay_sf_clear_')}
+                      onClick={() => {
+                        setConfirmClearAllPaymentHistory(false);
+                        setConfirmClearAllAlertsHistory(false);
+                        setConfirmPaymentsSafepayClearScope('rejected');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-50 hover:bg-red-100 disabled:opacity-45 text-red-700 border border-red-200 rounded-lg cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear Failed / Cancelled / Expired ({safepayUnsuccessfulCount})
+                    </button>
+                    {safepayPendingCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={busyId.startsWith('pay_sf_clear_')}
+                        onClick={() => {
+                          setConfirmClearAllPaymentHistory(false);
+                          setConfirmClearAllAlertsHistory(false);
+                          setConfirmPaymentsSafepayClearScope('pending_and_rejected');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 text-white rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clear All Unpaid ({safepayClearableTotal})
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Transaction Status Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${payments.length})` },
+                  { id: 'paid', label: `Paid (${paidCount})` },
+                  { id: 'failed', label: `Failed (${failedCount})` },
+                  { id: 'cancelled', label: `Cancelled (${cancelledCount})` },
+                  { id: 'expired', label: `Expired (${expiredCount})` },
+                  { id: 'pending', label: `Processing (${processingCount})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setPaymentStatusFilter(f.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                    paymentStatusFilter === f.id
+                      ? 'bg-emerald-900 text-white border-emerald-900'
+                      : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {confirmClearAllPaymentHistory && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
+                <span>
+                  Clear all {payments.length} payment history record(s)? Wallet payments, saved payment details, and confirmed tickets are never affected.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_payment_history'}
+                    onClick={() => void handleClearAllPaymentHistory()}
+                    className="px-3 py-1.5 bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-semibold rounded-md cursor-pointer"
+                  >
+                    {busyId === 'clear_all_payment_history' ? 'Clearing...' : 'Confirm Clear'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAllPaymentHistory(false)}
+                    className="px-3 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {confirmClearAllAlertsHistory && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+                <span>
+                  Clear all {notifications.length} alert notification(s) across user accounts? Alerts older than {HISTORY_AUTO_CLEAR_DAYS} days also clear automatically.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_alerts_history'}
+                    onClick={() => void handleClearAllAlertsHistory()}
+                    className="px-3 py-1.5 bg-amber-800 hover:bg-amber-900 disabled:opacity-60 text-white font-semibold rounded-md cursor-pointer"
+                  >
+                    {busyId === 'clear_all_alerts_history' ? 'Clearing...' : 'Confirm Clear Alerts'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAllAlertsHistory(false)}
+                    className="px-3 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {confirmPaymentsSafepayClearScope && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
+                <span>
+                  {confirmPaymentsSafepayClearScope === 'rejected'
+                    ? `Permanently clear ${safepayUnsuccessfulCount} failed, cancelled, or expired payment record(s) from history?`
+                    : `Clear ${safepayClearableTotal} unpaid payment record(s)? Reserved tickets will be released safely. Paid records are never deleted.`}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId.startsWith('pay_sf_clear_')}
+                    onClick={() =>
+                      void handleClearPaymentsTabSafepayHistory(confirmPaymentsSafepayClearScope)
+                    }
+                    className="px-3 py-1.5 bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-semibold rounded-md cursor-pointer"
+                  >
+                    {busyId.startsWith('pay_sf_clear_') ? 'Clearing...' : 'Confirm Clear'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmPaymentsSafepayClearScope(null)}
+                    className="px-3 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          {filteredPayments.length === 0 ? (
+            <div className="p-10 text-center text-sm text-zinc-500">
+              {payments.length === 0
+                ? 'No payment transactions yet.'
+                : `No transactions match the "${paymentStatusFilter}" filter.`}
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-200">
+              {filteredPayments.map((p) => {
+                const badge = getStatusBadge(p.status);
+                const gatewayBacked = isGatewayPayment(p);
+                return (
+                <div
+                  key={p.id}
+                  className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-zinc-900">{p.userName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular text-zinc-600">{p.userPhone || p.senderAccount}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="capitalize font-semibold text-zinc-700">
+                        {p.method === 'wallet'
+                          ? 'QismatDraw Wallet'
+                          : p.method === 'safepay'
+                            ? 'Safepay Sandbox (PKR)'
+                            : p.method === 'card'
+                              ? `Card${p.billingCountry ? ` (${p.billingCountry})` : ''}`
+                              : p.method.replace('_', ' ')}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] border ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                      {p.verifiedBy === 'gateway_auto' && (
+                        <span className="text-[10px] font-semibold text-emerald-700">
+                          Auto-Verified
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-sm font-semibold text-zinc-900">{p.prizeTitle}</div>
+                    <div className="text-xs font-mono-tabular text-zinc-600">
+                      Ref: <strong className="text-zinc-900">{p.transactionId}</strong> · Tickets:{' '}
+                      {p.ticketNumbers.join(', ')} · {formatPktDateTime(p.createdAt)}
+                    </div>
+                    {gatewayBacked && (p.safepayOrderId || p.safepayCheckoutUrl) && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                        {p.safepayOrderId && (
+                          <span className="font-mono-tabular text-zinc-600">
+                            Order: <strong>{p.safepayOrderId}</strong>
+                          </span>
+                        )}
+                        {p.safepayCheckoutUrl && (
+                          <a
+                            href={p.safepayCheckoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#312ECB] font-semibold hover:underline"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Checkout Link
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setTab('safepay')}
+                          className="text-emerald-800 font-semibold hover:underline cursor-pointer"
+                        >
+                          View in Safepay Monitor
+                        </button>
+                      </div>
+                    )}
+                    {p.receiptNote && (
+                      <div className="text-xs text-zinc-500">Note: {p.receiptNote}</div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+                    <div className="text-left sm:text-right mr-2">
+                      <div className="text-base font-bold font-mono-tabular text-emerald-900">
+                        {formatAmount(p.amountPkr)}
+                      </div>
+                      <div className="text-[11px] font-mono-tabular text-zinc-500">
+                        {p.ticketCount} ticket(s)
+                        {adminDefaultCurrencyCode !== 'PKR' ? ` · ${formatPkr(p.amountPkr)}` : ''}
+                      </div>
+                    </div>
+
+                    {p.status === 'pending' && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-amber-50 border border-amber-200 text-amber-800 rounded-lg whitespace-nowrap">
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                        Auto-verifying with Safepay...
+                      </span>
+                    )}
+
+                    {(() => {
+                      const linkedPrize = prizes.find((pr) => pr.id === p.prizeId);
+                      const hasWinnerAnnounced =
+                        !linkedPrize ||
+                        linkedPrize.status === 'completed' ||
+                        linkedPrize.drawStatus === 'completed' ||
+                        draws.some((d) => d.prizeId === p.prizeId);
+                      const canDeletePayment =
+                        isUnsuccessfulStatus(p.status) ||
+                        ((p.status === 'paid' || p.status === 'verified') && hasWinnerAnnounced);
+
+                      if (!canDeletePayment) {
+                        if (p.status === 'pending') return null;
+                        return (
+                          <span
+                            title="Paid transaction history is protected until the winner is announced"
+                            className="inline-flex items-center px-2.5 py-2 text-[11px] font-medium text-zinc-400 whitespace-nowrap"
+                          >
+                            Protected
+                          </span>
+                        );
+                      }
+
+                      if (confirmDeletePaymentId === p.id) {
+                        return (
+                          <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                            <span className="text-[11px] font-bold text-red-800 whitespace-nowrap">
+                              Delete record?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busyId === `del_pay_${p.id}`}
+                              onClick={() => handleDeletePaymentHistory(p)}
+                              className="px-2 py-1 text-[11px] font-bold bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded cursor-pointer whitespace-nowrap"
+                            >
+                              {busyId === `del_pay_${p.id}` ? 'Deleting...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === `del_pay_${p.id}`}
+                              onClick={() => setConfirmDeletePaymentId(null)}
+                              className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-200 rounded cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePaymentId(p.id)}
+                          disabled={busyId === `del_pay_${p.id}`}
+                          title="Delete this transaction record from history"
+                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      );
+                    })()}
+                  </div>
+                </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        );
+      })()}
+
+      {/* 1a. Sold Ticket History Management */}
+      {tab === 'tickets' && (() => {
+        const q = ticketHistoryQuery.trim().toLowerCase();
+        const prizeById = new Map(prizes.map((pr) => [pr.id, pr]));
+        const drawPrizeIdSet = new Set(draws.map((d) => d.prizeId));
+        const isTicketWinnerAnnounced = (ticket: Ticket) => {
+          if (ticket.status === 'won') return true;
+          const pr = prizeById.get(ticket.prizeId);
+          return (
+            !pr ||
+            pr.status === 'completed' ||
+            pr.drawStatus === 'completed' ||
+            drawPrizeIdSet.has(ticket.prizeId)
+          );
+        };
+        const isPrizeWinnerAnnounced = (prizeId: string) => {
+          const pr = prizeById.get(prizeId);
+          return (
+            !pr ||
+            pr.status === 'completed' ||
+            pr.drawStatus === 'completed' ||
+            drawPrizeIdSet.has(prizeId)
+          );
+        };
+
+        const sortedSoldTickets = [...soldTickets].sort((a, b) => {
+          const tB = b.createdAt?.toMillis?.() ?? 0;
+          const tA = a.createdAt?.toMillis?.() ?? 0;
+          return tB - tA || a.ticketNumber.localeCompare(b.ticketNumber);
+        });
+        const filteredSoldTickets = q
+          ? sortedSoldTickets.filter(
+              (t) =>
+                t.ticketNumber.toLowerCase().includes(q) ||
+                t.buyerDisplayName.toLowerCase().includes(q) ||
+                t.prizeTitle.toLowerCase().includes(q)
+            )
+          : sortedSoldTickets;
+
+        const clearableSoldTickets = soldTickets.filter((t) => isTicketWinnerAnnounced(t));
+        const restorableSoldTickets = soldTickets.filter(
+          (t) => t.status === 'confirmed' && !isTicketWinnerAnnounced(t)
+        );
+        const protectedActiveSoldTicketsCount = soldTickets.length - clearableSoldTickets.length;
+        const clearablePaymentsCount = payments.filter(
+          (p) => (p.status === 'verified' || p.status === 'rejected') && isPrizeWinnerAnnounced(p.prizeId)
+        ).length;
+        const canClearAnyHistory =
+          clearableSoldTickets.length > 0 || clearablePaymentsCount > 0;
+
+        return (
+          <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+            <div className="p-6 border-b border-zinc-200 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900">
+                    Sold Ticket History ({soldTickets.length})
+                  </h2>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Restore active sold tickets back to available inventory at any time, or clear completed ticket history after the prize winner is announced.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleExportSoldTicketsCsv}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-800 rounded-lg cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV ({soldTickets.length})
+                  </button>
+                  {restorableSoldTickets.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busyId === 'restore_all_sold_tickets'}
+                      onClick={() => {
+                        setConfirmClearAllSoldTickets(false);
+                        setConfirmRestoreAllSoldTickets(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-lg cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Restore All Sold ({restorableSoldTickets.length})
+                    </button>
+                  )}
+                  {(soldTickets.length > 0 || clearablePaymentsCount > 0) && (
+                    <button
+                      type="button"
+                      disabled={busyId === 'clear_all_sold_tickets' || !canClearAnyHistory}
+                      onClick={() => {
+                        setConfirmRestoreAllSoldTickets(false);
+                        setConfirmClearAllSoldTickets(true);
+                      }}
+                      title={
+                        canClearAnyHistory
+                          ? `Clear ${clearableSoldTickets.length} sold ticket(s) from winner-announced draws`
+                          : 'Waiting for winner announcement before sold ticket history can be cleared'
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-red-600 hover:bg-red-700 disabled:bg-zinc-200 disabled:text-zinc-500 disabled:cursor-not-allowed text-white rounded-lg cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {canClearAnyHistory
+                        ? `Clear Completed Ticket History (${clearableSoldTickets.length})`
+                        : 'Clear Available After Winner Announced'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {confirmRestoreAllSoldTickets && restorableSoldTickets.length > 0 && (
+                <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+                  <span>
+                    Restore <strong>{restorableSoldTickets.length}</strong> active sold ticket(s) back to available campaign inventory? Sold counts will be reduced, customer ticket limits restored, and wallet-paid tickets automatically refunded to customer wallets.
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyId === 'restore_all_sold_tickets'}
+                      onClick={() => void handleRestoreAllActiveSoldTickets(restorableSoldTickets)}
+                      className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-bold rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      {busyId === 'restore_all_sold_tickets' ? 'Restoring...' : 'Confirm Restore All'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === 'restore_all_sold_tickets'}
+                      onClick={() => setConfirmRestoreAllSoldTickets(false)}
+                      className="px-3.5 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {confirmClearAllSoldTickets && canClearAnyHistory && (
+                <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-red-900">
+                  <span>
+                    Permanently clear <strong>{clearableSoldTickets.length}</strong> post-winner sold ticket(s) and{' '}
+                    <strong>{clearablePaymentsCount}</strong> completed payment history record(s)?{' '}
+                    {protectedActiveSoldTicketsCount > 0 ? (
+                      <>
+                        <strong>{protectedActiveSoldTicketsCount}</strong> active-draw ticket(s) awaiting winner announcement will remain protected.
+                      </>
+                    ) : (
+                      <>Pending reservations remain untouched.</>
+                    )}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyId === 'clear_all_sold_tickets'}
+                      onClick={() => void handleClearAllSoldTicketHistory()}
+                      className="px-3.5 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-bold rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      {busyId === 'clear_all_sold_tickets' ? 'Clearing...' : 'Confirm Clear'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === 'clear_all_sold_tickets'}
+                      onClick={() => setConfirmClearAllSoldTickets(false)}
+                      className="px-3.5 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="max-w-sm">
+                <input
+                  type="text"
+                  value={ticketHistoryQuery}
+                  onChange={(e) => setTicketHistoryQuery(e.target.value)}
+                  placeholder="Search ticket number, buyer name, or prize..."
+                  className="w-full px-3.5 py-2 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+            </div>
+
+            {filteredSoldTickets.length === 0 ? (
+              <div className="p-10 text-center text-sm text-zinc-500">
+                {soldTickets.length === 0
+                  ? 'No sold ticket history records.'
+                  : 'No sold tickets match your search.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500">
+                    <tr>
+                      <th className="py-3 px-4 font-semibold">Ticket Number</th>
+                      <th className="py-3 px-4 font-semibold">Prize Campaign</th>
+                      <th className="py-3 px-4 font-semibold">Buyer</th>
+                      <th className="py-3 px-4 font-semibold text-right">Price</th>
+                      <th className="py-3 px-4 font-semibold">Status</th>
+                      <th className="py-3 px-4 font-semibold">Issued (PKT)</th>
+                      <th className="py-3 px-4 font-semibold text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {filteredSoldTickets.map((t) => {
+                      const buyer = customers.find((c) => c.uid === t.userId);
+                      const issuedIso = t.createdAt?.toMillis?.()
+                        ? new Date(t.createdAt.toMillis()).toISOString()
+                        : '';
+                      const canDeleteThisTicket = isTicketWinnerAnnounced(t);
+                      return (
+                        <tr key={t.id} className="hover:bg-zinc-50/70">
+                          <td className="py-3 px-4 font-mono-tabular font-bold text-[#312ECB] whitespace-nowrap">
+                            {t.ticketNumber}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-zinc-900 max-w-[220px] truncate">
+                            {t.prizeTitle}
+                          </td>
+                          <td className="py-3 px-4 text-zinc-700">
+                            <div className="font-semibold text-zinc-900">{t.buyerDisplayName}</div>
+                            {buyer?.phone && (
+                              <div className="text-[11px] font-mono-tabular text-zinc-500">
+                                {buyer.phone}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-emerald-800 whitespace-nowrap">
+                            {formatAmount(t.pricePkr)}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                t.status === 'won'
+                                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              }`}
+                            >
+                              {t.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-mono-tabular text-zinc-500 whitespace-nowrap">
+                            {issuedIso ? formatPktDateTime(issuedIso) : '—'}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            {!canDeleteThisTicket ? (
+                              confirmRestoreTicketId === t.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busyId === `rst_tkt_${t.id}`}
+                                    onClick={() => void handleRestoreSoldTicket(t)}
+                                    className="px-2 py-1 text-[11px] font-bold bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded cursor-pointer"
+                                  >
+                                    {busyId === `rst_tkt_${t.id}` ? 'Restoring...' : 'Confirm'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === `rst_tkt_${t.id}`}
+                                    onClick={() => setConfirmRestoreTicketId(null)}
+                                    className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-200 rounded cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRestoreTicketId(t.id)}
+                                  disabled={busyId === `rst_tkt_${t.id}` || busyId === 'restore_all_sold_tickets'}
+                                  title="Restore this sold ticket back to available campaign inventory"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-800 rounded-md cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  Restore
+                                </button>
+                              )
+                            ) : confirmDeleteTicketId === t.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busyId === `del_tkt_${t.id}`}
+                                  onClick={() => handleDeleteSoldTicket(t)}
+                                  className="px-2 py-1 text-[11px] font-bold bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded cursor-pointer"
+                                >
+                                  {busyId === `del_tkt_${t.id}` ? 'Deleting...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === `del_tkt_${t.id}`}
+                                  onClick={() => setConfirmDeleteTicketId(null)}
+                                  className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-200 rounded cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTicketId(t.id)}
+                                disabled={busyId === `del_tkt_${t.id}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 rounded-md cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Delete
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* 1b. Wallet Top-Ups, Customer Adjustments & Ledger */}
+      {tab === 'wallet' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Wallet Top-Up Requests Queue */}
+            <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-xl overflow-hidden">
+              <div className="p-6 border-b border-zinc-200">
+                <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-[#312ECB]" />
+                  Wallet Top-Up Requests ({walletTopups.length})
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Approving a top-up immediately credits the customer&apos;s PKR wallet balance.
+                </p>
+              </div>
+              {walletTopups.length === 0 ? (
+                <div className="p-10 text-center text-sm text-zinc-500">
+                  No wallet top-up requests yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200">
+                  {walletTopups.map((tp) => (
+                    <div key={tp.id} className="p-5 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-bold text-zinc-900">{tp.userName}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-tabular text-zinc-600">
+                              {tp.userPhone || tp.senderAccount}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="capitalize font-semibold text-zinc-700">
+                              {tp.method === 'card'
+                                ? `Card${tp.billingCountry ? ` (${tp.billingCountry})` : ''}`
+                                : tp.method.replace('_', ' ')}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={`font-semibold uppercase ${
+                                tp.status === 'approved'
+                                  ? 'text-emerald-800'
+                                  : tp.status === 'rejected'
+                                    ? 'text-red-700'
+                                    : 'text-amber-700'
+                              }`}
+                            >
+                              {tp.status}
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono-tabular text-zinc-600 mt-1">
+                            TID: <strong className="text-zinc-900">{tp.transactionId}</strong> · Sender:{' '}
+                            {tp.senderAccount} · {formatPktDateTime(tp.createdAt)}
+                          </div>
+                          {tp.receiptNote && (
+                            <div className="text-xs text-zinc-500 mt-0.5">Note: {tp.receiptNote}</div>
+                          )}
+                          {tp.rejectionReason && (
+                            <div className="text-xs text-red-600 mt-0.5">
+                              Reason: {tp.rejectionReason}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="text-left sm:text-right shrink-0">
+                          <div className="text-base font-bold font-mono-tabular text-emerald-900">
+                            {formatAmount(tp.amountPkr)}
+                          </div>
+                          {adminDefaultCurrencyCode !== 'PKR' && (
+                            <div className="text-[11px] font-mono-tabular text-zinc-500">
+                              {formatPkr(tp.amountPkr)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {tp.status === 'pending' && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={topupRejectReasons[tp.id] || ''}
+                            onChange={(e) =>
+                              setTopupRejectReasons((prev) => ({
+                                ...prev,
+                                [tp.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Rejection reason (if rejecting)"
+                            className="px-2.5 py-1.5 text-xs border border-zinc-300 rounded-md w-52"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleApproveWalletTopup(tp)}
+                            disabled={busyId === tp.id}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-emerald-900 hover:bg-emerald-800 text-white rounded-lg cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approve &amp; Credit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRejectWalletTopup(tp)}
+                            disabled={busyId === tp.id}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Manual Customer Wallet Credit / Debit */}
+            <form
+              onSubmit={handleAdjustCustomerWallet}
+              className="lg:col-span-5 bg-white border border-zinc-200 rounded-xl p-6 space-y-4"
+            >
+              <div>
+                <h2 className="text-base font-bold text-zinc-900">
+                  Manual Customer Wallet Credit / Debit
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Directly credit bonus funds or adjust any customer&apos;s PKR wallet balance.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Select Customer
+                </label>
+                <select
+                  value={adjustTargetUid}
+                  onChange={(e) => {
+                    setAdjustTargetUid(e.target.value);
+                    setWalletAdminNotice(null);
+                  }}
+                  className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg bg-white"
+                >
+                  {customers.map((c) => (
+                    <option key={c.uid} value={c.uid}>
+                      {c.displayName} ({c.phone || c.email}) — Bal:{' '}
+                      {formatPkr(Number(c.walletBalancePkr || 0))}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdjustAction('credit')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
+                    adjustAction === 'credit'
+                      ? 'bg-emerald-900 text-white border-emerald-900'
+                      : 'bg-white text-zinc-700 border-zinc-300'
+                  }`}
+                >
+                  + Credit Wallet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdjustAction('debit')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
+                    adjustAction === 'debit'
+                      ? 'bg-rose-700 text-white border-rose-700'
+                      : 'bg-white text-zinc-700 border-zinc-300'
+                  }`}
+                >
+                  - Debit Wallet
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Amount (PKR)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={10000000}
+                  step={1}
+                  value={adjustAmount}
+                  onChange={(e) => setAdjustAmount(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Reason / Reference Note
+                </label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={adjustNote}
+                  onChange={(e) => setAdjustNote(e.target.value)}
+                  placeholder="e.g. Promotional credit or manual settlement"
+                  className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg"
+                />
+              </div>
+
+              {walletAdminNotice && (
+                <div
+                  className={`p-3 rounded-lg text-xs font-medium border ${
+                    walletAdminNotice.kind === 'error'
+                      ? 'bg-rose-50 border-rose-200 text-rose-700'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  }`}
+                >
+                  {walletAdminNotice.text}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={busyId === 'wallet_adjust' || customers.length === 0}
+                className="w-full py-2.5 px-4 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-lg cursor-pointer"
+              >
+                {busyId === 'wallet_adjust'
+                  ? 'Applying Adjustment...'
+                  : adjustAction === 'credit'
+                    ? `Credit ${formatPkr(Math.max(0, Math.round(Number(adjustAmount) || 0)))}`
+                    : `Debit ${formatPkr(Math.max(0, Math.round(Number(adjustAmount) || 0)))}`}
+              </button>
+            </form>
+          </div>
+
+          {/* All Wallet Transactions Ledger */}
+          <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+            <div className="p-6 border-b border-zinc-200">
+              <h3 className="text-base font-bold text-zinc-900">
+                Recent Wallet Ledger ({walletTransactions.length})
+              </h3>
+            </div>
+            {walletTransactions.length === 0 ? (
+              <div className="p-8 text-center text-sm text-zinc-500">
+                No wallet transactions recorded yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-100">
+                {walletTransactions.slice(0, 60).map((tx) => {
+                  const owner = customers.find((c) => c.uid === tx.userId);
+                  const isCredit =
+                    tx.type === 'topup' || tx.type === 'refund' || tx.type === 'admin_credit';
+                  return (
+                    <div
+                      key={tx.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-zinc-900">
+                          {owner?.displayName || tx.userId}{' '}
+                          <span className="font-normal text-zinc-500">· {tx.description}</span>
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-zinc-500">
+                          {tx.type.toUpperCase()} · Ref: {tx.referenceId} ·{' '}
+                          {formatPktDateTime(tx.createdAt)}
+                        </div>
+                      </div>
+                      <div className="text-left sm:text-right shrink-0">
+                        <div
+                          className={`font-mono-tabular font-bold ${
+                            isCredit ? 'text-emerald-800' : 'text-zinc-900'
+                          }`}
+                        >
+                          {isCredit ? '+' : '-'}
+                          {formatAmount(tx.amountPkr)}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-zinc-400">
+                          {formatPkr(tx.balanceBeforePkr)} → {formatPkr(tx.balanceAfterPkr)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. Prize Management */}
+      {tab === 'prizes' && (
+        <div className="space-y-6">
+          {/* Manual Prize Currency & All-Countries Currency Control */}
+          <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-4">
+              <div className="flex items-start gap-2.5">
+                <Globe className="w-5 h-5 text-[#312ECB] shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="text-sm font-bold text-zinc-900">
+                    Prize Currency &amp; All Countries Currency Settings
+                  </h2>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Manually turn prize currency override ON/OFF, pick any world country&apos;s currency, and control whether customers see the all-countries currency selector.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={busyId === 'toggle_prize_currency'}
+                  onClick={handleTogglePrizeCurrency}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    gwForm.prizeCurrencyEnabled
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                      : 'bg-zinc-100 border-zinc-300 text-zinc-700 hover:bg-zinc-200'
+                  }`}
+                >
+                  Prize Currency: {gwForm.prizeCurrencyEnabled ? 'ON' : 'OFF'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyId === 'toggle_all_currencies'}
+                  onClick={handleToggleShowAllCurrencies}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    gwForm.showAllCountryCurrencies !== false
+                      ? 'bg-indigo-50 border-indigo-200 text-[#312ECB] hover:bg-indigo-100'
+                      : 'bg-zinc-100 border-zinc-300 text-zinc-700 hover:bg-zinc-200'
+                  }`}
+                >
+                  All Countries Option: {gwForm.showAllCountryCurrencies !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+              <div className="sm:col-span-6">
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Manual Prize Currency (All Countries)
+                </label>
+                <select
+                  value={gwForm.prizeCurrencyCode || 'PKR'}
+                  onChange={(e) => handleSaveCurrencySelection(e.target.value)}
+                  disabled={busyId === 'save_currency_code'}
+                  className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                >
+                  {WORLD_CURRENCIES.map((cur) => (
+                    <option key={cur.code} value={cur.code}>
+                      {cur.code} — {cur.country} ({cur.name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Custom PKR Rate (Optional, 0 = Market Ref:{' '}
+                  {getCurrencyOption(gwForm.prizeCurrencyCode).pkrPerUnit})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  step="any"
+                  value={gwForm.prizeCurrencyCustomRate ?? 0}
+                  onChange={(e) =>
+                    setGwForm({
+                      ...gwForm,
+                      prizeCurrencyCustomRate: Math.min(
+                        100000,
+                        Math.max(0, Number(e.target.value) || 0)
+                      ),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-zinc-300 rounded-lg"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  disabled={busyId === 'save_currency_code'}
+                  onClick={() =>
+                    handleSaveCurrencySelection(
+                      gwForm.prizeCurrencyCode || 'PKR',
+                      gwForm.prizeCurrencyCustomRate ?? 0
+                    )
+                  }
+                  className="w-full px-3.5 py-2 bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  Apply Rate
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-zinc-900">Prize Inventory & Schedules</h2>
+            <button
+              onClick={openCreatePrize}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-900 hover:bg-emerald-800 text-white rounded-lg cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Prize
+            </button>
+          </div>
+
+          {showPrizeForm && (
+            <form
+              ref={prizeFormRef}
+              onSubmit={handleSavePrize}
+              className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h3 className="text-base font-bold text-zinc-900">
+                  {relaunchSourcePrize
+                    ? 'Edit & Relaunch New Prize'
+                    : editingPrizeId
+                      ? 'Edit Prize Details'
+                      : 'Create New Prize'}
+                </h3>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-semibold text-zinc-600 whitespace-nowrap">
+                    Input Currency:
+                  </label>
+                  <select
+                    value={pInputCurrency}
+                    onChange={(e) => setPInputCurrency(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs font-semibold bg-zinc-50 border border-zinc-300 rounded-lg max-w-[210px]"
+                  >
+                    {WORLD_CURRENCIES.map((cur) => (
+                      <option key={cur.code} value={cur.code}>
+                        {cur.code} — {cur.country}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {relaunchSourcePrize && (
+                <div className="p-3.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 flex items-start gap-2.5">
+                  <RotateCcw className="w-4 h-4 text-[#312ECB] shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold">
+                      Relaunching from completed draw {relaunchSourcePrize.code}:
+                    </span>{' '}
+                    Tickets on the completed draw remain permanently disabled and its winner proof stays archived. Edit any details below and click{' '}
+                    <strong>Relaunch New Prize</strong> to publish a fresh active campaign with 0 sold tickets.
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Prize Code (Alphanumeric)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={12}
+                    value={pCode}
+                    onChange={(e) => setPCode(e.target.value.toUpperCase())}
+                    placeholder="SUV02"
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Prize Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={140}
+                    value={pTitle}
+                    onChange={(e) => setPTitle(e.target.value)}
+                    placeholder="e.g. Honda Civic RS Turbo 2026"
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Category</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={50}
+                    value={pCategory}
+                    onChange={(e) => setPCategory(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Prize Value ({pInputCurrency})
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0.01}
+                    step="any"
+                    value={pValue}
+                    onChange={(e) => setPValue(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                  {pInputCurrency !== 'PKR' && (
+                    <div className="text-[11px] font-mono-tabular text-zinc-500 mt-0.5">
+                      Base: {formatPkr(prizeValuePkrConverted)}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Ticket Price ({pInputCurrency})
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0.01}
+                    step="any"
+                    value={pTicketPrice}
+                    onChange={(e) => setPTicketPrice(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                  {pInputCurrency !== 'PKR' && (
+                    <div className="text-[11px] font-mono-tabular text-zinc-500 mt-0.5">
+                      Base: {formatPkr(ticketPricePkrConverted)}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Total Tickets
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={100000}
+                    value={pTotalTickets}
+                    onChange={(e) => setPTotalTickets(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Max Tickets / Customer
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={Math.max(1, Number(pTotalTickets) || 1)}
+                    value={pMaxPerUser}
+                    onChange={(e) => setPMaxPerUser(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Optional Manual Draw Schedule (Leave empty for auto next-day on sellout)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={pSchedule}
+                    onChange={(e) => setPSchedule(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Prize Description
+                </label>
+                <textarea
+                  required
+                  minLength={10}
+                  maxLength={2000}
+                  rows={3}
+                  value={pDesc}
+                  onChange={(e) => setPDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                      Image Path / URL
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={pImageUrl}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRawUploadedPhotoUrl(val);
+                        setPImageUrl(val);
+                        setPhotoZoomPercent(100);
+                        setPhotoOffsetX(0);
+                        setPhotoOffsetY(0);
+                        setPhotoFrameError('');
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border border-zinc-300 rounded-lg bg-zinc-50 hover:bg-zinc-100 cursor-pointer">
+                      <Upload className="w-4 h-4" />
+                      Upload Prize Photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Live Selected Photo Frame Preview & Manual Size/Position Controls */}
+                <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 flex flex-col md:flex-row gap-5 items-start">
+                  <div className="w-full sm:w-64 shrink-0">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-600 mb-1.5">
+                      <span>Selected Frame Preview (4:3)</span>
+                      <span className="text-zinc-400">Drag to move</span>
+                    </div>
+                    <div
+                      onPointerDown={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        photoDragStartRef.current = {
+                          pointerId: e.pointerId,
+                          clientX: e.clientX,
+                          clientY: e.clientY,
+                          startOffsetX: photoOffsetX,
+                          startOffsetY: photoOffsetY,
+                          width: Math.max(1, rect.width),
+                          height: Math.max(1, rect.height),
+                        };
+                      }}
+                      onPointerMove={(e) => {
+                        const drag = photoDragStartRef.current;
+                        if (!drag || drag.pointerId !== e.pointerId) return;
+                        const dxPct = Math.round(((e.clientX - drag.clientX) / drag.width) * 100);
+                        const dyPct = Math.round(((e.clientY - drag.clientY) / drag.height) * 100);
+                        const nextX = Math.max(-50, Math.min(50, drag.startOffsetX + dxPct));
+                        const nextY = Math.max(-50, Math.min(50, drag.startOffsetY + dyPct));
+                        schedulePhotoFrameBake(
+                          photoFitMode,
+                          photoFocalPosition,
+                          photoZoomPercent,
+                          nextX,
+                          nextY
+                        );
+                      }}
+                      onPointerUp={() => {
+                        photoDragStartRef.current = null;
+                      }}
+                      onPointerCancel={() => {
+                        photoDragStartRef.current = null;
+                      }}
+                      className="touch-none select-none cursor-grab active:cursor-grabbing"
+                    >
+                      <PrizePhotoFrame
+                        src={pImageUrl}
+                        alt={pTitle || 'Prize preview'}
+                        fallbackTitle={pTitle || 'Selected Prize Photo'}
+                        aspectClassName="aspect-[4/3]"
+                        roundedClassName="rounded-xl"
+                        fitMode="fit"
+                      >
+                        <div className="absolute top-2 left-2 z-10 bg-white/95 px-2 py-0.5 rounded text-[10px] font-semibold text-zinc-800 border border-zinc-200/70">
+                          {pCategory || 'Prize'}
+                        </div>
+                      </PrizePhotoFrame>
+                    </div>
+                    <div className="flex justify-center -mt-3 relative z-10 pointer-events-none">
+                      <span className="bg-[#F43F5E] text-white font-display font-extrabold text-[10px] tracking-wider px-4 py-0.5 rounded-full shadow-xs">
+                        WIN
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 w-full space-y-3.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-zinc-900">
+                          Manual Photo Size &amp; Frame Adjustment
+                        </div>
+                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                          Zoom smaller or larger, adjust position, or drag directly inside the frame.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleResetPhotoAdjustments}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-100 text-[11px] font-semibold text-zinc-700 shrink-0 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
+                      </button>
+                    </div>
+
+                    {/* Quick Fit Presets */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePhotoFrameOptionChange('fit', 'center')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                          photoFitMode === 'fit'
+                            ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                            : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-100'
+                        }`}
+                      >
+                        Fit Full Photo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePhotoFrameOptionChange('cover', photoFocalPosition)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                          photoFitMode === 'cover'
+                            ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                            : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-100'
+                        }`}
+                      >
+                        Fill Frame (Crop)
+                      </button>
+                    </div>
+
+                    {/* Manual Size / Zoom Slider */}
+                    <div className="bg-white border border-zinc-200 rounded-lg p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="prize-photo-size-slider"
+                          className="text-[11px] font-semibold text-zinc-700"
+                        >
+                          Photo Size (Zoom)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              schedulePhotoFrameBake(
+                                photoFitMode,
+                                photoFocalPosition,
+                                Math.max(40, photoZoomPercent - 10),
+                                photoOffsetX,
+                                photoOffsetY,
+                                true
+                              )
+                            }
+                            aria-label="Decrease photo size"
+                            className="w-6 h-6 rounded border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 flex items-center justify-center cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="w-12 text-center font-mono-tabular font-bold text-zinc-900">
+                            {photoZoomPercent}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              schedulePhotoFrameBake(
+                                photoFitMode,
+                                photoFocalPosition,
+                                Math.min(250, photoZoomPercent + 10),
+                                photoOffsetX,
+                                photoOffsetY,
+                                true
+                              )
+                            }
+                            aria-label="Increase photo size"
+                            className="w-6 h-6 rounded border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        id="prize-photo-size-slider"
+                        type="range"
+                        min={40}
+                        max={250}
+                        step={5}
+                        value={photoZoomPercent}
+                        onChange={(e) =>
+                          schedulePhotoFrameBake(
+                            photoFitMode,
+                            photoFocalPosition,
+                            Number(e.target.value),
+                            photoOffsetX,
+                            photoOffsetY
+                          )
+                        }
+                        className="w-full accent-[#312ECB] cursor-pointer"
+                      />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] text-zinc-600 mb-1">
+                            <label htmlFor="prize-photo-x-slider">Left / Right</label>
+                            <span className="font-mono-tabular font-semibold">
+                              {photoOffsetX > 0 ? `+${photoOffsetX}%` : `${photoOffsetX}%`}
+                            </span>
+                          </div>
+                          <input
+                            id="prize-photo-x-slider"
+                            type="range"
+                            min={-50}
+                            max={50}
+                            step={2}
+                            value={photoOffsetX}
+                            onChange={(e) =>
+                              schedulePhotoFrameBake(
+                                photoFitMode,
+                                photoFocalPosition,
+                                photoZoomPercent,
+                                Number(e.target.value),
+                                photoOffsetY
+                              )
+                            }
+                            className="w-full accent-[#312ECB] cursor-pointer"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] text-zinc-600 mb-1">
+                            <label htmlFor="prize-photo-y-slider">Up / Down</label>
+                            <span className="font-mono-tabular font-semibold">
+                              {photoOffsetY > 0 ? `+${photoOffsetY}%` : `${photoOffsetY}%`}
+                            </span>
+                          </div>
+                          <input
+                            id="prize-photo-y-slider"
+                            type="range"
+                            min={-50}
+                            max={50}
+                            step={2}
+                            value={photoOffsetY}
+                            onChange={(e) =>
+                              schedulePhotoFrameBake(
+                                photoFitMode,
+                                photoFocalPosition,
+                                photoZoomPercent,
+                                photoOffsetX,
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-full accent-[#312ECB] cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {photoFrameError && (
+                      <div className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                        {photoFrameError}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={busyId === 'prize_form'}
+                  className="px-5 py-2 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  {busyId === 'prize_form'
+                    ? 'Saving...'
+                    : relaunchSourcePrize
+                      ? 'Relaunch New Prize'
+                      : 'Save Prize'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPrizeForm(false);
+                    setRelaunchSourcePrize(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-zinc-700 border border-zinc-300 rounded-lg hover:bg-zinc-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="bg-white border border-zinc-200 rounded-xl overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-600">
+                <tr>
+                  <th className="py-3 px-4 font-semibold">Prize</th>
+                  <th className="py-3 px-4 font-semibold text-right">Ticket Price</th>
+                  <th className="py-3 px-4 font-semibold text-right">Sold / Pending / Total</th>
+                  <th className="py-3 px-4 font-semibold text-right">Collected</th>
+                  <th className="py-3 px-4 font-semibold">Draw Status</th>
+                  <th className="py-3 px-4 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {[...prizes]
+                  .sort((a, b) => {
+                    const soldOutRank = (item: Prize) => {
+                      const rem = item.totalTickets - item.soldTickets;
+                      if (item.status === 'completed') return 2;
+                      if (item.status === 'sold_out' || item.status === 'draw_scheduled' || rem <= 0) {
+                        return 1;
+                      }
+                      return 0;
+                    };
+                    return soldOutRank(a) - soldOutRank(b);
+                  })
+                  .map((p) => {
+                    const prizePendingPayments = pendingPayments.filter(
+                      (pay) => pay.prizeId === p.id
+                    );
+                    const isWinnerAnnouncedRow =
+                      p.status === 'completed' ||
+                      p.drawStatus === 'completed' ||
+                      draws.some((d) => d.prizeId === p.id);
+                    const isSoldOutRow =
+                      p.status === 'sold_out' ||
+                      p.status === 'draw_scheduled' ||
+                      isWinnerAnnouncedRow ||
+                      p.drawStatus === 'scheduled' ||
+                      (p.totalTickets > 0 && p.soldTickets >= p.totalTickets);
+                    const isDisabledRow = Boolean(p.isDisabled) || isWinnerAnnouncedRow;
+                    const hasStalePending = p.pendingTickets > 0;
+                    return (
+                  <tr
+                    key={p.id}
+                    className={
+                      isDisabledRow
+                        ? 'bg-zinc-100/70 hover:bg-zinc-100'
+                        : isSoldOutRow
+                          ? 'bg-zinc-50/70 hover:bg-zinc-100/60'
+                          : 'hover:bg-zinc-50/60'
+                    }
+                  >
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-3">
+                        <PrizePhotoFrame
+                          src={p.imageUrl}
+                          alt={p.title}
+                          aspectClassName="w-14 aspect-[4/3]"
+                          roundedClassName="rounded-lg"
+                          fitMode="fit"
+                          className={`shrink-0 ${isDisabledRow ? 'opacity-65 grayscale-[30%]' : ''}`}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-zinc-900 truncate">{p.title}</div>
+                          <div className="font-mono-tabular text-[11px] text-zinc-500">
+                            {p.code} · {p.category} · Max {p.maxTicketsPerUser}/user
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-tabular font-semibold">
+                      {formatAmount(p.ticketPricePkr)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-tabular">
+                      <div>
+                        <span className="text-emerald-800 font-semibold">{p.soldTickets}</span> /{' '}
+                        <span className="text-amber-700">
+                          {isSoldOutRow ? 0 : p.pendingTickets}
+                        </span>{' '}
+                        / {p.totalTickets}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-1 mt-1">
+                        {isWinnerAnnouncedRow ? (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold uppercase tracking-wide">
+                            Winner Announced · Auto-Disabled
+                          </span>
+                        ) : p.isDisabled ? (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700 border border-zinc-300 text-[10px] font-bold uppercase tracking-wide">
+                            Disabled
+                          </span>
+                        ) : isSoldOutRow ? (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-zinc-900 text-white text-[10px] font-bold uppercase tracking-wide">
+                            Sold Out
+                          </span>
+                        ) : (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide">
+                            Enabled
+                          </span>
+                        )}
+                        {hasStalePending && (
+                          <button
+                            type="button"
+                            disabled={busyId === `reconcile_${p.id}`}
+                            onClick={() => handleReconcilePendingTickets(p)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold cursor-pointer disabled:opacity-60"
+                            title="Clear stale pending ticket count from Firestore"
+                          >
+                            <RefreshCw className="w-2.5 h-2.5" />
+                            {busyId === `reconcile_${p.id}`
+                              ? 'Fixing...'
+                              : `Fix +${p.pendingTickets} Pending`}
+                          </button>
+                        )}
+                        {!isSoldOutRow && prizePendingPayments.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setTab('payments')}
+                            className="inline-block px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] border border-indigo-200 text-[10px] font-bold cursor-pointer"
+                          >
+                            Review {prizePendingPayments.length} Pending
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-tabular font-semibold">
+                      {formatAmount(p.collectedAmountPkr)}
+                    </td>
+                    <td className="py-3 px-4 capitalize">
+                      <div className="font-medium text-zinc-800">{p.drawStatus}</div>
+                      {p.drawScheduledAt && (
+                        <div className="text-[11px] text-zinc-500 font-mono-tabular">
+                          {formatPktDateTime(p.drawScheduledAt)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        {!isWinnerAnnouncedRow ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePrizeDisabled(p)}
+                              disabled={busyId === `toggle_${p.id}`}
+                              title={
+                                p.isDisabled
+                                  ? 'Enable prize so customers can view and buy tickets'
+                                  : 'Disable prize to pause sales and hide from storefront'
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                                p.isDisabled
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-300'
+                              }`}
+                            >
+                              <Power className="w-3 h-3" />
+                              {busyId === `toggle_${p.id}`
+                                ? 'Saving...'
+                                : p.isDisabled
+                                  ? 'Enable'
+                                  : 'Disable'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditPrize(p)}
+                              className="p-1.5 text-zinc-600 hover:text-zinc-900 border border-zinc-200 rounded-md cursor-pointer"
+                              title="Edit Prize"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openRelaunchPrize(p)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer whitespace-nowrap"
+                            title="Edit details and relaunch as a brand-new enabled prize"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Edit & Relaunch
+                          </button>
+                        )}
+                        {confirmDeletePrizeId === p.id ? (
+                          <div className="inline-flex items-center gap-1 bg-red-50 border border-red-200 rounded-md px-2 py-1">
+                            <span className="text-[10px] font-bold text-red-800 whitespace-nowrap">
+                              {p.status === 'completed'
+                                ? 'Delete winner prize?'
+                                : p.soldTickets > 0 || p.pendingTickets > 0
+                                  ? 'Delete sold prize?'
+                                  : 'Delete prize?'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePrize(p)}
+                              disabled={busyId === p.id}
+                              className="px-2 py-1 text-[10px] font-bold bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded cursor-pointer whitespace-nowrap"
+                            >
+                              {busyId === p.id ? 'Deleting...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePrizeId(null)}
+                              disabled={busyId === p.id}
+                              className="px-1.5 py-1 text-[10px] font-semibold bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-200 rounded cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePrizeId(p.id)}
+                            disabled={busyId === p.id}
+                            className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 border border-red-200 rounded-md cursor-pointer"
+                            title={
+                              p.status === 'completed'
+                                ? 'Delete Winner Prize & Record'
+                                : p.soldTickets > 0 || p.pendingTickets > 0
+                                  ? 'Delete Sold Prize & Tickets'
+                                  : 'Delete Prize'
+                            }
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {p.status === 'completed' || p.drawStatus === 'completed' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const matchedDraw = draws.find((d) => d.prizeId === p.id);
+                              if (onOpenWinnersWindow) {
+                                onOpenWinnersWindow(matchedDraw?.id ?? null);
+                              } else {
+                                onOpenLiveDraw(p.id);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-md cursor-pointer whitespace-nowrap"
+                          >
+                            <Trophy className="w-3 h-3 text-amber-300" />
+                            Winners Window
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenLiveDraw(p.id)}
+                            className="px-2.5 py-1.5 text-[11px] font-semibold bg-zinc-900 text-white rounded-md hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+                          >
+                            Launch Live Draw
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Draws, Prize Delivery Claims & Notifications */}
+      {tab === 'draws' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-zinc-900">
+                  Completed Draws &amp; Winner History ({draws.length})
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Update prize delivery statuses, delete individual winner records, or clear the entire winner history.
+                </p>
+              </div>
+              {draws.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyId === 'clear_all_winners'}
+                  onClick={() => setConfirmClearAllWinners(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete All Winner History
+                </button>
+              )}
+            </div>
+
+            {confirmClearAllWinners && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-red-900">
+                <span>
+                  Permanently delete all <strong>{draws.length}</strong> winner draw record(s) and linked winner photos/videos from history?
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_winners'}
+                    onClick={() => void handleClearAllWinnerHistory()}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-bold rounded-md cursor-pointer whitespace-nowrap"
+                  >
+                    {busyId === 'clear_all_winners' ? 'Deleting...' : 'Confirm Delete All'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_winners'}
+                    onClick={() => setConfirmClearAllWinners(false)}
+                    className="px-3 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+            {draws.length === 0 ? (
+              <div className="py-8 text-center text-sm text-zinc-500">
+                No draws executed yet. Use the Prize Draw Room to run a live CSPRNG draw.
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-100">
+                {draws.map((d) => {
+                  const winnerCustomer = customers.find((c) => c.uid === d.winnerUserId);
+                  const fallbackCode =
+                    d.winningTicketNumber.split('-')[1] ||
+                    d.prizeTitle.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) ||
+                    'PRZ';
+                  const sourcePrize: Prize =
+                    prizes.find((pr) => pr.id === d.prizeId) ?? {
+                      id: d.prizeId,
+                      code: fallbackCode,
+                      title: d.prizeTitle,
+                      description: `New campaign relaunched from completed draw ${fallbackCode} (${d.prizeTitle}).`,
+                      category: 'Electronics',
+                      imageUrl:
+                        d.prizeImageUrl || '/src/assets/images/prize_flagship_tech_1794929358209.jpg',
+                      prizeValuePkr: d.prizeValuePkr || 1000000,
+                      ticketPricePkr: d.ticketPricePkr || 1000,
+                      totalTickets: Math.max(1, d.totalTickets || d.eligibleTicketCount || 100),
+                      soldTickets: d.eligibleTicketCount || 0,
+                      pendingTickets: 0,
+                      collectedAmountPkr: 0,
+                      nextSequenceNumber: 1,
+                      maxTicketsPerUser: 5,
+                      status: 'completed',
+                      drawStatus: 'completed',
+                      drawScheduledAt: '',
+                      createdBy: admin.uid,
+                    };
+                  return (
+                    <div key={d.id} className="py-4 space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-sm text-zinc-900">
+                              {d.prizeTitle}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold uppercase tracking-wide">
+                              Tickets Disabled
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono-tabular text-zinc-600">
+                            Ticket {d.winningTicketNumber} · Winner: {winnerCustomer?.displayName || d.winnerDisplayName}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-600 pt-0.5">
+                            {winnerCustomer?.phone ? (
+                              <a
+                                href={`tel:${winnerCustomer.phone.replace(/\s+/g, '')}`}
+                                className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-emerald-800 hover:underline"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                Call: {winnerCustomer.phone}
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-zinc-400">
+                                <Phone className="w-3.5 h-3.5" />
+                                Calling number not on file
+                              </span>
+                            )}
+                            {winnerCustomer?.email && !isSyntheticPhoneAuthEmail(winnerCustomer.email) && (
+                              <span className="text-zinc-500">{winnerCustomer.email}</span>
+                            )}
+                            {winnerCustomer?.city && (
+                              <span className="text-zinc-500">{winnerCustomer.city}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openRelaunchPrize(sourcePrize)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer whitespace-nowrap"
+                            title="Edit details and relaunch as a brand-new active prize"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Edit & Relaunch
+                          </button>
+                          <select
+                            value={d.claimStatus}
+                            disabled={busyId === `claim_${d.id}`}
+                            onChange={(e) =>
+                              handleUpdateClaimStatus(d, e.target.value as ClaimStatus)
+                            }
+                            className="px-2.5 py-1.5 text-xs border border-zinc-300 rounded-md bg-white shrink-0 disabled:opacity-60"
+                          >
+                            <option value="unclaimed">Unclaimed</option>
+                            <option value="claimed">Claimed</option>
+                            <option value="claim_submitted">Claim Submitted</option>
+                            <option value="processing">Processing</option>
+                            <option value="dispatched">Dispatched</option>
+                            <option value="delivered">Delivered</option>
+                          </select>
+                          {confirmDeleteDrawId === d.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busyId === `del_draw_${d.id}`}
+                                onClick={() => handleDeleteWinnerAnnouncement(d)}
+                                className="px-2.5 py-1.5 text-xs font-bold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-md cursor-pointer whitespace-nowrap"
+                              >
+                                {busyId === `del_draw_${d.id}` ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === `del_draw_${d.id}`}
+                                onClick={() => setConfirmDeleteDrawId(null)}
+                                className="px-2 py-1.5 text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-md cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteDrawId(d.id)}
+                              title="Delete winner announcement"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 rounded-md cursor-pointer whitespace-nowrap"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <AdminWinnerDetailsPanel
+                        draw={d}
+                        prize={sourcePrize}
+                        winner={winnerCustomer || null}
+                        formatMoney={formatMoney}
+                        variant="light"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Broadcast Notification Tool */}
+          <form
+            onSubmit={handleSendBroadcast}
+            className="lg:col-span-5 bg-white border border-zinc-200 rounded-xl p-6 space-y-4 h-fit"
+          >
+            <h2 className="text-base font-bold text-zinc-900">Notify Ticket Holders</h2>
+            <p className="text-xs text-zinc-500">
+              Send draw schedule updates or live draw announcements directly to participants.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Audience</label>
+              <select
+                value={notifPrizeId}
+                onChange={(e) => setNotifPrizeId(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg bg-white"
+              >
+                <option value="">All Registered Customers ({customers.length})</option>
+                {prizes.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    Confirmed Holders of {p.code} — {p.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Title</label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={140}
+                value={notifTitle}
+                onChange={(e) => setNotifTitle(e.target.value)}
+                placeholder="e.g. Live Draw Starting at 8:00 PM PKT"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Message</label>
+              <textarea
+                required
+                minLength={2}
+                maxLength={500}
+                rows={3}
+                value={notifMsg}
+                onChange={(e) => setNotifMsg(e.target.value)}
+                placeholder="Share draw timing, livestream details, or verification notice..."
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={busyId === 'broadcast'}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {busyId === 'broadcast' ? 'Sending...' : 'Send Notification'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* 4. Payment Gateways Configuration & Hide/Show Controls */}
+      {tab === 'gateways' && (
+        <form
+          onSubmit={handleSaveGateways}
+          className="bg-white border border-zinc-200 rounded-xl p-6 max-w-4xl space-y-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">
+                Payment Receiving Accounts &amp; Currency Access
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Hide or show individual payment receiving accounts, manage global prize currency overrides, or mask sensitive numbers while editing.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRevealReceivingNumbers((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-zinc-800 rounded-lg self-start sm:self-auto shrink-0 cursor-pointer"
+            >
+              {revealReceivingNumbers ? (
+                <>
+                  <EyeOff className="w-3.5 h-3.5" />
+                  Hide Account Numbers
+                </>
+              ) : (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  Show Account Numbers
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Checkout Payment Options Quick Enable / Disable Panel */}
+          <div className="p-4 sm:p-5 rounded-xl border border-emerald-200/80 bg-emerald-50/35 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                  <CreditCard className="w-4 h-4 text-emerald-700" />
+                  Checkout &amp; Wallet Recharge Payment Options
+                </div>
+                <div className="text-xs text-zinc-600 mt-0.5">
+                  Enable or disable individual payment methods shown to customers in QismatDraw Checkout and Wallet Recharge. Changes apply immediately.
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={busyId === 'vis_all_on' || busyId === 'vis_all_off'}
+                  onClick={() => void handleSetAllCheckoutPaymentOptions(true)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-300 bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {busyId === 'vis_all_on' ? 'Saving...' : 'Enable All'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === 'vis_all_on' || busyId === 'vis_all_off'}
+                  onClick={() => void handleSetAllCheckoutPaymentOptions(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-700 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {busyId === 'vis_all_off' ? 'Saving...' : 'Disable All'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {(
+                [
+                  {
+                    key: 'showCard',
+                    badge: 'CARD',
+                    badgeClass: 'bg-[#1434CB] text-white',
+                    label: 'Card Payment',
+                    subtitle: 'Visa · Mastercard',
+                  },
+                  {
+                    key: 'showGooglePay',
+                    badge: 'GPay',
+                    badgeClass: 'bg-zinc-950 text-white',
+                    label: 'Google Pay',
+                    subtitle: 'Fast Digital Pay',
+                  },
+                  {
+                    key: 'showJazzcash',
+                    badge: 'JC',
+                    badgeClass: 'bg-[#D71920] text-white',
+                    label: 'JazzCash',
+                    subtitle: 'Mobile Wallet',
+                  },
+                  {
+                    key: 'showEasypaisa',
+                    badge: 'EP',
+                    badgeClass: 'bg-[#00A859] text-white',
+                    label: 'Easypaisa',
+                    subtitle: 'Mobile Wallet',
+                  },
+                  {
+                    key: 'showRaast',
+                    badge: 'Raast',
+                    badgeClass: 'bg-[#0F766E] text-white',
+                    label: 'Raast',
+                    subtitle: 'Instant SBP Pay',
+                  },
+                  {
+                    key: 'showWallet',
+                    badge: 'Wallet',
+                    badgeClass: 'bg-emerald-600 text-white',
+                    label: 'Wallet Balance',
+                    subtitle: 'QismatDraw PKR',
+                  },
+                  {
+                    key: 'showBankTransfer',
+                    badge: 'IBFT',
+                    badgeClass: 'bg-zinc-800 text-white',
+                    label: 'Bank Transfer',
+                    subtitle: 'Pakistani Bank IBFT',
+                  },
+                ] as const
+              ).map((opt) => {
+                const enabled = gwForm[opt.key] !== false;
+                const isBusy = busyId === `vis_${opt.key}`;
+                return (
+                  <div
+                    key={opt.key}
+                    className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 transition-colors ${
+                      enabled
+                        ? 'bg-white border-emerald-200/90'
+                        : 'bg-zinc-100/80 border-zinc-200 opacity-85'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`inline-flex items-center justify-center h-8 min-w-[40px] px-1.5 rounded-lg text-[10px] font-black tracking-tight shrink-0 ${opt.badgeClass}`}
+                      >
+                        {opt.badge}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-zinc-900 truncate">{opt.label}</div>
+                        <div className="text-[10px] text-zinc-500 truncate">{opt.subtitle}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleToggleAccountVisibility(opt.key, opt.label)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors shrink-0 cursor-pointer disabled:opacity-60 ${
+                        enabled
+                          ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
+                          : 'bg-white hover:bg-zinc-200 border-zinc-300 text-zinc-600'
+                      }`}
+                    >
+                      {isBusy ? (
+                        'Saving...'
+                      ) : enabled ? (
+                        <>
+                          <Eye className="w-3 h-3" />
+                          <span>Enabled</span>
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="w-3 h-3" />
+                          <span>Disabled</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Prize Currency & All Countries Currency Controls */}
+          <div className="p-4 sm:p-5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                  <Globe className="w-4 h-4 text-[#312ECB]" />
+                  Prize Currency &amp; All Countries Currency Option
+                </div>
+                <div className="text-xs text-zinc-600 mt-0.5">
+                  Turn manual prize currency ON/OFF or let customers choose any world country&apos;s currency.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busyId === 'toggle_prize_currency'}
+                  onClick={handleTogglePrizeCurrency}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                    gwForm.prizeCurrencyEnabled
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-white border-zinc-300 text-zinc-700'
+                  }`}
+                >
+                  Prize Currency: {gwForm.prizeCurrencyEnabled ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === 'toggle_all_currencies'}
+                  onClick={handleToggleShowAllCurrencies}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                    gwForm.showAllCountryCurrencies !== false
+                      ? 'bg-indigo-100 border-indigo-300 text-[#312ECB]'
+                      : 'bg-white border-zinc-300 text-zinc-700'
+                  }`}
+                >
+                  All Countries Option: {gwForm.showAllCountryCurrencies !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Manual Selected Prize Currency
+                </label>
+                <select
+                  value={gwForm.prizeCurrencyCode || 'PKR'}
+                  onChange={(e) =>
+                    setGwForm({ ...gwForm, prizeCurrencyCode: e.target.value.toUpperCase() })
+                  }
+                  className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg"
+                >
+                  {WORLD_CURRENCIES.map((cur) => (
+                    <option key={cur.code} value={cur.code}>
+                      {cur.code} — {cur.country} ({cur.name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Custom PKR per 1 {gwForm.prizeCurrencyCode || 'PKR'} (0 = default{' '}
+                  {getEffectivePkrRate(gwForm.prizeCurrencyCode || 'PKR')})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  step="any"
+                  value={gwForm.prizeCurrencyCustomRate ?? 0}
+                  onChange={(e) =>
+                    setGwForm({
+                      ...gwForm,
+                      prizeCurrencyCustomRate: Math.min(
+                        100000,
+                        Math.max(0, Number(e.target.value) || 0)
+                      ),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-zinc-300 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* QismatDraw Wallet Checkout Visibility */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                <Wallet className="w-4 h-4 text-[#312ECB]" />
+                QismatDraw Customer Wallet Checkout
+              </div>
+              <div className="text-xs text-zinc-500 mt-0.5">
+                Allow customers to pay for lucky draw tickets directly from their QismatDraw PKR Wallet balance.
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={busyId === 'vis_showWallet'}
+              onClick={() => handleToggleAccountVisibility('showWallet', 'QismatDraw Wallet Checkout')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+                gwForm.showWallet !== false
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                  : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
+              }`}
+            >
+              {gwForm.showWallet !== false ? (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  Shown to Customers
+                </>
+              ) : (
+                <>
+                  <EyeOff className="w-3.5 h-3.5" />
+                  Hidden from Customers
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Safepay Sandbox Checkout Visibility */}
+          <div className="p-4 sm:p-5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#312ECB]" />
+                Safepay Pakistan Sandbox (PKR Hosted Checkout)
+              </div>
+              <div className="text-xs text-zinc-600 mt-0.5">
+                Enable or hide Safepay Sandbox PKR checkout option. Credentials stay securely on the backend server.
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTab('safepay')}
+                className="px-3 py-2 rounded-lg text-xs font-semibold border border-indigo-200 bg-white text-[#312ECB] hover:bg-indigo-50 cursor-pointer"
+              >
+                Open Safepay Monitor
+              </button>
+              <button
+                type="button"
+                disabled={busyId === 'vis_showSafepay'}
+                onClick={() =>
+                  handleToggleAccountVisibility('showSafepay', 'Safepay Sandbox (PKR)')
+                }
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  gwForm.showSafepay !== false
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                {gwForm.showSafepay !== false ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Shown to Customers
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Hidden from Customers
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* International Card Checkout Visibility */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-zinc-900">
+                International Card Checkout
+              </div>
+              <div className="text-xs text-zinc-500 mt-0.5">
+                Configure visibility of Visa and Mastercard checkout for customers.
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={busyId === 'vis_showCard'}
+              onClick={() => handleToggleAccountVisibility('showCard', 'International Card Checkout')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+                gwForm.showCard !== false
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                  : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
+              }`}
+            >
+              {gwForm.showCard !== false ? (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  Shown to Customers
+                </>
+              ) : (
+                <>
+                  <EyeOff className="w-3.5 h-3.5" />
+                  Hidden from Customers
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Bank IBFT Receiving Account */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">Bank Transfer (IBFT)</h3>
+                <p className="text-xs text-zinc-500">Pakistani bank account &amp; IBAN receiving details</p>
+              </div>
+              <button
+                type="button"
+                disabled={busyId === 'vis_showBankTransfer'}
+                onClick={() => handleToggleAccountVisibility('showBankTransfer', 'Bank Transfer (IBFT)')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
+                  gwForm.showBankTransfer !== false
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                {gwForm.showBankTransfer !== false ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Shown
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Hidden
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Bank Name</label>
+                <input
+                  type="text"
+                  value={gwForm.bankName}
+                  onChange={(e) => setGwForm({ ...gwForm, bankName: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Bank Account Title
+                </label>
+                <input
+                  type="text"
+                  value={gwForm.bankAccountTitle}
+                  onChange={(e) => setGwForm({ ...gwForm, bankAccountTitle: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Bank Account Number
+                </label>
+                <input
+                  type={revealReceivingNumbers ? 'text' : 'password'}
+                  value={gwForm.bankAccountNumber}
+                  onChange={(e) => setGwForm({ ...gwForm, bankAccountNumber: e.target.value })}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Bank IBAN</label>
+                <input
+                  type={revealReceivingNumbers ? 'text' : 'password'}
+                  value={gwForm.bankIban}
+                  onChange={(e) => setGwForm({ ...gwForm, bankIban: e.target.value })}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Easypaisa Receiving Account */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">Easypaisa Receiving Account</h3>
+                <p className="text-xs text-zinc-500">PK mobile wallet receiving title and number</p>
+              </div>
+              <button
+                type="button"
+                disabled={busyId === 'vis_showEasypaisa'}
+                onClick={() => handleToggleAccountVisibility('showEasypaisa', 'Easypaisa Account')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
+                  gwForm.showEasypaisa !== false
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                {gwForm.showEasypaisa !== false ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Shown
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Hidden
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Easypaisa Account Title
+                </label>
+                <input
+                  type="text"
+                  value={gwForm.easypaisaTitle}
+                  onChange={(e) => setGwForm({ ...gwForm, easypaisaTitle: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Easypaisa Mobile Number
+                </label>
+                <input
+                  type={revealReceivingNumbers ? 'text' : 'password'}
+                  value={gwForm.easypaisaNumber}
+                  onChange={(e) => setGwForm({ ...gwForm, easypaisaNumber: e.target.value })}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* JazzCash Receiving Account */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">JazzCash Receiving Account</h3>
+                <p className="text-xs text-zinc-500">PK mobile wallet receiving title and number</p>
+              </div>
+              <button
+                type="button"
+                disabled={busyId === 'vis_showJazzcash'}
+                onClick={() => handleToggleAccountVisibility('showJazzcash', 'JazzCash Account')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
+                  gwForm.showJazzcash !== false
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                {gwForm.showJazzcash !== false ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Shown
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Hidden
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  JazzCash Account Title
+                </label>
+                <input
+                  type="text"
+                  value={gwForm.jazzcashTitle}
+                  onChange={(e) => setGwForm({ ...gwForm, jazzcashTitle: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  JazzCash Mobile Number
+                </label>
+                <input
+                  type={revealReceivingNumbers ? 'text' : 'password'}
+                  value={gwForm.jazzcashNumber}
+                  onChange={(e) => setGwForm({ ...gwForm, jazzcashNumber: e.target.value })}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Raast ID Receiving Account */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">Raast Instant Payment ID</h3>
+                <p className="text-xs text-zinc-500">Instant SBP Raast receiving account</p>
+              </div>
+              <button
+                type="button"
+                disabled={busyId === 'vis_showRaast'}
+                onClick={() => handleToggleAccountVisibility('showRaast', 'Raast ID')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
+                  gwForm.showRaast !== false
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                {gwForm.showRaast !== false ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Shown
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Hidden
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Raast Title</label>
+                <input
+                  type="text"
+                  value={gwForm.raastTitle}
+                  onChange={(e) => setGwForm({ ...gwForm, raastTitle: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Raast ID</label>
+                <input
+                  type={revealReceivingNumbers ? 'text' : 'password'}
+                  value={gwForm.raastId}
+                  onChange={(e) => setGwForm({ ...gwForm, raastId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={busyId === 'gateways'}
+            className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+          >
+            {busyId === 'gateways' ? 'Saving...' : 'Save Payment Account Details'}
+          </button>
+        </form>
+      )}
+
+      {/* 5. Registered Customers */}
+      {tab === 'customers' && (() => {
+        const validSelectedCustomers = customers.filter((c) =>
+          selectedCustomerUids.includes(c.uid)
+        );
+        const allCustomersSelected =
+          customers.length > 0 && validSelectedCustomers.length === customers.length;
+
+        return (
+        <div className="space-y-4">
+          <div className="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900">
+                  Registered Customers ({customers.length}) — Account Refresh
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Select one or more users below to refresh their accounts (clears old payment &amp; alert messages and resets session markers). Confirmed tickets, wallet balances, wallet payments, saved payment details, and profile details are never removed.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {validSelectedCustomers.length > 0 && !confirmClearSelectedUsers && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === 'clear_selected_users_history'}
+                      onClick={() => {
+                        setConfirmClearAllUsersHistory(false);
+                        setConfirmRefreshUid(null);
+                        setConfirmClearSelectedUsers(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Refresh Selected Accounts ({validSelectedCustomers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCustomerUids([]);
+                        setConfirmClearSelectedUsers(false);
+                      }}
+                      className="px-3 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 border border-zinc-300 rounded-lg bg-white hover:bg-zinc-50 cursor-pointer"
+                    >
+                      Clear Selection
+                    </button>
+                  </>
+                )}
+                {!confirmClearAllUsersHistory && (
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_users_history'}
+                    onClick={() => {
+                      setConfirmClearSelectedUsers(false);
+                      setConfirmRefreshUid(null);
+                      setConfirmClearAllUsersHistory(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh All Accounts
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {confirmClearSelectedUsers && validSelectedCustomers.length > 0 && (
+              <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+                <div className="space-y-0.5">
+                  <div className="font-bold">
+                    Refresh {validSelectedCustomers.length} Selected Account(s)?
+                  </div>
+                  <div className="text-amber-900">
+                    Selected:{' '}
+                    {validSelectedCustomers
+                      .slice(0, 4)
+                      .map((u) => u.displayName)
+                      .join(', ')}
+                    {validSelectedCustomers.length > 4
+                      ? ` and ${validSelectedCustomers.length - 4} more`
+                      : ''}
+                    . Only old payment messages, alert notifications, and checkout markers are cleared. Tickets, wallet balances, wallet payments, and profile details stay completely intact.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_selected_users_history'}
+                    onClick={() => void handleClearSelectedUsersHistory(validSelectedCustomers)}
+                    className="px-3.5 py-2 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold rounded-lg cursor-pointer"
+                  >
+                    {busyId === 'clear_selected_users_history'
+                      ? 'Refreshing...'
+                      : 'Confirm Refresh Selected'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_selected_users_history'}
+                    onClick={() => setConfirmClearSelectedUsers(false)}
+                    className="px-3.5 py-2 bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 font-semibold rounded-lg cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {confirmClearAllUsersHistory && (
+              <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-950">
+                <div className="space-y-0.5">
+                  <div className="font-bold">
+                    Confirm Refresh All Accounts? (Tickets, wallet balance &amp; wallet payments will NOT be removed)
+                  </div>
+                  <div className="text-rose-800">
+                    Refreshes all user accounts and clears finalized payment messages and alert notifications. Every user&apos;s tickets, wallet balance, wallet payments, saved payment details, and login/profile details remain untouched.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_users_history'}
+                    onClick={() => void handleClearAllUsersHistory()}
+                    className="px-3.5 py-2 bg-rose-700 hover:bg-rose-800 disabled:opacity-60 text-white font-bold rounded-lg cursor-pointer"
+                  >
+                    {busyId === 'clear_all_users_history'
+                      ? 'Refreshing Accounts...'
+                      : 'Confirm Refresh All'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_users_history'}
+                    onClick={() => setConfirmClearAllUsersHistory(false)}
+                    className="px-3.5 py-2 bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 font-semibold rounded-lg cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-zinc-200 rounded-xl overflow-x-auto">
+            <table className="w-full text-left text-xs">
+            <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-600">
+              <tr>
+                <th className="py-3 pl-4 pr-2 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allCustomersSelected}
+                    onChange={toggleSelectAllCustomers}
+                    aria-label="Select all customers"
+                    className="w-4 h-4 accent-emerald-900 rounded cursor-pointer"
+                  />
+                </th>
+                <th className="py-3 px-4 font-semibold">Customer Name</th>
+                <th className="py-3 px-4 font-semibold">Email</th>
+                <th className="py-3 px-4 font-semibold">Calling Number</th>
+                <th className="py-3 px-4 font-semibold">City</th>
+                <th className="py-3 px-4 font-semibold text-right">Wallet Balance</th>
+                <th className="py-3 px-4 font-semibold text-right">Confirmed Tickets</th>
+                <th className="py-3 px-4 font-semibold text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {customers.map((c) => {
+                const count = tickets.filter(
+                  (t) => t.userId === c.uid && (t.status === 'confirmed' || t.status === 'won')
+                ).length;
+                const isPrimaryBootstrappedAdmin =
+                  isBootstrappedAdminEmail(c.email);
+                const isProtected =
+                  c.uid === admin.uid ||
+                  isPrimaryBootstrappedAdmin;
+                const hasRealEmail =
+                  Boolean(c.email) && !isSyntheticPhoneAuthEmail(c.email);
+                const isSelected = selectedCustomerUids.includes(c.uid);
+                const isConfirming = confirmRemoveUid === c.uid;
+                const isConfirmingRefresh = confirmRefreshUid === c.uid;
+                const isBusy = busyId === c.uid;
+                const isRefreshingUser = busyId === `refresh_user_${c.uid}`;
+
+                return (
+                  <tr key={c.uid} className={isSelected ? 'bg-emerald-50/45' : undefined}>
+                    <td className="py-3 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleCustomerSelection(c.uid)}
+                        aria-label={`Select ${c.displayName}`}
+                        className="w-4 h-4 accent-emerald-900 rounded cursor-pointer"
+                      />
+                    </td>
+                    <td className="py-3 px-4 font-semibold text-zinc-900">
+                      <span>{c.displayName}</span>
+                      {isPrimaryBootstrappedAdmin && (
+                        <span className="ml-2 inline-block px-1.5 py-0.5 text-[10px] font-bold uppercase bg-emerald-100 text-emerald-900 rounded">
+                          Main Admin
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-zinc-600">
+                      {isSyntheticPhoneAuthEmail(c.email) ? 'Phone-registered account' : c.email}
+                    </td>
+                    <td className="py-3 px-4 font-mono-tabular text-zinc-600">{c.phone || '—'}</td>
+                    <td className="py-3 px-4 text-zinc-600">{c.city || '—'}</td>
+                    <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-emerald-800">
+                      {formatAmount(Number(c.walletBalancePkr || 0))}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-tabular font-semibold">{count}</td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {isConfirming ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRemoveCustomer(c)}
+                            className="px-2.5 py-1 bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white text-[11px] font-semibold rounded cursor-pointer"
+                          >
+                            {isBusy ? 'Removing...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmRemoveUid(null)}
+                            className="px-2.5 py-1 border border-zinc-300 text-zinc-600 hover:bg-zinc-50 text-[11px] font-semibold rounded cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : isConfirmingRefresh ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isRefreshingUser}
+                            onClick={() => void handleClearSelectedUsersHistory([c], c.uid)}
+                            className="px-2.5 py-1 bg-amber-700 hover:bg-amber-800 disabled:opacity-50 text-white text-[11px] font-semibold rounded cursor-pointer"
+                          >
+                            {isRefreshingUser ? 'Refreshing...' : 'Confirm Refresh'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isRefreshingUser}
+                            onClick={() => setConfirmRefreshUid(null)}
+                            className="px-2.5 py-1 border border-zinc-300 text-zinc-600 hover:bg-zinc-50 text-[11px] font-semibold rounded cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isRefreshingUser}
+                            onClick={() => {
+                              setConfirmRemoveUid(null);
+                              setConfirmClearSelectedUsers(false);
+                              setConfirmClearAllUsersHistory(false);
+                              setConfirmRefreshUid(c.uid);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 border border-amber-200 text-amber-800 hover:bg-amber-50 text-[11px] font-semibold rounded cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            Refresh
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdjustTargetUid(c.uid);
+                              setWalletAdminNotice(null);
+                              setTab('wallet');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 border border-emerald-200 text-emerald-800 hover:bg-emerald-50 text-[11px] font-semibold rounded cursor-pointer"
+                          >
+                            <Wallet className="w-3 h-3" />
+                            Wallet
+                          </button>
+                          {onResetClientPassword && !isProtected && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClientResetNotice(null);
+                                setClientResetOverrideEmail('');
+                                if (hasRealEmail) {
+                                  setClientResetMethod('email');
+                                  setClientResetEmailQuery(c.email);
+                                } else {
+                                  setClientResetMethod('phone');
+                                  const parsed = parsePhoneToCountryAndNational(
+                                    c.phone || '',
+                                    detectDefaultCountryIso()
+                                  );
+                                  setClientResetCountryIso(parsed.iso);
+                                  setClientResetNationalPhone(parsed.national);
+                                }
+                                setTab('security');
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 border border-indigo-200 text-[#312ECB] hover:bg-indigo-50 text-[11px] font-semibold rounded cursor-pointer"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              Reset Password
+                            </button>
+                          )}
+                          {isProtected ? (
+                            <span className="text-[11px] font-medium text-zinc-400">Protected</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmRefreshUid(null);
+                                setConfirmRemoveUid(c.uid);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-semibold rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* 6. Security & Password Reset (Admin Self + Client Lookup by Email or Calling Number) */}
+      {tab === 'security' && (
+        <div className="space-y-6 max-w-3xl">
+          {onResetOwnPassword && (
+            <PasswordResetPanel
+              user={admin}
+              authProvider={authProvider}
+              roleLabel="Administrator"
+              onResetPassword={onResetOwnPassword}
+              onSendOwnPhoneOtp={onSendOwnPhoneOtp}
+              onConfirmOwnPhoneOtp={onConfirmOwnPhoneOtp}
+            />
+          )}
+
+          {onResetClientPassword && (() => {
+            const matchedCustomer = (() => {
+              if (clientResetMethod === 'email') {
+                const q = clientResetEmailQuery.trim().toLowerCase();
+                if (!q) return null;
+                return (
+                  customers.find(
+                    (c) =>
+                      c.email?.toLowerCase() === q &&
+                      !isSyntheticPhoneAuthEmail(c.email)
+                  ) ||
+                  customers.find(
+                    (c) =>
+                      !isSyntheticPhoneAuthEmail(c.email) &&
+                      c.email?.toLowerCase().includes(q)
+                  ) ||
+                  null
+                );
+              }
+
+              const digits = normalizeCallingNumberDigits(clientResetNationalPhone);
+              if (!digits) return null;
+              let fullE164Digits = '';
+              try {
+                fullE164Digits = normalizeCallingNumberDigits(
+                  validateInternationalCallingNumber(
+                    clientResetCountryIso,
+                    clientResetNationalPhone
+                  ).e164
+                );
+              } catch {
+                fullE164Digits = digits;
+              }
+              return (
+                customers.find((c) => {
+                  const cDigits = normalizeCallingNumberDigits(c.phone || '');
+                  return Boolean(
+                    cDigits &&
+                      (cDigits === fullE164Digits ||
+                        cDigits === digits ||
+                        cDigits.endsWith(digits))
+                  );
+                }) || null
+              );
+            })();
+
+            const matchedRealEmail =
+              matchedCustomer?.email && !isSyntheticPhoneAuthEmail(matchedCustomer.email)
+                ? matchedCustomer.email
+                : '';
+
+            return (
+              <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+                <div>
+                  <div className="flex items-center gap-2 text-zinc-900 font-bold text-base">
+                    <KeyRound className="w-4 h-4 text-emerald-800" />
+                    Reset Client Password (By Email or Calling Number)
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Look up any registered customer by Email ID or Calling Number (all countries) and send a password reset link or security reset alert.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 max-w-sm">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClientResetMethod('email');
+                      setClientResetNotice(null);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      clientResetMethod === 'email'
+                        ? 'border-emerald-800 bg-emerald-50 text-emerald-900'
+                        : 'border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    By Email
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClientResetMethod('phone');
+                      setClientResetNotice(null);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      clientResetMethod === 'phone'
+                        ? 'border-emerald-800 bg-emerald-50 text-emerald-900'
+                        : 'border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    By Calling Number
+                  </button>
+                </div>
+
+                {clientResetMethod === 'email' ? (
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                      Client Email Address
+                    </label>
+                    <input
+                      type="email"
+                      value={clientResetEmailQuery}
+                      onChange={(e) => {
+                        setClientResetEmailQuery(e.target.value);
+                        setClientResetNotice(null);
+                      }}
+                      placeholder="Enter customer email address..."
+                      className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-emerald-800"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+                      Client Calling Number (All Countries)
+                    </label>
+                    <CallingNumberInput
+                      countryIso={clientResetCountryIso}
+                      nationalNumber={clientResetNationalPhone}
+                      onChangeCountryIso={setClientResetCountryIso}
+                      onChangeNationalNumber={(val) => {
+                        setClientResetNationalPhone(val);
+                        setClientResetNotice(null);
+                      }}
+                      focusBorderClass="focus:border-emerald-800"
+                    />
+                  </div>
+                )}
+
+                {matchedCustomer ? (
+                  <div className="bg-zinc-50 border border-zinc-200 rounded-lg p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-zinc-900">
+                          {matchedCustomer.displayName}
+                        </div>
+                        <div className="text-xs text-zinc-600 mt-0.5">
+                          Email:{' '}
+                          <span className="font-medium text-zinc-800">
+                            {matchedRealEmail || 'Registered by Calling Number only'}
+                          </span>{' '}
+                          · Calling Number:{' '}
+                          <span className="font-mono-tabular font-medium text-zinc-800">
+                            {matchedCustomer.phone || '—'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {!matchedRealEmail && (
+                      <div>
+                        <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                          Optional Delivery Email (if sending email reset link)
+                        </label>
+                        <input
+                          type="email"
+                          value={clientResetOverrideEmail}
+                          onChange={(e) => setClientResetOverrideEmail(e.target.value)}
+                          placeholder="Leave blank to send in-app reset alert to client dashboard"
+                          className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-emerald-800"
+                        />
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={busyId === `reset_${matchedCustomer.uid}`}
+                      onClick={async () => {
+                        setClientResetNotice(null);
+                        setBusyId(`reset_${matchedCustomer.uid}`);
+                        try {
+                          const msg = await onResetClientPassword(
+                            matchedCustomer,
+                            clientResetMethod,
+                            clientResetOverrideEmail
+                          );
+                          setClientResetNotice({ kind: 'success', text: msg });
+                        } catch (err) {
+                          setClientResetNotice({
+                            kind: 'error',
+                            text:
+                              err instanceof Error
+                                ? err.message
+                                : 'Failed to process client password reset.',
+                          });
+                        } finally {
+                          setBusyId('');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {busyId === `reset_${matchedCustomer.uid}`
+                        ? 'Processing...'
+                        : matchedRealEmail || clientResetOverrideEmail.trim()
+                          ? 'Send Password Reset Email'
+                          : 'Send Calling-Number Reset Alert'}
+                    </button>
+                  </div>
+                ) : (clientResetEmailQuery.trim() || clientResetNationalPhone.trim()) ? (
+                  <div className="text-xs text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-lg p-3">
+                    No registered customer matched that{' '}
+                    {clientResetMethod === 'email' ? 'email address' : 'calling number'}.
+                  </div>
+                ) : null}
+
+                {clientResetNotice && (
+                  <div
+                    className={`text-xs font-medium px-3 py-2 rounded-lg border ${
+                      clientResetNotice.kind === 'error'
+                        ? 'bg-rose-50 border-rose-200 text-rose-700'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    }`}
+                  >
+                    {clientResetNotice.text}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* 1c. Safepay Pakistan Sandbox Monitor, Payment Links & Webhook Verification */}
+      {tab === 'safepay' && (() => {
+        const webhookEndpointUrl =
+          typeof window !== 'undefined' && window.location.origin
+            ? `${window.location.origin}/api/payments/safepay/webhook`
+            : '/api/payments/safepay/webhook';
+
+        return (
+          <div className="space-y-6">
+            {/* Environment & Key Security Summary */}
+            <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
+                <div>
+                  <div className="inline-flex items-center gap-2 text-base font-bold text-zinc-900">
+                    <ShieldCheck className="w-5 h-5 text-[#312ECB]" />
+                    Safepay Pakistan — Sandbox Gateway &amp; Webhook Monitor
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Admin-only view. Update <span className="font-mono font-semibold text-zinc-700">SAFEPAY_API_KEY</span> and{' '}
+                    <span className="font-mono font-semibold text-zinc-700">SAFEPAY_SECRET_KEY</span> manually in{' '}
+                    <strong className="text-zinc-700">Settings → Secrets</strong> (server environment variables), then click Refresh Status. Regular users never see either key.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadSafepayDashboardData(true)}
+                  disabled={safepayLoading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg self-start cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${safepayLoading ? 'animate-spin' : ''}`} />
+                  {safepayLoading ? 'Refreshing...' : 'Refresh Status'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                  <div className="text-zinc-500">Environment &amp; Currency</div>
+                  <div className="font-mono-tabular font-bold text-emerald-800 mt-1">
+                    {safepayConfig?.environment?.toUpperCase() || 'SANDBOX'} · {safepayConfig?.currency || 'PKR'}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    {safepayConfig?.checkoutBaseUrl || 'https://sandbox.api.getsafepay.com'}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                  <div className="text-zinc-500">Sandbox Public API Key</div>
+                  <div
+                    className={`font-bold mt-1 ${
+                      safepayConfig?.publicApiKeyConfigured ? 'text-emerald-800' : 'text-amber-700'
+                    }`}
+                  >
+                    {safepayConfig?.publicApiKeyConfigured
+                      ? `Configured (${safepayConfig.publicApiKeyPreview})`
+                      : 'Not Set (SAFEPAY_API_KEY)'}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                  <div className="text-zinc-500">Private Secret Key (Server Only)</div>
+                  <div
+                    className={`font-bold mt-1 ${
+                      safepayConfig?.secretKeyConfigured ? 'text-emerald-800' : 'text-amber-700'
+                    }`}
+                  >
+                    {safepayConfig?.secretKeyConfigured
+                      ? `${safepayConfig.secretKeyMasked || '••••••••••••••••••••••••'} · Secured`
+                      : 'Not Set (SAFEPAY_SECRET_KEY)'}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
+                  <div className="text-zinc-500">Automatic Verification &amp; Expiry</div>
+                  <div className="font-bold mt-1 text-emerald-800">
+                    Active · Auto-Timeout ({Math.round((safepayConfig?.checkoutTimeoutSeconds || 600) / 60)} min)
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    {safepayConfig?.webhookConfigured
+                      ? `Webhook HMAC Secured (${safepayConfig.webhookSecretMasked || '••••'})`
+                      : 'Reporter API + Webhook Active'}
+                  </div>
+                </div>
+              </div>
+
+              {safepayConfig?.paymentMethods && (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-zinc-900">
+                    Live Enabled Payment Methods (Merchant Account)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+                    {(
+                      ['card', 'google_pay', 'jazzcash', 'easypaisa', 'raast'] as SafepayPaymentMethodId[]
+                    ).map((methodId) => {
+                      const cap = safepayConfig.paymentMethods![methodId];
+                      if (!cap) return null;
+                      return (
+                        <div
+                          key={methodId}
+                          className={`p-3 rounded-xl border ${
+                            cap.enabled
+                              ? 'bg-emerald-50/70 border-emerald-200'
+                              : 'bg-amber-50/70 border-amber-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-zinc-900">{cap.label}</span>
+                            <span
+                              className={`text-[10px] font-extrabold uppercase ${
+                                cap.enabled ? 'text-emerald-700' : 'text-amber-700'
+                              }`}
+                            >
+                              {cap.enabled ? 'Active' : 'Disabled'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-zinc-600 mt-1">
+                            {cap.enabled
+                              ? cap.checkoutFlow === 'hosted_v1'
+                                ? `Intent: ${cap.intent} (Hosted Wallet Checkout)`
+                                : `Intent: ${cap.intent} (Secure Checkout)`
+                              : cap.activationRequirement || cap.reason}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-zinc-900">
+                    Safepay Webhook Endpoint URL (Add in Safepay Sandbox Dashboard)
+                  </div>
+                  <div className="font-mono-tabular text-[11px] text-zinc-700 break-all mt-0.5">
+                    {webhookEndpointUrl}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySafepayText('webhook_url', webhookEndpointUrl)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-800 hover:bg-zinc-50 shrink-0 cursor-pointer"
+                >
+                  {safepayCopiedKey === 'webhook_url' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {safepayCopiedKey === 'webhook_url' ? 'Copied' : 'Copy Webhook URL'}
+                </button>
+              </div>
+            </div>
+
+            {safepayNotice && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs font-medium ${
+                  safepayNotice.kind === 'error'
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                {safepayNotice.text}
+              </div>
+            )}
+
+            {/* Custom PKR Sandbox Test Link Generator */}
+            <form
+              onSubmit={handleGenerateSafepayTestLink}
+              className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900">
+                    Generate Safepay Sandbox Payment Link (Custom PKR Amount)
+                  </h2>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Calls your backend API to create an official Safepay Sandbox order + passport token for any custom PKR amount (repeated tests allowed).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                <div className="sm:w-52">
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Payment Method
+                  </label>
+                  <select
+                    value={safepayTestMethod}
+                    onChange={(e) =>
+                      setSafepayTestMethod(e.target.value as SafepayPaymentMethodId)
+                    }
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                  >
+                    {(
+                      ['card', 'google_pay', 'jazzcash', 'easypaisa', 'raast'] as SafepayPaymentMethodId[]
+                    ).map((id) => {
+                      const cap = safepayConfig?.paymentMethods?.[id];
+                      const disabled = Boolean(cap && !cap.enabled);
+                      return (
+                        <option key={id} value={id} disabled={disabled}>
+                          {cap?.label || id.toUpperCase()}
+                          {disabled ? ' (Unavailable)' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div className="sm:w-52">
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Custom Test Amount (PKR)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    required
+                    placeholder="Any PKR amount"
+                    value={safepayTestAmount}
+                    onChange={(e) => setSafepayTestAmount(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busyId === 'safepay_test_link' || (safepayConfig ? !safepayConfig.configured : false)}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-lg cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  {busyId === 'safepay_test_link'
+                    ? 'Generating Link...'
+                    : `Pay Now · Generate PKR ${Number(safepayTestAmount) > 0 ? Number(safepayTestAmount).toLocaleString('en-PK') : 'Custom'} Link`}
+                </button>
+              </div>
+
+              {latestGeneratedSafepayOrder && (
+                <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-zinc-900">
+                      Latest Generated Order — {latestGeneratedSafepayOrder.orderId} (
+                      {formatPkr(latestGeneratedSafepayOrder.amountPkr)})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopySafepayText(
+                            'latest_link',
+                            latestGeneratedSafepayOrder.checkoutUrl
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-zinc-300 rounded-md text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                      >
+                        {safepayCopiedKey === 'latest_link' ? (
+                          <Check className="w-3 h-3 text-emerald-700" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        {safepayCopiedKey === 'latest_link' ? 'Copied' : 'Copy Link'}
+                      </button>
+                      {latestGeneratedSafepayOrder.paymentMethod !== 'easypaisa' &&
+                        latestGeneratedSafepayOrder.paymentMethod !== 'jazzcash' && (
+                          <a
+                            href={latestGeneratedSafepayOrder.checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#312ECB] text-white font-semibold rounded-md hover:bg-[#2522B4]"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Open Checkout
+                          </a>
+                        )}
+                    </div>
+                  </div>
+                  {(latestGeneratedSafepayOrder.checkoutFlow === 'direct_wallet' ||
+                    latestGeneratedSafepayOrder.paymentMethod === 'easypaisa' ||
+                    latestGeneratedSafepayOrder.paymentMethod === 'jazzcash') ? (
+                    <div className="rounded-xl border border-zinc-200 overflow-hidden bg-white">
+                      <SafepayMobileWalletPanel
+                        key={latestGeneratedSafepayOrder.orderId}
+                        order={latestGeneratedSafepayOrder}
+                        defaultPhone={admin.phone || '03021111111'}
+                        onPaymentCaptured={() => {
+                          setLatestGeneratedSafepayOrder((prev) =>
+                            prev ? { ...prev, status: 'paid' } : prev
+                          );
+                          void loadSafepayDashboardData(false);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="font-mono-tabular text-[11px] text-zinc-600 break-all">
+                      {latestGeneratedSafepayOrder.checkoutUrl}
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+
+            {/* Generated Payment Links & Automatic Transaction Status Table */}
+            {(() => {
+              const sfPendingCount = safepayTxs.filter(
+                (tx) => tx.status === 'pending' || tx.status === 'processing'
+              ).length;
+              const sfFailedCount = safepayTxs.filter((tx) => tx.status === 'failed').length;
+              const sfCancelledCount = safepayTxs.filter((tx) => tx.status === 'cancelled').length;
+              const sfExpiredCount = safepayTxs.filter((tx) => tx.status === 'expired').length;
+              const sfUnsuccessfulCount = sfFailedCount + sfCancelledCount + sfExpiredCount;
+              const sfPaidCount = safepayTxs.filter((tx) => tx.status === 'paid').length;
+              const sfClearableCount = sfPendingCount + sfUnsuccessfulCount;
+              const sfPaidMatchingTimeframeCount = safepayTxs.filter(
+                (tx) => tx.status === 'paid' && matchesSafepayTimeframe(tx, safepayPaidTimeframe)
+              ).length;
+              const filteredSafepayTxs = safepayTxs.filter((tx) => {
+                if (safepayStatusFilter === 'paid') return tx.status === 'paid';
+                if (safepayStatusFilter === 'failed') return tx.status === 'failed';
+                if (safepayStatusFilter === 'cancelled') return tx.status === 'cancelled';
+                if (safepayStatusFilter === 'expired') return tx.status === 'expired';
+                if (safepayStatusFilter === 'pending') {
+                  return tx.status === 'pending' || tx.status === 'processing';
+                }
+                return true;
+              });
+
+              return (
+              <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+                <div className="p-6 border-b border-zinc-200 space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-zinc-900">
+                        Automatic Transaction History &amp; Payment Links ({safepayTxs.length})
+                      </h2>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Transactions are verified via Safepay Reporter API &amp; Webhook. Uncompleted checkouts automatically expire after {Math.round((safepayConfig?.checkoutTimeoutSeconds || 600) / 60)} minutes (auto-extended during 3DS bank verification). Admin can clean both unpaid and paid history by timeframe without affecting issued tickets or wallet balances.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={sfUnsuccessfulCount === 0 || busyId.startsWith('sf_clear_')}
+                        onClick={() => setConfirmSafepayClearScope('rejected')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-50 hover:bg-red-100 disabled:opacity-45 text-red-700 border border-red-200 rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clear Failed / Cancelled / Expired ({sfUnsuccessfulCount})
+                      </button>
+                      {sfPendingCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={sfClearableCount === 0 || busyId.startsWith('sf_clear_')}
+                          onClick={() => setConfirmSafepayClearScope('pending_and_rejected')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 text-white rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Clear All Unpaid ({sfClearableCount})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean Paid History by Timeframe (Current, Last Week, Last Month, Older, All) */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 border border-zinc-200">
+                    <div className="text-xs text-zinc-700">
+                      <span className="font-bold text-zinc-900">Clean Paid History</span>
+                      <span className="text-zinc-500 ml-1.5">
+                        ({sfPaidCount} paid record{sfPaidCount === 1 ? '' : 's'} total)
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Paid history cleanup timeframe"
+                        value={safepayPaidTimeframe}
+                        disabled={busyId.startsWith('sf_clear_')}
+                        onChange={(e) => {
+                          setSafepayPaidTimeframe(e.target.value as SafepayClearTimeframe);
+                          if (confirmSafepayClearScope === 'paid') {
+                            setConfirmSafepayClearScope(null);
+                          }
+                        }}
+                        className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg text-zinc-900 focus:outline-none focus:border-[#312ECB] cursor-pointer"
+                      >
+                        <option value="current">Current (Today / 24h)</option>
+                        <option value="last_week">Last Week (Last 7 Days)</option>
+                        <option value="last_month">Last Month (Last 30 Days)</option>
+                        <option value="older_than_week">Older than 1 Week</option>
+                        <option value="older_than_month">Older than 1 Month</option>
+                        <option value="all">All Paid History</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={
+                          sfPaidMatchingTimeframeCount === 0 || busyId.startsWith('sf_clear_')
+                        }
+                        onClick={() => setConfirmSafepayClearScope('paid')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 disabled:opacity-45 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clean Paid ({sfPaidMatchingTimeframeCount})
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Status Filter Bar */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `All (${safepayTxs.length})` },
+                        { id: 'paid', label: `Paid (${sfPaidCount})` },
+                        { id: 'failed', label: `Failed (${sfFailedCount})` },
+                        { id: 'cancelled', label: `Cancelled (${sfCancelledCount})` },
+                        { id: 'expired', label: `Expired (${sfExpiredCount})` },
+                        { id: 'pending', label: `Processing (${sfPendingCount})` },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setSafepayStatusFilter(f.id)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                          safepayStatusFilter === f.id
+                            ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                            : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {confirmSafepayClearScope && (
+                    <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
+                      <span>
+                        {confirmSafepayClearScope === 'paid'
+                          ? `Clean ${sfPaidMatchingTimeframeCount} paid Safepay Sandbox record(s) matching "${safepayTimeframeLabel(safepayPaidTimeframe)}"? All issued tickets, draws, and user wallet balances stay untouched.`
+                          : confirmSafepayClearScope === 'pending'
+                            ? `Clear all ${sfPendingCount} in-progress Safepay history item(s)? Paid records will not be affected.`
+                            : confirmSafepayClearScope === 'rejected'
+                              ? `Clear all ${sfUnsuccessfulCount} failed / cancelled / expired Safepay history item(s)? Paid records will not be affected.`
+                              : `Clear all ${sfClearableCount} unpaid Safepay history item(s)? Paid records remain protected.`}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyId.startsWith('sf_clear_')}
+                          onClick={() =>
+                            void handleClearSafepayHistory(
+                              confirmSafepayClearScope,
+                              confirmSafepayClearScope === 'paid' ? safepayPaidTimeframe : 'all'
+                            )
+                          }
+                          className="px-3 py-1.5 bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-semibold rounded-md cursor-pointer"
+                        >
+                          {busyId.startsWith('sf_clear_') ? 'Clearing...' : 'Confirm Clear'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSafepayClearScope(null)}
+                          className="px-3 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {filteredSafepayTxs.length === 0 ? (
+                  <div className="p-10 text-center text-sm text-zinc-500">
+                    {safepayTxs.length === 0
+                      ? 'No Safepay Sandbox transactions generated yet. Use the generator above to test with any custom PKR amount, or pay via online checkout.'
+                      : `No Safepay Sandbox transactions match the "${safepayStatusFilter}" filter.`}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-zinc-200">
+                    {filteredSafepayTxs.map((tx) => (
+                      <div key={tx.orderId} className="p-5 sm:p-6 space-y-3">
+                        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="font-mono-tabular font-bold text-zinc-900">
+                                {tx.orderId}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] border ${
+                                  tx.status === 'paid'
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                    : tx.status === 'processing'
+                                      ? 'bg-indigo-50 border-indigo-200 text-[#312ECB]'
+                                      : tx.status === 'failed'
+                                        ? 'bg-red-50 border-red-200 text-red-700'
+                                        : tx.status === 'cancelled'
+                                          ? 'bg-zinc-100 border-zinc-300 text-zinc-700'
+                                          : tx.status === 'expired'
+                                            ? 'bg-orange-50 border-orange-200 text-orange-800'
+                                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                                }`}
+                              >
+                                {tx.status.toUpperCase()}
+                              </span>
+                              {tx.refundStatus && tx.refundStatus !== 'none' && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] border ${
+                                    tx.refundStatus === 'refunded'
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                                  }`}
+                                >
+                                  {tx.refundStatus.replace(/_/g, ' ')}
+                                </span>
+                              )}
+                              <span className="font-mono-tabular text-[11px] text-zinc-500">
+                                Gateway State: {tx.safepayState}
+                              </span>
+                              {tx.isTestPayment && (
+                                <span className="px-2 py-0.5 rounded bg-indigo-50 text-[#312ECB] font-semibold text-[10px]">
+                                  Sandbox Test
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="text-sm font-semibold text-zinc-900">
+                              {tx.prizeTitle || 'Safepay Sandbox Order'} —{' '}
+                              <span className="font-mono-tabular text-[#312ECB]">
+                                {formatPkr(tx.amountPkr)}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-zinc-600 flex flex-wrap gap-x-3 gap-y-1">
+                              <span>Customer: {tx.userName || 'Participant'}</span>
+                              <span className="font-mono-tabular">Tracker: {tx.tracker}</span>
+                              {tx.ticketNumbers.length > 0 && (
+                                <span className="font-mono-tabular">
+                                  Tickets: {tx.ticketNumbers.join(', ')}
+                                </span>
+                              )}
+                            </div>
+
+                            {tx.failureReason && tx.status !== 'paid' && (
+                              <div className="text-xs text-rose-700">
+                                Reason: {tx.failureReason}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] pt-0.5">
+                              <span
+                                className={
+                                  tx.verifiedByWebhook ? 'text-emerald-700 font-semibold' : 'text-zinc-400'
+                                }
+                              >
+                                Webhook: {tx.verifiedByWebhook ? 'Received' : 'Standby'}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  tx.verifiedByReporter
+                                    ? 'text-emerald-700 font-semibold'
+                                    : 'text-zinc-400'
+                                }
+                              >
+                                Reporter API: {tx.verifiedByReporter ? 'Auto-Verified' : 'Auto-Checked'}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-tabular text-zinc-500">
+                                Created: {formatPktDateTime(tx.createdAt)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopySafepayText(tx.orderId, tx.checkoutUrl)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                            >
+                              {safepayCopiedKey === tx.orderId ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-700" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              {safepayCopiedKey === tx.orderId ? 'Copied Link' : 'Copy Link'}
+                            </button>
+
+                            <a
+                              href={tx.checkoutUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-zinc-900 text-white rounded-lg hover:bg-zinc-800"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Open Link
+                            </a>
+
+                            {(tx.status === 'pending' || tx.status === 'processing') && (
+                              <button
+                                type="button"
+                                disabled={busyId === `sf_verify_${tx.orderId}`}
+                                onClick={() => void handleVerifySafepayTx(tx)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 disabled:opacity-60 text-zinc-800 border border-zinc-300 rounded-lg cursor-pointer"
+                                title="Trigger immediate sync (also runs automatically every 15s)"
+                              >
+                                <RefreshCw
+                                  className={`w-3.5 h-3.5 ${
+                                    busyId === `sf_verify_${tx.orderId}` ? 'animate-spin' : ''
+                                  }`}
+                                />
+                                {busyId === `sf_verify_${tx.orderId}` ? 'Syncing...' : 'Sync Now'}
+                              </button>
+                            )}
+
+                            {confirmSafepayDeleteOrderId === tx.orderId ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busyId === `sf_del_${tx.orderId}`}
+                                  onClick={() => void handleDeleteSingleSafepayTx(tx)}
+                                  className="px-2.5 py-1.5 text-xs font-semibold bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white rounded-lg cursor-pointer"
+                                >
+                                  {busyId === `sf_del_${tx.orderId}` ? 'Clearing...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmSafepayDeleteOrderId(null)}
+                                  className="px-2.5 py-1.5 text-xs font-semibold bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 rounded-lg cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyId === `sf_del_${tx.orderId}`}
+                                onClick={() => setConfirmSafepayDeleteOrderId(tx.orderId)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 rounded-lg cursor-pointer"
+                                title={
+                                  tx.status === 'paid'
+                                    ? 'Remove this paid record from Safepay Sandbox history (tickets stay intact)'
+                                    : 'Clear this record from history'
+                                }
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2 font-mono-tabular text-[11px] text-zinc-600 break-all">
+                          {tx.checkoutUrl}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              );
+            })()}
+          </div>
+        );
+      })()}
+
+      {/* 6. Alerts History & Immutable Audit Log */}
+      {tab === 'audit' && (
+        <div className="space-y-6">
+          <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+            <div className="p-6 border-b border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-emerald-800" />
+                  <h2 className="text-base font-bold text-zinc-900">
+                    Alerts History ({notifications.length})
+                  </h2>
+                </div>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Alerts history clears automatically 1 week ({HISTORY_AUTO_CLEAR_DAYS} days) after draw announcement.
+                </p>
+              </div>
+              {notifications.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyId === 'clear_all_alerts_history'}
+                  onClick={() => setConfirmClearAllAlertsHistory(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-lg cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {busyId === 'clear_all_alerts_history' ? 'Clearing...' : 'Clear Alerts History'}
+                </button>
+              )}
+            </div>
+            {confirmClearAllAlertsHistory && (
+              <div className="px-6 py-3 bg-rose-50 border-b border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
+                <span>
+                  Permanently clear all {notifications.length} alert notification(s) from history?
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_all_alerts_history'}
+                    onClick={() => void handleClearAllAlertsHistory()}
+                    className="px-3 py-1.5 bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-semibold rounded-md cursor-pointer"
+                  >
+                    {busyId === 'clear_all_alerts_history' ? 'Clearing...' : 'Confirm Clear'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAllAlertsHistory(false)}
+                    className="px-3 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+            {notifications.length === 0 ? (
+              <div className="p-8 text-center text-sm text-zinc-500">No alerts in history.</div>
+            ) : (
+              <div className="divide-y divide-zinc-100 max-h-96 overflow-y-auto">
+                {notifications.slice(0, 100).map((n) => (
+                  <div
+                    key={n.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-zinc-900">{n.title}</div>
+                      <div className="text-zinc-600 mt-0.5">{n.message}</div>
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-zinc-400 shrink-0">
+                      {formatPktDateTime(n.createdAt)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+            <div className="p-6 border-b border-zinc-200 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-emerald-800" />
+              <h2 className="text-base font-bold text-zinc-900">Administrative Audit Trail</h2>
+            </div>
+            {auditLogs.length === 0 ? (
+              <div className="p-10 text-center text-sm text-zinc-500">No audit entries yet.</div>
+            ) : (
+              <div className="divide-y divide-zinc-100">
+                {auditLogs.map((log) => (
+                  <div key={log.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-mono-tabular font-semibold text-emerald-900">
+                        {log.action}
+                      </span>{' '}
+                      <span className="text-zinc-500">by {log.actorEmail}</span>
+                      <div className="text-zinc-700 mt-0.5">{log.details}</div>
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-zinc-400 shrink-0">
+                      {formatPktDateTime(log.createdAt)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

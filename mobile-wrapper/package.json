@@ -1,0 +1,31 @@
+{
+  "name": "qismatdraw-mobile-wrapper",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Direct-install Android APK and Apple iOS mobile wrapper for QismatDraw",
+  "scripts": {
+    "prepare:assets": "node scripts/prepare-assets.mjs",
+    "android:init": "npx cap add android && npm run prepare:assets",
+    "ios:init": "npx cap add ios && npm run prepare:assets",
+    "cap:sync": "npx cap sync",
+    "android:open": "npx cap open android",
+    "ios:open": "npx cap open ios",
+    "android:apk": "bash scripts/build-android.sh apk",
+    "android:debug": "bash scripts/build-android.sh debug",
+    "ios:ipa": "bash scripts/build-ios.sh"
+  },
+  "dependencies": {
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/browser": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/push-notifications": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/ios": "^7.0.0"
+  }
+}

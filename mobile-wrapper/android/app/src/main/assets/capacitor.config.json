@@ -1,0 +1,61 @@
+{
+	"appId": "app.qismatdraw.mobile",
+	"appName": "QismatDraw",
+	"webDir": "../dist",
+	"server": {
+		"hostname": "localhost",
+		"cleartext": false,
+		"androidScheme": "https",
+		"iosScheme": "capacitor",
+		"allowNavigation": [
+			"localhost",
+			"localhost",
+			"*.qismatdraw.app",
+			"*.run.app",
+			"*.firebaseapp.com",
+			"*.web.app",
+			"accounts.google.com",
+			"*.getsafepay.com",
+			"sandbox.api.getsafepay.com",
+			"api.getsafepay.com"
+		]
+	},
+	"android": {
+		"allowMixedContent": false,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false,
+		"backgroundColor": "#04145E"
+	},
+	"ios": {
+		"contentInset": "automatic",
+		"allowsLinkPreview": false,
+		"scrollEnabled": true,
+		"backgroundColor": "#04145E",
+		"limitsNavigationsToAppBoundDomains": false
+	},
+	"plugins": {
+		"SplashScreen": {
+			"launchShowDuration": 900,
+			"launchAutoHide": true,
+			"launchFadeOutDuration": 300,
+			"backgroundColor": "#04145E",
+			"androidSplashResourceName": "splash",
+			"androidScaleType": "CENTER_CROP",
+			"showSpinner": false,
+			"splashFullScreen": true,
+			"splashImmersive": true
+		},
+		"StatusBar": {
+			"style": "LIGHT",
+			"backgroundColor": "#0B227A",
+			"overlaysWebView": false
+		},
+		"PushNotifications": {
+			"presentationOptions": [
+				"badge",
+				"sound",
+				"alert"
+			]
+		}
+	}
+}
