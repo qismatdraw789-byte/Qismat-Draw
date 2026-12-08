@@ -211,6 +211,7 @@ export function TicketPurchaseModal({
   const [manualFallback, setManualFallback] = useState(false);
   const [error, setError] = useState('');
   const [safepayConfig, setSafepayConfig] = useState<SafepayConfigStatus | null>(null);
+  const [safepayConfigUnreachable, setSafepayConfigUnreachable] = useState(false);
   const [safepayRedirectSession, setSafepayRedirectSession] = useState<{
     order: SafepayOrderRecord;
     paymentIds: string[];
@@ -303,7 +304,9 @@ export function TicketPurchaseModal({
   };
 
   const safepayGatewayActive =
-    paymentSettings.showSafepay !== false && (safepayConfig === null || safepayConfig.configured);
+    !safepayConfigUnreachable &&
+    paymentSettings.showSafepay !== false &&
+    (safepayConfig === null || safepayConfig.configured);
 
   const isAdminOptionEnabled = (id: CheckoutUiMethod): boolean => {
     switch (id) {
@@ -461,10 +464,16 @@ export function TicketPurchaseModal({
     let active = true;
     void fetchSafepayConfig()
       .then((cfg) => {
-        if (active) setSafepayConfig(cfg);
+        if (active) {
+          setSafepayConfig(cfg);
+          setSafepayConfigUnreachable(false);
+        }
       })
       .catch(() => {
-        if (active) setSafepayConfig(null);
+        if (active) {
+          setSafepayConfig(null);
+          setSafepayConfigUnreachable(true);
+        }
       });
     return () => {
       active = false;
@@ -1263,6 +1272,7 @@ export function TicketPurchaseModal({
   }, [
     method,
     safepayConfig,
+    safepayConfigUnreachable,
     paymentSettings.showWallet,
     paymentSettings.showSafepay,
     paymentSettings.showCard,
@@ -1419,6 +1429,7 @@ export function TicketPurchaseModal({
 
     const spMethodId = mapToSafepayMethodId(activeMethod);
     const useAutoOnlineCheckout =
+      !safepayConfigUnreachable &&
       spMethodId !== null &&
       !manualFallback &&
       (safepayConfig === null || (safepayConfig.configured && isSafepayMethodEnabledOnMerchant(activeMethod)));
@@ -1585,7 +1596,19 @@ export function TicketPurchaseModal({
         checkedOutPrizeIds: activeItems.map((i) => i.prize.id),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to complete ticket order.');
+      const errMsg = err instanceof Error ? err.message : 'Unable to complete ticket order.';
+      if (
+        useAutoOnlineCheckout &&
+        /unreachable|unable to reach|failed to fetch|preview session refreshed|network/i.test(
+          errMsg
+        )
+      ) {
+        setSafepayConfigUnreachable(true);
+        if (activeMethod === 'google_pay') {
+          setMethod(isAdminOptionEnabled('card') ? 'card' : 'wallet');
+        }
+      }
+      setError(errMsg);
     } finally {
       submittingLockRef.current = false;
       setSubmitting(false);
@@ -2390,7 +2413,8 @@ export function TicketPurchaseModal({
                       )}
                     </div>
                   ) : null
-                ) : mapToSafepayMethodId(method) !== null &&
+                ) : !safepayConfigUnreachable &&
+                  mapToSafepayMethodId(method) !== null &&
                   !manualFallback &&
                   (safepayConfig === null || (safepayConfig.configured && isSafepayMethodEnabledOnMerchant(method))) ? (
                   (method === 'jazzcash' || method === 'easypaisa') ? (
@@ -2418,7 +2442,7 @@ export function TicketPurchaseModal({
                   </div>
                 ) : method === 'card' ? (
                   <div className="p-4 sm:p-5 bg-zinc-50 border border-zinc-200 rounded-2xl space-y-4">
-                    {manualFallback && (safepayConfig === null || safepayConfig.configured) && (
+                    {manualFallback && !safepayConfigUnreachable && (safepayConfig === null || safepayConfig.configured) && (
                       <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200/80 text-[11px]">
                         <span className="text-zinc-500">Manual form mode</span>
                         <button
@@ -2655,7 +2679,7 @@ export function TicketPurchaseModal({
                   <>
                     {/* Local Pakistani Account Details */}
                     <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl text-xs space-y-2">
-                      {manualFallback && (safepayConfig === null || safepayConfig.configured) && (
+                      {manualFallback && !safepayConfigUnreachable && (safepayConfig === null || safepayConfig.configured) && (
                         <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200/80 text-[11px]">
                           <span className="text-zinc-500">Manual receipt mode</span>
                           <button
@@ -2915,7 +2939,7 @@ export function TicketPurchaseModal({
                   totalTickets < 1 ||
                   visibleMethods.length === 0 ||
                   (method === 'wallet' && !walletHasEnough) ||
-                  (method === 'safepay' && safepayConfig !== null && !safepayConfig.configured)
+                  (method === 'safepay' && (safepayConfigUnreachable || (safepayConfig !== null && !safepayConfig.configured)))
                 }
                 className="min-h-[46px] px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.98] disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold rounded-full transition-all cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 shadow-md shadow-[#312ECB]/20 touch-manipulation"
               >

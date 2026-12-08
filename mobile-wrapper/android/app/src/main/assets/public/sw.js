@@ -129,7 +129,7 @@ define(['./workbox-7d3ee283'], (function (workbox) { 'use strict';
     "url": "assets/index-DKoXAWKA.css",
     "revision": null
   }, {
-    "url": "assets/index-Cqmt27M3.js",
+    "url": "assets/index-9p3V7nPN.js",
     "revision": null
   }, {
     "url": "assets/aistudio/image_948eb58e_5563b284.jpg",

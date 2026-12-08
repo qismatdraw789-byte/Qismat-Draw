@@ -24,6 +24,7 @@ import {
   generateId,
   phoneToAuthEmail,
 } from './formatters';
+import { isRunningInsideNativeWrapper } from './mobileSessionBridge';
 import { SUPPORT_EMAIL, SUPPORT_PHONE_DISPLAY } from './supportConfig';
 import { dispatchWinnerNotificationsServer } from './winnerNotificationHelper';
 import type {
@@ -176,9 +177,10 @@ async function fetchPaymentVerifyEndpoint<T extends { valid?: boolean; error?: s
   fallbackError: string
 ): Promise<T | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutMs = isRunningInsideNativeWrapper() ? 2500 : 8000;
   const timer =
     controller && typeof window !== 'undefined'
-      ? window.setTimeout(() => controller.abort(), 8000)
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
       : null;
   try {
     const resp = await fetch(path, {

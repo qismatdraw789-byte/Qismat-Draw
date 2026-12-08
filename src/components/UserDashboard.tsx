@@ -256,6 +256,7 @@ export function UserDashboard({
     null
   );
   const [walletSafepayConfig, setWalletSafepayConfig] = useState<SafepayConfigStatus | null>(null);
+  const [walletSafepayUnreachable, setWalletSafepayUnreachable] = useState(false);
   const [walletSafepaySession, setWalletSafepaySession] = useState<{
     order: SafepayOrderRecord;
     topupId: string;
@@ -375,10 +376,16 @@ export function UserDashboard({
     let active = true;
     void fetchSafepayConfig()
       .then((cfg) => {
-        if (active) setWalletSafepayConfig(cfg);
+        if (active) {
+          setWalletSafepayConfig(cfg);
+          setWalletSafepayUnreachable(false);
+        }
       })
       .catch(() => {
-        if (active) setWalletSafepayConfig(null);
+        if (active) {
+          setWalletSafepayConfig(null);
+          setWalletSafepayUnreachable(true);
+        }
       });
     return () => {
       active = false;
@@ -439,6 +446,7 @@ export function UserDashboard({
   ];
 
   const walletSafepayActive =
+    !walletSafepayUnreachable &&
     paymentSettings.showSafepay !== false &&
     (walletSafepayConfig === null || walletSafepayConfig.configured);
 
@@ -486,6 +494,7 @@ export function UserDashboard({
       : [];
 
   const isTopupUsingSafepay =
+    !walletSafepayUnreachable &&
     !manualTopupFallback &&
     toSafepayTopupMethodId(topupMethod) !== null &&
     (walletSafepayConfig === null ||
@@ -501,6 +510,7 @@ export function UserDashboard({
   }, [
     topupMethod,
     walletSafepayConfig,
+    walletSafepayUnreachable,
     paymentSettings.showCard,
     paymentSettings.showGooglePay,
     paymentSettings.showSafepay,
@@ -1534,12 +1544,19 @@ export function UserDashboard({
         };
         return;
       } catch (err) {
+        const errMsg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to open secure checkout for wallet recharge.';
+        if (/unreachable|unable to reach|failed to fetch|preview session refreshed|network/i.test(errMsg)) {
+          setWalletSafepayUnreachable(true);
+          if (topupMethod === 'google_pay') {
+            setTopupMethod(isAdminTopupOptionEnabled('card') ? 'card' : 'bank_transfer');
+          }
+        }
         setTopupNotice({
           kind: 'error',
-          text:
-            err instanceof Error
-              ? err.message
-              : 'Unable to open secure checkout for wallet recharge.',
+          text: errMsg,
         });
         submittingTopupLockRef.current = false;
         setSubmittingTopup(false);
@@ -1887,6 +1904,7 @@ export function UserDashboard({
               </div>
 
               {manualTopupFallback &&
+                !walletSafepayUnreachable &&
                 toSafepayTopupMethodId(topupMethod) !== null &&
                 (walletSafepayConfig === null ||
                   (walletSafepayConfig.configured && isTopupMethodEnabledOnSafepay(topupMethod))) && (

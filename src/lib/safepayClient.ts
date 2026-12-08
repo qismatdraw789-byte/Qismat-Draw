@@ -58,11 +58,15 @@ async function fetchWithUserAuthRetry(
   let lastResp: Response | null = null;
   let lastErr: unknown = null;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const nativeWrapper = isRunningInsideNativeWrapper();
+  const maxAttempts = nativeWrapper ? 2 : 3;
+  const timeoutMs = nativeWrapper ? 8000 : 15000;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timeoutId =
       controller && typeof window !== 'undefined'
-        ? window.setTimeout(() => controller.abort(), 15000)
+        ? window.setTimeout(() => controller.abort(), timeoutMs)
         : null;
     try {
       const authHeaders = await getUserAuthHeaders(forceRefresh);
@@ -83,7 +87,7 @@ async function fetchWithUserAuthRetry(
         forceRefresh = true;
         continue;
       }
-      if (isRetryableGatewayResponse(resp) && attempt < 2) {
+      if (isRetryableGatewayResponse(resp) && attempt < maxAttempts - 1) {
         lastResp = resp;
         const backoffMs = resp.status === 429 ? (attempt === 0 ? 700 : 1400) : attempt === 0 ? 350 : 850;
         await new Promise((resolve) => setTimeout(resolve, backoffMs));
@@ -96,7 +100,11 @@ async function fetchWithUserAuthRetry(
       if (err instanceof Error && err.message.includes('Please sign in')) {
         throw err;
       }
-      if (attempt < 2) {
+      // Inside a native APK, a CORS/proxy block throws TypeError immediately — don't stall across 3 retries.
+      if (nativeWrapper && err instanceof TypeError && attempt >= 0) {
+        throw err;
+      }
+      if (attempt < maxAttempts - 1) {
         await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 400 : 900));
         continue;
       }
@@ -183,23 +191,40 @@ export async function fetchSafepayConfig(
       ? '/api/payments/safepay/config?refresh=1'
       : '/api/payments/safepay/config';
     let resp: Response | null = null;
-    if (includeAdminAuth) {
-      resp = await fetchWithUserAuthRetry(url, {
-        headers: { Accept: 'application/json' },
-      });
-    } else {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        resp = await fetch(url, {
-          cache: 'no-store',
-          credentials: 'include',
-          headers: {
-            Accept: 'application/json',
-            'Cache-Control': 'no-cache',
-          },
+    try {
+      if (includeAdminAuth) {
+        resp = await fetchWithUserAuthRetry(url, {
+          headers: { Accept: 'application/json' },
         });
-        if (!isRetryableGatewayResponse(resp) || attempt === 1) break;
-        await new Promise((resolve) => setTimeout(resolve, 300));
+      } else {
+        const nativeWrapper = isRunningInsideNativeWrapper();
+        const probeAttempts = nativeWrapper ? 1 : 2;
+        const probeTimeoutMs = nativeWrapper ? 3500 : 8000;
+        for (let attempt = 0; attempt < probeAttempts; attempt++) {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timer =
+            controller && typeof window !== 'undefined'
+              ? window.setTimeout(() => controller.abort(), probeTimeoutMs)
+              : null;
+          try {
+            resp = await fetch(url, {
+              cache: 'no-store',
+              credentials: 'include',
+              signal: controller?.signal,
+              headers: {
+                Accept: 'application/json',
+                'Cache-Control': 'no-cache',
+              },
+            });
+          } finally {
+            if (timer !== null) window.clearTimeout(timer);
+          }
+          if (!isRetryableGatewayResponse(resp) || attempt === probeAttempts - 1) break;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
       }
+    } catch (networkErr) {
+      throw normalizeSafepayNetworkError(networkErr, 'check online checkout status');
     }
     const finalResp = resp!;
     const data = await parseJsonSafe<SafepayConfigStatus & { error?: string }>(
