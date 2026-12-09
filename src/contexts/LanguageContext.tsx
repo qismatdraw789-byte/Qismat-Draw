@@ -174,6 +174,18 @@ const TRANSLATIONS = {
     'footer.rulesRefund': 'Rules & Refund Policy',
     'footer.mobileAppDownload': 'Mobile App Download',
     'footer.customerSupport': 'Customer Support:',
+
+    // Main Page App Download Strip
+    'download.for': 'DOWNLOAD FOR',
+    'download.android': 'Android',
+    'download.ios': 'iOS',
+    'download.downloadingAndroid': 'Downloading Android APK...',
+    'download.downloadingIos': 'Downloading iOS App Profile...',
+    'download.androidReady': 'Android APK download started — open the file to install.',
+    'download.iosReady':
+      'iOS app download started — tap Allow, then Settings → Profile Downloaded → Install.',
+    'download.saveNow': 'Save File Now',
+    'download.openDownloadTab': 'Open Download Page in New Tab',
   },
   ur: {
     // Navigation & Drawer
@@ -336,6 +348,18 @@ const TRANSLATIONS = {
     'footer.rulesRefund': 'قوانین اور ریفنڈ پالیسی',
     'footer.mobileAppDownload': 'موبائل ایپ ڈاؤن لوڈ',
     'footer.customerSupport': 'کسٹمر سپورٹ:',
+
+    // Main Page App Download Strip
+    'download.for': 'ڈاؤن لوڈ کریں',
+    'download.android': 'Android',
+    'download.ios': 'iOS',
+    'download.downloadingAndroid': 'اینڈرائیڈ APK ڈاؤن لوڈ ہو رہی ہے...',
+    'download.downloadingIos': 'iOS ایپ پروفائل ڈاؤن لوڈ ہو رہا ہے...',
+    'download.androidReady': 'اینڈرائیڈ APK ڈاؤن لوڈ شروع ہو گیا — انسٹال کرنے کے لیے فائل کھولیں۔',
+    'download.iosReady':
+      'iOS ڈاؤن لوڈ شروع ہو گیا — Allow پر ٹیپ کریں، پھر Settings → Profile Downloaded → Install۔',
+    'download.saveNow': 'ابھی فائل محفوظ کریں',
+    'download.openDownloadTab': 'نئے ٹیب میں ڈاؤن لوڈ پیج کھولیں',
   },
 } as const;
 

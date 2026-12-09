@@ -3288,7 +3288,9 @@ async function startServer() {
   const mobileDownloadsDir = path.resolve(__dirname, 'public', 'downloads');
   const pushDevicesFile = path.join(path.dirname(safepayStoreFile), 'push-devices.json');
 
-  const resolveLocalPackage = (ext: '.apk' | '.ipa'): { filename: string; sizeBytes: number } => {
+  const resolveLocalPackage = (
+    ext: '.apk' | '.ipa' | '.mobileconfig'
+  ): { filename: string; sizeBytes: number } => {
     try {
       if (!fs.existsSync(mobileDownloadsDir)) return { filename: '', sizeBytes: 0 };
       const entries = fs.readdirSync(mobileDownloadsDir);
@@ -3317,6 +3319,12 @@ async function startServer() {
       envIpaUrl || (localIpa.filename ? `/downloads/${encodeURIComponent(localIpa.filename)}` : '');
     const iosIpaAvailable = Boolean(iosIpaUrl);
 
+    const localIosProfile = resolveLocalPackage('.mobileconfig');
+    const iosProfileUrl = localIosProfile.filename
+      ? `/downloads/${encodeURIComponent(localIosProfile.filename)}`
+      : '';
+    const iosProfileAvailable = Boolean(iosProfileUrl);
+
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json({
       config: {
@@ -3330,6 +3338,9 @@ async function startServer() {
         iosIpaUrl,
         iosIpaAvailable,
         iosIpaSizeBytes: localIpa.sizeBytes,
+        iosProfileUrl,
+        iosProfileAvailable,
+        iosProfileSizeBytes: localIosProfile.sizeBytes,
         downloadPath: '/download',
         authBridgeAvailable: true,
         authBridgePath: '/mobile-google-auth',
@@ -3351,7 +3362,7 @@ async function startServer() {
 
   const serveDownloadPackage = (req: Request, res: Response, isHead: boolean) => {
     const rawName = path.basename(String(req.params.filename || '').trim());
-    if (!rawName || rawName.includes('..') || !/\.(?:apk|ipa)$/i.test(rawName)) {
+    if (!rawName || rawName.includes('..') || !/\.(?:apk|ipa|mobileconfig)$/i.test(rawName)) {
       res.status(404).send('Mobile package not found.');
       return;
     }
@@ -3372,8 +3383,11 @@ async function startServer() {
     }
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Accept-Ranges', 'bytes');
-    if (rawName.toLowerCase().endsWith('.apk')) {
+    const lowerName = rawName.toLowerCase();
+    if (lowerName.endsWith('.apk')) {
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    } else if (lowerName.endsWith('.mobileconfig')) {
+      res.setHeader('Content-Type', 'application/x-apple-aspen-config');
     } else {
       res.setHeader('Content-Type', 'application/octet-stream');
     }

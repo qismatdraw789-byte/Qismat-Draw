@@ -11,6 +11,9 @@ export interface MobileAppConfig {
   iosIpaUrl: string;
   iosIpaAvailable: boolean;
   iosIpaSizeBytes: number;
+  iosProfileUrl?: string;
+  iosProfileAvailable?: boolean;
+  iosProfileSizeBytes?: number;
   downloadPath: string;
 }
 
@@ -360,6 +363,102 @@ export async function downloadVerifiedApkFile(params: {
   };
 }
 
+/**
+ * Downloads the iOS Configuration Profile (.mobileconfig) through fetch() with
+ * credentials, verifies the Apple XML plist header so a proxy HTML page can
+ * never be saved as a corrupt profile, and triggers an immediate file download.
+ */
+export async function downloadVerifiedIosProfileFile(params: {
+  urls: string[];
+  filename?: string;
+  keepBlobUrl?: boolean;
+}): Promise<ApkDownloadResult> {
+  const { urls, filename = 'QismatDraw-iOS.mobileconfig', keepBlobUrl = false } = params;
+  const uniqueUrls = Array.from(new Set(urls.map((u) => String(u || '').trim()).filter(Boolean)));
+  uniqueUrls.sort((a, b) => Number(isSameOriginCandidate(b)) - Number(isSameOriginCandidate(a)));
+
+  let sawCookieOrHtmlBlock = false;
+
+  for (const candidate of uniqueUrls) {
+    const sameOrigin = isSameOriginCandidate(candidate);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
+
+    try {
+      const resp = await fetch(candidate, {
+        method: 'GET',
+        credentials: sameOrigin ? 'include' : 'omit',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+
+      if (!resp.ok) {
+        if (resp.status === 401 || resp.status === 403) {
+          sawCookieOrHtmlBlock = true;
+        }
+        continue;
+      }
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        sawCookieOrHtmlBlock = true;
+        controller.abort();
+        continue;
+      }
+
+      const text = await resp.text();
+      const trimmed = text.trimStart();
+      if (!trimmed.startsWith('<?xml') || !text.includes('<plist') || !text.includes('com.apple.webClip.managed')) {
+        sawCookieOrHtmlBlock = true;
+        continue;
+      }
+
+      const profileBlob = new Blob([text], {
+        type: 'application/x-apple-aspen-config',
+      });
+      const blobUrl = URL.createObjectURL(profileBlob);
+      triggerBlobApkSave(blobUrl, filename);
+
+      if (!keepBlobUrl) {
+        window.setTimeout(() => {
+          try {
+            URL.revokeObjectURL(blobUrl);
+          } catch {
+            // Ignore revoke errors
+          }
+        }, 90_000);
+      }
+
+      return {
+        ok: true,
+        blobUrl,
+        filename,
+        sizeBytes: profileBlob.size,
+        mode: 'blob_download',
+      };
+    } catch {
+      if (!sameOrigin && /^https?:\/\//i.test(candidate)) {
+        const opened = window.open(candidate, '_blank', 'noopener,noreferrer');
+        if (opened) {
+          return {
+            ok: true,
+            filename,
+            mode: 'external_open',
+          };
+        }
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
+  return {
+    ok: false,
+    filename,
+    reason: sawCookieOrHtmlBlock ? 'cookie_blocked' : 'network_error',
+  };
+}
+
 export async function triggerAutomaticAppUpdate(params: {
   updateInfo: AndroidUpdateState;
   isNative: boolean;
@@ -449,6 +548,9 @@ export const DEFAULT_MOBILE_APP_CONFIG: MobileAppConfig = {
   iosIpaUrl: '',
   iosIpaAvailable: false,
   iosIpaSizeBytes: 0,
+  iosProfileUrl: '/downloads/qismatdraw-ios.mobileconfig',
+  iosProfileAvailable: true,
+  iosProfileSizeBytes: 0,
   downloadPath: '/download',
 };
 

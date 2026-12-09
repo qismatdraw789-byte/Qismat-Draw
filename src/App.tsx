@@ -47,6 +47,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { CartView, type CartItem } from './components/CartView';
 import { CurrencySelector } from './components/CurrencySelector';
 import { FaqSection } from './components/FaqSection';
+import { HomeAppDownloadBanner } from './components/HomeAppDownloadBanner';
 import { LegalRulesSection } from './components/LegalRulesSection';
 import { LiveDrawStage } from './components/LiveDrawStage';
 import { MaintenanceScreen } from './components/MaintenanceScreen';
@@ -4337,6 +4338,9 @@ export default function App() {
 
         {view === 'home' && (
           <>
+            {/* Main Page Direct App Download Strip (Android & iOS) */}
+            <HomeAppDownloadBanner publicShareOrigin={publicShareOrigin} />
+
             {/* Section 1: Campaign Feed (1-col Mobile -> 3-col Desktop) */}
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
