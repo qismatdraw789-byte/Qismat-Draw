@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AppDownloadView } from './components/AppDownloadView';
+import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import { AuthModal, type AuthPromoContext } from './components/AuthModal';
 import { BrandLogo } from './components/BrandLogo';
 import { CartView, type CartItem } from './components/CartView';
@@ -197,9 +198,79 @@ export default function App() {
   const [shareModalPrize, setShareModalPrize] = useState<Prize | null>(null);
   const [checkoutCartItems, setCheckoutCartItems] = useState<CartItem[] | null>(null);
   const [checkoutInitialStep, setCheckoutInitialStep] = useState<'select' | 'payment'>('select');
-  const [checkoutInitialMethod, setCheckoutInitialMethod] = useState<PaymentMethod | undefined>(
-    undefined
-  );
+  const [checkoutInitialMethod, setCheckoutInitialMethod] = useState<
+    (PaymentMethod | 'google_pay') | undefined
+  >(undefined);
+  const [checkoutAutoStartSafepay, setCheckoutAutoStartSafepay] = useState(false);
+  const [walletTopupRequest, setWalletTopupRequest] = useState<{
+    amountPkr: number;
+    method: 'jazzcash' | 'easypaisa' | 'card' | 'google_pay' | 'raast';
+    autoStartSafepay?: boolean;
+  } | null>(null);
+  const [pendingMobileCheckout, setPendingMobileCheckout] = useState<{
+    purpose: 'ticket' | 'wallet_topup';
+    method: 'jazzcash' | 'easypaisa' | 'card' | 'google_pay' | 'raast';
+    prizeId?: string;
+    qty?: number;
+    items?: Array<{ prizeId: string; qty: number }>;
+    amountPkr?: number;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('mobile_checkout') !== '1') return null;
+      const rawMethod = (sp.get('method') || '').trim().toLowerCase();
+      if (
+        rawMethod !== 'jazzcash' &&
+        rawMethod !== 'easypaisa' &&
+        rawMethod !== 'card' &&
+        rawMethod !== 'google_pay' &&
+        rawMethod !== 'raast'
+      ) {
+        return null;
+      }
+      const rawPurpose = (sp.get('purpose') || 'ticket').trim().toLowerCase();
+      const purpose: 'ticket' | 'wallet_topup' =
+        rawPurpose === 'wallet_topup' ? 'wallet_topup' : 'ticket';
+      const prizeId = (sp.get('prizeId') || '').trim() || undefined;
+      const qtyNum = Number.parseInt(sp.get('qty') || '1', 10);
+      const qty = Number.isFinite(qtyNum) && qtyNum >= 1 ? Math.min(50, qtyNum) : 1;
+      const rawItems = (sp.get('items') || '').trim();
+      const items = rawItems
+        ? rawItems
+            .split(',')
+            .map((entry) => {
+              const [id, countStr] = entry.split(':');
+              const parsedCount = Number.parseInt(countStr || '1', 10);
+              return {
+                prizeId: (id || '').trim(),
+                qty: Number.isFinite(parsedCount) && parsedCount >= 1 ? Math.min(50, parsedCount) : 1,
+              };
+            })
+            .filter((i) => i.prizeId.length > 0)
+        : undefined;
+      const amtNum = Number.parseInt(sp.get('amount') || '0', 10);
+      const amountPkr = Number.isFinite(amtNum) && amtNum >= 100 ? amtNum : 1000;
+
+      sp.delete('mobile_checkout');
+      sp.delete('purpose');
+      sp.delete('method');
+      sp.delete('prizeId');
+      sp.delete('qty');
+      sp.delete('items');
+      sp.delete('amount');
+      const nextSearch = sp.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+      );
+      return { purpose, method: rawMethod, prizeId, qty, items, amountPkr };
+    } catch {
+      return null;
+    }
+  });
+  const mobileCheckoutAuthPromptedRef = useRef(false);
   const [selectedInitialQty, setSelectedInitialQty] = useState<number>(1);
   const [liveDrawPrizeId, setLiveDrawPrizeId] = useState<string | undefined>(undefined);
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
@@ -1151,6 +1222,59 @@ export default function App() {
     setPendingSafepayReturn(null);
     void verifySafepayReturnFromServer(params);
   }, [authReady, pendingSafepayReturn, isAdmin, userProfile?.uid]);
+
+  useEffect(() => {
+    if (!authReady || !pendingMobileCheckout) return;
+    if (!userProfile?.uid) {
+      if (!mobileCheckoutAuthPromptedRef.current) {
+        mobileCheckoutAuthPromptedRef.current = true;
+        setAuthModalMode('login');
+        setAuthModalOpen(true);
+      }
+      return;
+    }
+    if (pendingMobileCheckout.purpose === 'wallet_topup') {
+      const req = pendingMobileCheckout;
+      setPendingMobileCheckout(null);
+      setView('dashboard');
+      setDashboardTabRequest('wallet');
+      setWalletTopupRequest({
+        amountPkr: req.amountPkr || 1000,
+        method: req.method,
+        autoStartSafepay: true,
+      });
+      return;
+    }
+    if (!prizesLoaded) return;
+    const req = pendingMobileCheckout;
+    setPendingMobileCheckout(null);
+    if (req.items && req.items.length > 0) {
+      const matchedCart: CartItem[] = [];
+      for (const item of req.items) {
+        const found = prizes.find((p) => p.id === item.prizeId);
+        if (found) matchedCart.push({ prize: found, quantity: item.qty });
+      }
+      if (matchedCart.length > 0) {
+        setSelectedPrizeForBuy(null);
+        setCheckoutCartItems(matchedCart);
+        setCheckoutInitialStep('payment');
+        setCheckoutInitialMethod(req.method);
+        setCheckoutAutoStartSafepay(true);
+        return;
+      }
+    }
+    const targetPrize = req.prizeId
+      ? prizes.find((p) => p.id === req.prizeId) || null
+      : prizes.find((p) => p.status === 'active' && !p.isDisabled) || null;
+    if (targetPrize) {
+      setCheckoutCartItems(null);
+      setSelectedInitialQty(req.qty || 1);
+      setCheckoutInitialStep('payment');
+      setCheckoutInitialMethod(req.method);
+      setSelectedPrizeForBuy(targetPrize);
+      setCheckoutAutoStartSafepay(true);
+    }
+  }, [authReady, pendingMobileCheckout, userProfile?.uid, prizesLoaded, prizes]);
 
   const isCheckoutModalOpenRef = useRef(false);
   useEffect(() => {
@@ -4653,6 +4777,8 @@ export default function App() {
             paymentSettings={paymentSettings}
             requestedTab={dashboardTabRequest}
             onRequestedTabConsumed={() => setDashboardTabRequest(null)}
+            requestedTopup={walletTopupRequest}
+            onRequestedTopupConsumed={() => setWalletTopupRequest(null)}
             formatMoney={formatMoney}
             onOpenWinnersWindow={() => handleNavigate('winners')}
             onOpenCustomerSupport={() => handleNavigate('faq')}
@@ -4840,6 +4966,8 @@ export default function App() {
         initialQuantity={selectedInitialQty}
         initialStep={checkoutInitialStep}
         initialMethod={checkoutInitialMethod}
+        autoStartSafepay={checkoutAutoStartSafepay}
+        onAutoStartConsumed={() => setCheckoutAutoStartSafepay(false)}
         user={userProfile}
         isAdmin={isAdmin}
         userCurrentTicketCount={
@@ -4854,6 +4982,7 @@ export default function App() {
           setSelectedPrizeForBuy(null);
           setCheckoutCartItems(null);
           setCheckoutInitialMethod(undefined);
+          setCheckoutAutoStartSafepay(false);
         }}
         onRequireAuth={() => {
           const targetPrize = liveSelectedPrize;
@@ -4887,6 +5016,11 @@ export default function App() {
         onSuccess={({ checkedOutPrizeIds }) => {
           setCart((prev) => prev.filter((i) => !checkedOutPrizeIds.includes(i.prize.id)));
         }}
+      />
+
+      <AppUpdatePrompt
+        paymentSettings={paymentSettings}
+        publicShareOrigin={publicShareOrigin}
       />
     </div>
   );

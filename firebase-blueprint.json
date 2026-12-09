@@ -265,6 +265,11 @@
         "prizeCurrencyCode": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
         "prizeCurrencyCustomRate": { "type": "number" },
         "showAllCountryCurrencies": { "type": "boolean" },
+        "publicShareOrigin": { "type": "string", "maxLength": 200 },
+        "androidLatestVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "androidUpdateUrl": { "type": "string", "maxLength": 300 },
+        "androidUpdateNotes": { "type": "string", "maxLength": 300 },
+        "forceAndroidUpdate": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

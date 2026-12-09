@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../mobile-wrapper";
+@source not "../public";
 
 @layer base {
   :root {

@@ -216,6 +216,10 @@ export interface PaymentSettings {
   prizeCurrencyCustomRate?: number;
   showAllCountryCurrencies?: boolean;
   publicShareOrigin?: string;
+  androidLatestVersion?: string;
+  androidUpdateUrl?: string;
+  androidUpdateNotes?: string;
+  forceAndroidUpdate?: boolean;
   updatedAt?: Timestamp;
 }
 

@@ -69,7 +69,9 @@ interface TicketPurchaseModalProps {
   cartItems?: CartItem[] | null;
   initialQuantity?: number;
   initialStep?: 'select' | 'payment';
-  initialMethod?: PaymentMethod;
+  initialMethod?: PaymentMethod | 'google_pay';
+  autoStartSafepay?: boolean;
+  onAutoStartConsumed?: () => void;
   user: UserProfile | null;
   isAdmin: boolean;
   userCurrentTicketCount: number;
@@ -160,6 +162,8 @@ export function TicketPurchaseModal({
   cartItems = null,
   initialQuantity = 1,
   initialMethod,
+  autoStartSafepay = false,
+  onAutoStartConsumed,
   user,
   isAdmin,
   userCurrentTicketCount,
@@ -212,6 +216,9 @@ export function TicketPurchaseModal({
   const [error, setError] = useState('');
   const [safepayConfig, setSafepayConfig] = useState<SafepayConfigStatus | null>(null);
   const [safepayConfigUnreachable, setSafepayConfigUnreachable] = useState(false);
+  const [nativeWalletCheckoutOpenedUrl, setNativeWalletCheckoutOpenedUrl] = useState('');
+  const autoStartedRef = useRef(false);
+  const submitCheckoutRef = useRef<((methodOverride?: CheckoutUiMethod) => Promise<void>) | null>(null);
   const [safepayRedirectSession, setSafepayRedirectSession] = useState<{
     order: SafepayOrderRecord;
     paymentIds: string[];
@@ -219,6 +226,7 @@ export function TicketPurchaseModal({
     isTest: boolean;
     autoRedirected: boolean;
     livePolling?: boolean;
+    isDirectMobileOffline?: boolean;
   } | null>(null);
   const [checkoutIframeLoaded, setCheckoutIframeLoaded] = useState(false);
   const [checkoutIframeSettling, setCheckoutIframeSettling] = useState(false);
@@ -238,6 +246,7 @@ export function TicketPurchaseModal({
     ticketNumbers: string[];
     isTest: boolean;
     autoRedirected: boolean;
+    isDirectMobileOffline?: boolean;
   } | null>(null);
   const pendingReservationRef = useRef<{
     tracker: string;
@@ -337,7 +346,12 @@ export function TicketPurchaseModal({
       case 'card':
         return safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('card') : true;
       case 'google_pay':
-        return safepayGatewayActive && isSafepayMethodEnabledOnMerchant('google_pay');
+        return (
+          (safepayGatewayActive && isSafepayMethodEnabledOnMerchant('google_pay')) ||
+          (isRunningInsideNativeWrapper() &&
+            safepayConfigUnreachable &&
+            paymentSettings.showSafepay !== false)
+        );
       case 'jazzcash':
         return safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('jazzcash') : true;
       case 'easypaisa':
@@ -402,6 +416,8 @@ export function TicketPurchaseModal({
       lastSessionKeyRef.current = '';
       setReceipt(null);
       setSafepayRedirectSession(null);
+      setNativeWalletCheckoutOpenedUrl('');
+      autoStartedRef.current = false;
       setError('');
       setSubmitting(false);
       setCardNumber('');
@@ -422,7 +438,7 @@ export function TicketPurchaseModal({
     if (freshlyOpened) {
       setQuantity(initialQuantity);
       const userWalletNow = Math.max(0, Number(user?.walletBalancePkr ?? 0));
-      const requestedMethod: PaymentMethod | undefined =
+      const requestedMethod: CheckoutUiMethod | undefined =
         initialMethod === 'safepay' ? 'card' : initialMethod;
       if (requestedMethod && isMethodVisible(requestedMethod)) {
         setMethod(requestedMethod);
@@ -444,6 +460,8 @@ export function TicketPurchaseModal({
       }
       setReceipt(null);
       setSafepayRedirectSession(null);
+      setNativeWalletCheckoutOpenedUrl('');
+      autoStartedRef.current = false;
       setCheckoutIframeLoaded(false);
       setCheckoutIframeSettling(false);
       setPaymentConfirmedOnServer(false);
@@ -494,20 +512,31 @@ export function TicketPurchaseModal({
   const activeSessionOrderId = safepayRedirectSession?.order.orderId || '';
   const activeSessionTracker = safepayRedirectSession?.order.tracker || '';
 
+  const isDirectMobileOfflineSession = Boolean(
+    safepayRedirectSession?.isDirectMobileOffline ||
+      activeSessionTracker.startsWith('direct_mobile_')
+  );
+
   useEffect(() => {
-    if (!activeSessionOrderId || !activeSessionTracker) return;
+    if (!activeSessionOrderId || !activeSessionTracker || isDirectMobileOfflineSession) return;
     return subscribeNativeBrowserReturn(() => {
       void triggerPollRef.current?.(undefined, false);
     });
-  }, [activeSessionOrderId, activeSessionTracker]);
+  }, [activeSessionOrderId, activeSessionTracker, isDirectMobileOfflineSession]);
 
   // Automatic payment verification triggered AFTER payment verification/completion (plus 2-minute unpaid auto-clear)
   useEffect(() => {
-    if (!isOpen || !activeSessionOrderId || !activeSessionTracker || !latestCheckoutPropsRef.current.user) {
+    if (
+      !isOpen ||
+      !activeSessionOrderId ||
+      !activeSessionTracker ||
+      isDirectMobileOfflineSession ||
+      !latestCheckoutPropsRef.current.user
+    ) {
       return;
     }
     const initialSession = activeSessionRef.current;
-    if (!initialSession) return;
+    if (!initialSession || initialSession.isDirectMobileOffline) return;
     const order = initialSession.order;
     let active = true;
     let inFlight = false;
@@ -1355,19 +1384,55 @@ export function TicketPurchaseModal({
     userTicketCountByPrize,
   ]);
 
-  if (!prize && (!cartItems || cartItems.length === 0)) return null;
-
-  const totalTickets = activeItems.reduce((sum, item) => sum + item.quantity, 0);
-  const totalPkr = activeItems.reduce(
-    (sum, item) => sum + item.quantity * item.prize.ticketPricePkr,
-    0
-  );
   const blockedItem = activeItems.find(
     (item) =>
       item.prize.status !== 'active' ||
       Boolean(item.prize.isDisabled) ||
       item.maxAllowedNow <= 0 ||
       item.quantity <= 0
+  );
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      !autoStartSafepay ||
+      autoStartedRef.current ||
+      !user ||
+      blockedItem ||
+      safepayRedirectSession ||
+      receipt ||
+      submitting ||
+      safepayConfigUnreachable ||
+      paymentSettings.showSafepay === false ||
+      !safepayConfig?.configured ||
+      mapToSafepayMethodId(method) === null
+    ) {
+      return;
+    }
+    autoStartedRef.current = true;
+    onAutoStartConsumed?.();
+    void submitCheckoutRef.current?.(method);
+  }, [
+    isOpen,
+    autoStartSafepay,
+    user,
+    blockedItem,
+    safepayRedirectSession,
+    receipt,
+    submitting,
+    safepayConfigUnreachable,
+    paymentSettings.showSafepay,
+    safepayConfig?.configured,
+    method,
+    onAutoStartConsumed,
+  ]);
+
+  if (!prize && (!cartItems || cartItems.length === 0)) return null;
+
+  const totalTickets = activeItems.reduce((sum, item) => sum + item.quantity, 0);
+  const totalPkr = activeItems.reduce(
+    (sum, item) => sum + item.quantity * item.prize.ticketPricePkr,
+    0
   );
 
   const primaryPrize = activeItems[0]?.prize || prize!;
@@ -1427,9 +1492,126 @@ export function TicketPurchaseModal({
       return;
     }
 
+    const buildNativeSafepayUrl = (
+      targetMethod: 'jazzcash' | 'easypaisa' | 'card' | 'google_pay' | 'raast'
+    ): string => {
+      const base = resolveMobileBackendOrigin() || window.location.origin;
+      const params = new URLSearchParams();
+      params.set('mobile_checkout', '1');
+      params.set('purpose', 'ticket');
+      params.set('method', targetMethod);
+      if (activeItems.length === 1) {
+        params.set('prizeId', activeItems[0].prize.id);
+        params.set('qty', String(activeItems[0].quantity));
+      } else if (activeItems.length > 1) {
+        params.set(
+          'items',
+          activeItems.map((i) => `${i.prize.id}:${i.quantity}`).join(',')
+        );
+      }
+      return `${base}/?${params.toString()}`;
+    };
+
+    const openInAppDirectMobileWalletPanel = (targetMethod: 'jazzcash' | 'easypaisa') => {
+      const nowIso = new Date().toISOString();
+      const randSuffix = Math.random().toString(16).slice(2, 8).toUpperCase();
+      const orderId = `QD-${Date.now()}-${randSuffix}`;
+      const tracker = `direct_mobile_${Date.now()}_${randSuffix}`;
+      const checkoutItemsSnapshot = activeItems.map((i) => ({
+        prize: i.prize,
+        quantity: i.quantity,
+      }));
+      const localOrder: SafepayOrderRecord = {
+        orderId,
+        tracker,
+        checkoutUrl: '',
+        checkoutFlow: 'direct_wallet',
+        environment: 'production',
+        currency: 'PKR',
+        amountPkr: totalPkr,
+        amountPaisa: Math.round(totalPkr * 100),
+        status: 'pending',
+        safepayState: 'CREATED',
+        isTestPayment: false,
+        purpose: 'ticket',
+        paymentMethod: targetMethod,
+        safepayIntent: targetMethod === 'jazzcash' ? 'PAYFAST' : 'EASYPAISA',
+        userId: user.uid,
+        userName: user.displayName,
+        userEmail: user.email,
+        userPhone: user.phone || '',
+        prizeId: checkoutItemsSnapshot.length === 1 ? checkoutItemsSnapshot[0].prize.id : 'cart_bundle',
+        prizeTitle:
+          checkoutItemsSnapshot.length === 1
+            ? checkoutItemsSnapshot[0].prize.title
+            : `Cart Bundle (${checkoutItemsSnapshot.length} campaigns)`,
+        ticketCount: totalTickets,
+        ticketNumbers: [],
+        paymentIds: [],
+        verifiedByWebhook: false,
+        verifiedByReporter: false,
+        webhookEventId: '',
+        webhookSignatureValid: false,
+        receiptHash: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        verifiedAt: '',
+      };
+      activeCheckoutMetaRef.current = {
+        tracker,
+        items: checkoutItemsSnapshot,
+        method: targetMethod,
+        uiMethod: targetMethod,
+        methodDisplayName: targetMethod === 'easypaisa' ? 'Easypaisa' : 'JazzCash',
+        receiptNote,
+      };
+      const directSession = {
+        order: localOrder,
+        paymentIds: [] as string[],
+        ticketNumbers: [] as string[],
+        isTest: false,
+        autoRedirected: false,
+        isDirectMobileOffline: true,
+      };
+      activeSessionRef.current = directSession;
+      setCheckoutIframeLoaded(false);
+      setCheckoutIframeSettling(false);
+      setPaymentConfirmedOnServer(false);
+      setVerifyStatusMessage('');
+      setError('');
+      setNativeWalletCheckoutOpenedUrl('');
+      setSafepayRedirectSession(directSession);
+    };
+
+    if (
+      isRunningInsideNativeWrapper() &&
+      safepayConfigUnreachable &&
+      paymentSettings.showSafepay !== false &&
+      !manualFallback &&
+      (activeMethod === 'jazzcash' || activeMethod === 'easypaisa')
+    ) {
+      openInAppDirectMobileWalletPanel(activeMethod);
+      return;
+    }
+
+    const isNativeSafepayRedirect =
+      isRunningInsideNativeWrapper() &&
+      safepayConfigUnreachable &&
+      paymentSettings.showSafepay !== false &&
+      !manualFallback &&
+      (activeMethod === 'google_pay' || activeMethod === 'raast');
+
+    if (isNativeSafepayRedirect) {
+      const handoffUrl = buildNativeSafepayUrl(activeMethod);
+      setNativeWalletCheckoutOpenedUrl(handoffUrl);
+      await openExternalUrlInBrowser(handoffUrl);
+      return;
+    }
+
     const spMethodId = mapToSafepayMethodId(activeMethod);
     const useAutoOnlineCheckout =
       !safepayConfigUnreachable &&
+      paymentSettings.showSafepay !== false &&
       spMethodId !== null &&
       !manualFallback &&
       (safepayConfig === null || (safepayConfig.configured && isSafepayMethodEnabledOnMerchant(activeMethod)));
@@ -1604,8 +1786,28 @@ export function TicketPurchaseModal({
         )
       ) {
         setSafepayConfigUnreachable(true);
-        if (activeMethod === 'google_pay') {
-          setMethod(isAdminOptionEnabled('card') ? 'card' : 'wallet');
+        if (
+          isRunningInsideNativeWrapper() &&
+          paymentSettings.showSafepay !== false &&
+          (activeMethod === 'jazzcash' || activeMethod === 'easypaisa')
+        ) {
+          openInAppDirectMobileWalletPanel(activeMethod);
+          return;
+        }
+        if (
+          isRunningInsideNativeWrapper() &&
+          paymentSettings.showSafepay !== false &&
+          (activeMethod === 'google_pay' || activeMethod === 'raast')
+        ) {
+          const handoffUrl = buildNativeSafepayUrl(activeMethod);
+          setNativeWalletCheckoutOpenedUrl(handoffUrl);
+          setError('');
+          void openExternalUrlInBrowser(handoffUrl);
+          return;
+        }
+        if (isRunningInsideNativeWrapper() && activeMethod === 'card') {
+          setError('Enter your card details below to pay directly in the app, or tap Open Web Checkout for Safepay Card Checkout.');
+          return;
         }
       }
       setError(errMsg);
@@ -1614,6 +1816,8 @@ export function TicketPurchaseModal({
       setSubmitting(false);
     }
   };
+
+  submitCheckoutRef.current = submitCheckout;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1805,17 +2009,19 @@ export function TicketPurchaseModal({
                       Browser
                     </button>
                   )}
-                <button
-                  type="button"
-                  disabled={verifyingManual}
-                  onClick={() => {
-                    void triggerPollRef.current?.(undefined, true);
-                  }}
-                  className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline whitespace-nowrap cursor-pointer disabled:opacity-60 shrink-0"
-                >
-                  <RefreshCw className={`w-3 h-3 ${verifyingManual ? 'animate-spin' : ''}`} />
-                  {verifyingManual ? 'Checking...' : 'Verify'}
-                </button>
+                {!safepayRedirectSession.isDirectMobileOffline && (
+                  <button
+                    type="button"
+                    disabled={verifyingManual}
+                    onClick={() => {
+                      void triggerPollRef.current?.(undefined, true);
+                    }}
+                    className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline whitespace-nowrap cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${verifyingManual ? 'animate-spin' : ''}`} />
+                    {verifyingManual ? 'Checking...' : 'Verify'}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1878,6 +2084,61 @@ export function TicketPurchaseModal({
                   <SafepayMobileWalletPanel
                     order={safepayRedirectSession.order}
                     defaultPhone={user?.phone || ''}
+                    directMobileFallback={
+                      safepayRedirectSession.isDirectMobileOffline
+                        ? {
+                            accountTitle:
+                              safepayRedirectSession.order.paymentMethod === 'easypaisa'
+                                ? paymentSettings.easypaisaTitle
+                                : paymentSettings.jazzcashTitle,
+                            accountNumber:
+                              safepayRedirectSession.order.paymentMethod === 'easypaisa'
+                                ? paymentSettings.easypaisaNumber
+                                : paymentSettings.jazzcashNumber,
+                            onSubmitDirectPayment: async ({ senderPhone, transactionId: tid }) => {
+                              if (!user) {
+                                throw new Error('Please sign in to complete your ticket order.');
+                              }
+                              const walletMethod: PaymentMethod =
+                                safepayRedirectSession.order.paymentMethod === 'easypaisa'
+                                  ? 'easypaisa'
+                                  : 'jazzcash';
+                              const targetItems =
+                                activeCheckoutMetaRef.current?.items ||
+                                activeItems.map((i) => ({ prize: i.prize, quantity: i.quantity }));
+                              const res = await purchaseCartBundleTransaction({
+                                items: targetItems,
+                                user,
+                                method: walletMethod,
+                                transactionId: tid,
+                                senderAccount: senderPhone,
+                                receiptNote: receiptNote || `Mobile App ${walletMethod === 'easypaisa' ? 'Easypaisa' : 'JazzCash'} Checkout`,
+                              });
+                              setSafepayRedirectSession(null);
+                              setReceipt({
+                                paymentIds: res.paymentIds,
+                                normalizedTransactionId: res.normalizedTransactionId,
+                                billingCountry: 'Pakistan',
+                                method: walletMethod,
+                                totalAmountPkr: res.totalAmountPkr,
+                                ticketNumbersByPrize: res.ticketNumbersByPrize,
+                                allTicketNumbers: res.allTicketNumbers,
+                                receiptHash: res.receiptHash,
+                                confirmedImmediately: res.confirmedImmediately,
+                                soldOutTriggered: res.soldOutTriggered,
+                                drawScheduledAt: res.drawScheduledAt,
+                              });
+                              onSuccess({
+                                paymentId: res.paymentIds[0] || '',
+                                ticketNumbers: res.allTicketNumbers,
+                                receiptHash: res.receiptHash,
+                                soldOutTriggered: res.soldOutTriggered,
+                                checkedOutPrizeIds: targetItems.map((i) => i.prize.id),
+                              });
+                            },
+                          }
+                        : undefined
+                    }
                     onPaymentCaptured={() => {
                       setCheckoutIframeSettling(true);
                       void triggerPollRef.current?.('success', true);
@@ -2346,6 +2607,7 @@ export function TicketPurchaseModal({
                             onClick={() => {
                               setMethod(m.id);
                               setManualFallback(false);
+                              setNativeWalletCheckoutOpenedUrl('');
                               setError('');
                             }}
                             className={`p-2.5 text-left rounded-xl transition-all cursor-pointer flex flex-col gap-1.5 touch-manipulation ${
@@ -2413,27 +2675,84 @@ export function TicketPurchaseModal({
                       )}
                     </div>
                   ) : null
-                ) : !safepayConfigUnreachable &&
+                ) : ((!safepayConfigUnreachable &&
+                  paymentSettings.showSafepay !== false &&
                   mapToSafepayMethodId(method) !== null &&
                   !manualFallback &&
-                  (safepayConfig === null || (safepayConfig.configured && isSafepayMethodEnabledOnMerchant(method))) ? (
+                  (safepayConfig === null || (safepayConfig.configured && isSafepayMethodEnabledOnMerchant(method)))) ||
+                  (isRunningInsideNativeWrapper() &&
+                    safepayConfigUnreachable &&
+                    paymentSettings.showSafepay !== false &&
+                    !manualFallback &&
+                    (method === 'jazzcash' ||
+                      method === 'easypaisa' ||
+                      method === 'google_pay' ||
+                      method === 'raast'))) ? (
                   (method === 'jazzcash' || method === 'easypaisa') ? (
-                    <div className="p-3 bg-white border border-zinc-200 rounded-xl text-[11px] text-zinc-600 space-y-1">
+                    <div className="p-3 bg-white border border-zinc-200 rounded-xl text-[11px] text-zinc-600 space-y-2">
                       <div className="font-bold text-zinc-900">
                         {method === 'jazzcash' ? 'JazzCash' : 'Easypaisa'} Official Mobile Wallet Checkout
                       </div>
-                      {user.phone && (
+                      {user.phone && /^(\+?92|0092|0)?3\d{9}$/.test(user.phone.replace(/[^\d+]/g, '')) && (
                         <div className="font-mono-tabular text-zinc-700">
                           Registered mobile: <strong>{user.phone}</strong>
                         </div>
                       )}
                       <div>
-                        Approve the payment directly on the official provider screen. Never enter your wallet PIN, MPIN, or OTP inside QismatDraw.
+                        Complete your {method === 'jazzcash' ? 'JazzCash' : 'Easypaisa'} mobile wallet payment directly inside the app — no external web page required. Never enter your wallet PIN or MPIN inside QismatDraw.
                       </div>
                     </div>
                   ) : method === 'raast' ? (
-                    <div className="p-3 bg-white border border-zinc-200 rounded-xl text-[11px] text-zinc-600">
-                      <strong className="text-zinc-900">Raast Instant Pay:</strong> Pay via official Raast QR / Request to Pay. Your tickets issue automatically once verified.
+                    <div className="p-3 bg-white border border-zinc-200 rounded-xl text-[11px] text-zinc-600 space-y-2">
+                      <div>
+                        <strong className="text-zinc-900">Raast Instant Pay:</strong> Pay via official Raast QR / Request to Pay. Your tickets issue automatically once verified.
+                      </div>
+                      {nativeWalletCheckoutOpenedUrl && (
+                        <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-2">
+                          <div className="font-semibold leading-snug">
+                            Safepay Raast Checkout opened in your secure browser. Return here after paying — your tickets sync automatically.
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void openExternalUrlInBrowser(nativeWalletCheckoutOpenedUrl);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Re-open Safepay Checkout
+                          </button>
+                        </div>
+                      )}
+                      {isRunningInsideNativeWrapper() && safepayConfigUnreachable && (
+                        <div className="flex justify-end pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setManualFallback(true);
+                              setNativeWalletCheckoutOpenedUrl('');
+                              setError('');
+                            }}
+                            className="text-[11px] font-semibold text-zinc-500 hover:text-[#312ECB] underline cursor-pointer"
+                          >
+                            Prefer manual Raast TID receipt instead?
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : method === 'google_pay' && nativeWalletCheckoutOpenedUrl ? (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-950 space-y-2">
+                      <div className="font-semibold leading-snug">
+                        Google Pay Checkout opened in your secure browser. Return here after paying — your tickets sync automatically.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void openExternalUrlInBrowser(nativeWalletCheckoutOpenedUrl);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Re-open Google Pay Checkout
+                      </button>
                     </div>
                   ) : null
                 ) : method === 'safepay' ? (
@@ -2442,7 +2761,7 @@ export function TicketPurchaseModal({
                   </div>
                 ) : method === 'card' ? (
                   <div className="p-4 sm:p-5 bg-zinc-50 border border-zinc-200 rounded-2xl space-y-4">
-                    {manualFallback && !safepayConfigUnreachable && (safepayConfig === null || safepayConfig.configured) && (
+                    {manualFallback && !safepayConfigUnreachable && paymentSettings.showSafepay !== false && (safepayConfig === null || safepayConfig.configured) && (
                       <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200/80 text-[11px]">
                         <span className="text-zinc-500">Manual form mode</span>
                         <button
@@ -2679,7 +2998,7 @@ export function TicketPurchaseModal({
                   <>
                     {/* Local Pakistani Account Details */}
                     <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl text-xs space-y-2">
-                      {manualFallback && !safepayConfigUnreachable && (safepayConfig === null || safepayConfig.configured) && (
+                      {manualFallback && !safepayConfigUnreachable && paymentSettings.showSafepay !== false && (safepayConfig === null || safepayConfig.configured) && (
                         <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200/80 text-[11px]">
                           <span className="text-zinc-500">Manual receipt mode</span>
                           <button

@@ -3326,7 +3326,7 @@ async function startServer() {
         androidApkUrl,
         androidApkAvailable,
         androidApkSizeBytes: localApk.sizeBytes,
-        androidApkVersion: String(process.env.MOBILE_APP_VERSION || '1.0.0').trim(),
+        androidApkVersion: String(process.env.MOBILE_APP_VERSION || '1.0.5').trim(),
         iosIpaUrl,
         iosIpaAvailable,
         iosIpaSizeBytes: localIpa.sizeBytes,
@@ -3379,7 +3379,7 @@ async function startServer() {
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', `attachment; filename="${rawName}"`);
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     if (isHead) {
       const stat = fs.statSync(targetPath);
       res.setHeader('Content-Length', String(stat.size));
@@ -4572,7 +4572,11 @@ async function startServer() {
         easypaisa: 'hosted_v1',
         raast: 'embedded',
       };
-      let selectedIntent = cachedMethodCap?.intent || defaultIntentByMethod[normalizedPaymentMethod];
+      const rawCachedIntent = String(cachedMethodCap?.intent || '').trim().toUpperCase();
+      let selectedIntent =
+        rawCachedIntent && rawCachedIntent !== 'ENABLED' && rawCachedIntent !== 'UNAVAILABLE'
+          ? rawCachedIntent
+          : defaultIntentByMethod[normalizedPaymentMethod];
       const selectedCheckoutFlow =
         cachedMethodCap?.checkoutFlow || defaultFlowByMethod[normalizedPaymentMethod];
 
@@ -5535,6 +5539,9 @@ async function startServer() {
         } else if (/^923\d{9}$/.test(digitsOnly)) {
           localPkPhone = `0${digitsOnly.slice(2)}`;
           e164PkPhone = `+${digitsOnly}`;
+        } else if (/^00923\d{9}$/.test(digitsOnly)) {
+          localPkPhone = `0${digitsOnly.slice(4)}`;
+          e164PkPhone = `+${digitsOnly.slice(2)}`;
         } else if (/^3\d{9}$/.test(digitsOnly)) {
           localPkPhone = `0${digitsOnly}`;
           e164PkPhone = `+92${digitsOnly}`;
@@ -8826,23 +8833,42 @@ async function startServer() {
       });
     });
 
-    const { createServer: createViteServer } = await import('vite');
     const disableHmrAndWatch =
       process.env.DISABLE_HMR === 'true' || isAiStudioHostedService();
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        allowedHosts: true,
-        ...(disableHmrAndWatch
-          ? { ws: false, hmr: false, watch: null }
-          : { hmr: true }),
-      },
-      appType: 'spa',
+
+    type ViteServerInstance = Awaited<ReturnType<(typeof import('vite'))['createServer']>>;
+    let viteInstance: ViteServerInstance | null = null;
+    const viteReadyPromise: Promise<ViteServerInstance> = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: {
+          middlewareMode: true,
+          allowedHosts: true,
+          ...(disableHmrAndWatch
+            ? { ws: false, hmr: false, watch: null }
+            : { hmr: true }),
+        },
+        appType: 'spa',
+      })
+    ).then((serverInstance) => {
+      viteInstance = serverInstance;
+      return serverInstance;
     });
+    viteReadyPromise.catch((err) => {
+      console.error('Vite dev middleware initialization failed:', err);
+    });
+
+    const getVite = async (): Promise<ViteServerInstance> => {
+      return viteInstance ?? (await viteReadyPromise);
+    };
+
     // Serve both root app links (/) and any SPA route / campaign / winner share link
     // with absolute OpenGraph, Twitter Card, canonical, and bootstrap tags in dev/preview mode.
     app.get('*', async (req: Request, res: Response, next) => {
       const p = req.path;
+      if (req.method === 'HEAD' && (p === '/' || p === '/index.html')) {
+        res.status(200).end();
+        return;
+      }
       if (
         p.startsWith('/api/') ||
         p.startsWith('/@') ||
@@ -8871,8 +8897,13 @@ async function startServer() {
         return;
       }
       try {
+        const vite = await getVite();
         if (!publicShareConfig.publicAppUrl) {
-          await hydrateShareConfigFromFirestore(false);
+          if (isCrawler) {
+            await hydrateShareConfigFromFirestore(false);
+          } else {
+            void hydrateShareConfigFromFirestore(false).catch(() => null);
+          }
         }
         const indexPath = path.resolve(__dirname, 'index.html');
         const rawTemplate = fs.readFileSync(indexPath, 'utf8');
@@ -8913,6 +8944,7 @@ async function startServer() {
     if (disableHmrAndWatch) {
       app.get('/@vite/client', async (_req: Request, res: Response, next) => {
         try {
+          const vite = await getVite();
           const transformed = await vite.transformRequest('/@vite/client');
           if (!transformed?.code) {
             next();
@@ -8930,7 +8962,15 @@ async function startServer() {
         }
       });
     }
-    app.use(vite.middlewares);
+    app.use((req: Request, res: Response, next) => {
+      if (viteInstance) {
+        viteInstance.middlewares(req, res, next);
+        return;
+      }
+      viteReadyPromise
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch((err) => next(err));
+    });
   } else {
     app.use(
       express.static(distPath, {
@@ -8950,6 +8990,10 @@ async function startServer() {
       })
     );
     app.get('*', async (req: Request, res: Response) => {
+      if (req.method === 'HEAD' && (req.path === '/' || req.path === '/index.html')) {
+        res.status(200).end();
+        return;
+      }
       if (
         req.path.startsWith('/assets/') ||
         req.path.startsWith('/src/assets/') ||
@@ -8966,11 +9010,15 @@ async function startServer() {
       const indexHtml = path.join(distPath, 'index.html');
       if (fs.existsSync(indexHtml)) {
         try {
-          if (!publicShareConfig.publicAppUrl) {
-            await hydrateShareConfigFromFirestore(false);
-          }
           const ua = String(req.headers['user-agent'] || '');
           const isCrawler = isSocialCrawlerUserAgent(ua);
+          if (!publicShareConfig.publicAppUrl) {
+            if (isCrawler) {
+              await hydrateShareConfigFromFirestore(false);
+            } else {
+              void hydrateShareConfigFromFirestore(false).catch(() => null);
+            }
+          }
           const origin = resolvePublicOriginFromRequest(req);
           const rawHtml = fs.readFileSync(indexHtml, 'utf8');
           const sharedPrizeId = extractSharedPrizeIdFromRequest(req);
@@ -9005,13 +9053,16 @@ async function startServer() {
   const startListening = (targetPort: number, allowPort3000Fallback: boolean) => {
     const server = app.listen(targetPort, '0.0.0.0', () => {
       console.log(`QismatDraw server listening on http://0.0.0.0:${targetPort}`);
-      // Pre-warm Firebase X.509 certs, Firestore public share URL, and Safepay capabilities in background
-      void fetchFirebasePublicCerts(false).catch(() => null);
-      void hydrateShareConfigFromFirestore(false).catch(() => null);
-      const bootSafepayCfg = getSafepaySandboxEnv();
-      if (bootSafepayCfg.envValid && bootSafepayCfg.publicApiKeyConfigured && bootSafepayCfg.secretKeyConfigured) {
-        void probeSafepayMerchantCapabilities(bootSafepayCfg, false).catch(() => null);
-      }
+      // Defer background pre-warming slightly so cold-boot HTTP readiness checks get full CPU priority
+      const warmTimer = setTimeout(() => {
+        void fetchFirebasePublicCerts(false).catch(() => null);
+        void hydrateShareConfigFromFirestore(false).catch(() => null);
+        const bootSafepayCfg = getSafepaySandboxEnv();
+        if (bootSafepayCfg.envValid && bootSafepayCfg.publicApiKeyConfigured && bootSafepayCfg.secretKeyConfigured) {
+          void probeSafepayMerchantCapabilities(bootSafepayCfg, false).catch(() => null);
+        }
+      }, 1500);
+      warmTimer.unref();
     });
     server.on('error', (err: NodeJS.ErrnoException) => {
       if (err.code === 'EADDRINUSE' && allowPort3000Fallback && targetPort !== 3000) {

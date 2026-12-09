@@ -130,6 +130,12 @@ interface UserDashboardProps {
   paymentSettings?: PaymentSettings;
   requestedTab?: DashTab | null;
   onRequestedTabConsumed?: () => void;
+  requestedTopup?: {
+    amountPkr: number;
+    method: 'jazzcash' | 'easypaisa' | 'card' | 'google_pay' | 'raast';
+    autoStartSafepay?: boolean;
+  } | null;
+  onRequestedTopupConsumed?: () => void;
   formatMoney?: (amountPkr: number) => string;
   onOpenWinnersWindow?: () => void;
   onOpenCustomerSupport?: () => void;
@@ -167,6 +173,8 @@ export function UserDashboard({
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
   requestedTab = null,
   onRequestedTabConsumed,
+  requestedTopup = null,
+  onRequestedTopupConsumed,
   formatMoney = formatPkr,
   onOpenWinnersWindow,
   onOpenCustomerSupport,
@@ -257,10 +265,16 @@ export function UserDashboard({
   );
   const [walletSafepayConfig, setWalletSafepayConfig] = useState<SafepayConfigStatus | null>(null);
   const [walletSafepayUnreachable, setWalletSafepayUnreachable] = useState(false);
+  const [nativeTopupOpenedUrl, setNativeTopupOpenedUrl] = useState('');
+  const pendingAutoStartTopupRef = useRef<{
+    amountPkr: number;
+    method: 'jazzcash' | 'easypaisa' | 'card' | 'google_pay' | 'raast';
+  } | null>(null);
   const [walletSafepaySession, setWalletSafepaySession] = useState<{
     order: SafepayOrderRecord;
     topupId: string;
     method: WalletTopupUiMethod;
+    isDirectMobileOffline?: boolean;
   } | null>(null);
   const [walletIframeLoaded, setWalletIframeLoaded] = useState(false);
   const [walletIframeSettling, setWalletIframeSettling] = useState(false);
@@ -347,6 +361,7 @@ export function UserDashboard({
     order: SafepayOrderRecord;
     topupId: string;
     method: WalletTopupUiMethod;
+    isDirectMobileOffline?: boolean;
   } | null>(null);
   const pendingTopupCreateRef = useRef<{
     tracker: string;
@@ -399,6 +414,22 @@ export function UserDashboard({
       onRequestedTabConsumed?.();
     }
   }, [requestedTab, onRequestedTabConsumed]);
+
+  useEffect(() => {
+    if (!requestedTopup) return;
+    setTab('wallet');
+    setTopupAmountPkr(String(Math.max(100, Math.round(requestedTopup.amountPkr || 1000))));
+    setTopupMethod(requestedTopup.method);
+    setManualTopupFallback(false);
+    setTopupNotice(null);
+    if (requestedTopup.autoStartSafepay) {
+      pendingAutoStartTopupRef.current = {
+        amountPkr: Math.max(100, Math.round(requestedTopup.amountPkr || 1000)),
+        method: requestedTopup.method,
+      };
+    }
+    onRequestedTopupConsumed?.();
+  }, [requestedTopup, onRequestedTopupConsumed]);
 
   useEffect(() => {
     const container = tabScrollContainerRef.current;
@@ -473,7 +504,12 @@ export function UserDashboard({
       case 'card':
         return walletSafepayActive ? isTopupMethodEnabledOnSafepay('card') : true;
       case 'google_pay':
-        return walletSafepayActive && isTopupMethodEnabledOnSafepay('google_pay');
+        return (
+          (walletSafepayActive && isTopupMethodEnabledOnSafepay('google_pay')) ||
+          (isRunningInsideNativeWrapper() &&
+            walletSafepayUnreachable &&
+            paymentSettings.showSafepay !== false)
+        );
       case 'jazzcash':
         return walletSafepayActive ? isTopupMethodEnabledOnSafepay('jazzcash') : true;
       case 'easypaisa':
@@ -493,8 +529,23 @@ export function UserDashboard({
           .filter((cap) => cap && !cap.enabled)
       : [];
 
+  const isNativeTopupSafepayWalletHandoff =
+    isRunningInsideNativeWrapper() &&
+    walletSafepayUnreachable &&
+    paymentSettings.showSafepay !== false &&
+    !manualTopupFallback &&
+    (topupMethod === 'google_pay' || topupMethod === 'raast');
+
+  const isNativeTopupInAppMobileWallet =
+    isRunningInsideNativeWrapper() &&
+    walletSafepayUnreachable &&
+    paymentSettings.showSafepay !== false &&
+    !manualTopupFallback &&
+    (topupMethod === 'jazzcash' || topupMethod === 'easypaisa');
+
   const isTopupUsingSafepay =
     !walletSafepayUnreachable &&
+    paymentSettings.showSafepay !== false &&
     !manualTopupFallback &&
     toSafepayTopupMethodId(topupMethod) !== null &&
     (walletSafepayConfig === null ||
@@ -522,19 +573,23 @@ export function UserDashboard({
 
   const activeWalletOrderId = walletSafepaySession?.order.orderId || '';
   const activeWalletTracker = walletSafepaySession?.order.tracker || '';
+  const isDirectMobileTopupOffline = Boolean(
+    walletSafepaySession?.isDirectMobileOffline ||
+      activeWalletTracker.startsWith('direct_mobile_')
+  );
 
   useEffect(() => {
-    if (!activeWalletOrderId || !activeWalletTracker) return;
+    if (!activeWalletOrderId || !activeWalletTracker || isDirectMobileTopupOffline) return;
     return subscribeNativeBrowserReturn(() => {
       void walletPollRef.current?.(undefined, false);
     });
-  }, [activeWalletOrderId, activeWalletTracker]);
+  }, [activeWalletOrderId, activeWalletTracker, isDirectMobileTopupOffline]);
 
   // Server-side Safepay verification & automatic wallet credit after payment verification
   useEffect(() => {
-    if (!activeWalletOrderId || !activeWalletTracker) return;
+    if (!activeWalletOrderId || !activeWalletTracker || isDirectMobileTopupOffline) return;
     const initialSession = walletSessionRef.current;
-    if (!initialSession) return;
+    if (!initialSession || initialSession.isDirectMobileOffline) return;
     const order = initialSession.order;
     let active = true;
     let inFlight = false;
@@ -1429,6 +1484,256 @@ export function UserDashboard({
     }
   };
 
+  const buildNativeTopupSafepayUrl = (
+    amountNum: number,
+    targetMethod: 'jazzcash' | 'easypaisa' | 'card' | 'google_pay' | 'raast'
+  ): string => {
+    const base = resolveMobileBackendOrigin() || window.location.origin;
+    const params = new URLSearchParams();
+    params.set('mobile_checkout', '1');
+    params.set('purpose', 'wallet_topup');
+    params.set('method', targetMethod);
+    params.set('amount', String(amountNum));
+    return `${base}/?${params.toString()}`;
+  };
+
+  const startTopupSafepayOrder = async (
+    amountNum: number,
+    targetMethod: WalletTopupUiMethod
+  ) => {
+    const spMethodId = toSafepayTopupMethodId(targetMethod);
+    if (!spMethodId || submittingTopupLockRef.current) return;
+    submittingTopupLockRef.current = true;
+    setSubmittingTopup(true);
+    try {
+      const idempotencyKey = `wtop_${user.uid}_${spMethodId}_${amountNum}_n${walletAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
+      const order = await createSafepaySession({
+        purpose: 'wallet_topup',
+        paymentMethod: spMethodId,
+        amountPkr: amountNum,
+        isTestPayment: false,
+        userId: user.uid,
+        userName: user.displayName,
+        userEmail: user.email,
+        userPhone: user.phone,
+        idempotencyKey,
+      });
+
+      walletFullScreenRef.current = false;
+      setWalletIframeLoaded(false);
+      setWalletIframeSettling(false);
+      const methodLabel =
+        topupMethodsAll.find((m) => m.id === targetMethod)?.label || targetMethod;
+      const firestoreTopupMethod = toFirestoreTopupMethod(targetMethod);
+      activeTopupMetaRef.current = {
+        tracker: order.tracker,
+        amountPkr: amountNum,
+        method: targetMethod,
+        methodLabel,
+      };
+      const initialSession = {
+        order,
+        topupId: '',
+        method: targetMethod,
+      };
+      walletSessionRef.current = initialSession;
+      setWalletSafepaySession(initialSession);
+      submittingTopupLockRef.current = false;
+      setSubmittingTopup(false);
+      const createTopupPromise = submitWalletTopupRequest({
+        user,
+        amountPkr: amountNum,
+        method: firestoreTopupMethod,
+        transactionId: order.tracker,
+        senderAccount: `${methodLabel} (PKR)`,
+        receiptNote: `Online Wallet Recharge ${order.orderId}`,
+        safepaySession: {
+          orderId: order.orderId,
+          tracker: order.tracker,
+          checkoutUrl: order.checkoutUrl,
+          receiptHash: order.tracker,
+        },
+      })
+        .then((res) => {
+          void linkSafepayPaymentIds({
+            orderId: order.orderId,
+            tracker: order.tracker,
+            topupId: res.topupId,
+          });
+          try {
+            const payload = JSON.stringify({
+              orderId: order.orderId,
+              tracker: order.tracker,
+              purpose: 'wallet_topup',
+              topupId: res.topupId,
+              uiMethod: targetMethod,
+              createdAt: Date.now(),
+            });
+            window.sessionStorage.setItem('qismat_pending_checkout', payload);
+            window.localStorage.setItem('qismat_pending_checkout', payload);
+          } catch {
+            // Ignore storage restrictions
+          }
+          setWalletSafepaySession((prev) => {
+            if (!prev || prev.order.tracker !== order.tracker) return prev;
+            const updated = { ...prev, topupId: res.topupId };
+            walletSessionRef.current = updated;
+            return updated;
+          });
+          return res.topupId;
+        })
+        .catch((err) => {
+          setWalletSafepaySession((prev) =>
+            prev && prev.order.tracker === order.tracker ? null : prev
+          );
+          setTopupNotice({
+            kind: 'error',
+            text:
+              err instanceof Error
+                ? err.message
+                : 'Unable to record wallet recharge session.',
+          });
+          return null;
+        });
+
+      pendingTopupCreateRef.current = {
+        tracker: order.tracker,
+        promise: createTopupPromise,
+      };
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to open secure checkout for wallet recharge.';
+      if (/unreachable|unable to reach|failed to fetch|preview session refreshed|network/i.test(errMsg)) {
+        setWalletSafepayUnreachable(true);
+        if (
+          isRunningInsideNativeWrapper() &&
+          paymentSettings.showSafepay !== false &&
+          (targetMethod === 'jazzcash' || targetMethod === 'easypaisa')
+        ) {
+          openInAppDirectTopupMobileWallet(amountNum, targetMethod);
+          submittingTopupLockRef.current = false;
+          setSubmittingTopup(false);
+          return;
+        }
+        if (
+          isRunningInsideNativeWrapper() &&
+          paymentSettings.showSafepay !== false &&
+          (targetMethod === 'google_pay' || targetMethod === 'raast')
+        ) {
+          const handoffUrl = buildNativeTopupSafepayUrl(amountNum, targetMethod);
+          setNativeTopupOpenedUrl(handoffUrl);
+          const displayLabel = targetMethod === 'google_pay' ? 'Google Pay' : 'Raast';
+          setTopupNotice({
+            kind: 'success',
+            text: `Opened Safepay ${displayLabel} Checkout in your secure browser. Return here after paying — your wallet balance updates automatically.`,
+          });
+          void openExternalUrlInBrowser(handoffUrl);
+          submittingTopupLockRef.current = false;
+          setSubmittingTopup(false);
+          return;
+        }
+        if (isRunningInsideNativeWrapper() && targetMethod === 'card') {
+          setTopupNotice({
+            kind: 'error',
+            text: 'Enter your card details below to submit your wallet recharge directly in the app.',
+          });
+          submittingTopupLockRef.current = false;
+          setSubmittingTopup(false);
+          return;
+        }
+      }
+      setTopupNotice({
+        kind: 'error',
+        text: errMsg,
+      });
+      submittingTopupLockRef.current = false;
+      setSubmittingTopup(false);
+    }
+  };
+
+  const openInAppDirectTopupMobileWallet = (
+    amountNum: number,
+    targetMethod: 'jazzcash' | 'easypaisa'
+  ) => {
+    const nowIso = new Date().toISOString();
+    const randSuffix = Math.random().toString(16).slice(2, 8).toUpperCase();
+    const orderId = `QD-TOPUP-${Date.now()}-${randSuffix}`;
+    const tracker = `direct_mobile_${Date.now()}_${randSuffix}`;
+    const localOrder: SafepayOrderRecord = {
+      orderId,
+      tracker,
+      checkoutUrl: '',
+      checkoutFlow: 'direct_wallet',
+      environment: 'production',
+      currency: 'PKR',
+      amountPkr: amountNum,
+      amountPaisa: Math.round(amountNum * 100),
+      status: 'pending',
+      safepayState: 'CREATED',
+      isTestPayment: false,
+      purpose: 'wallet_topup',
+      paymentMethod: targetMethod,
+      safepayIntent: targetMethod === 'jazzcash' ? 'PAYFAST' : 'EASYPAISA',
+      userId: user.uid,
+      userName: user.displayName,
+      userEmail: user.email,
+      userPhone: user.phone || '',
+      prizeId: 'wallet_topup',
+      prizeTitle: `Wallet Recharge (${formatPkr(amountNum)})`,
+      ticketCount: 0,
+      ticketNumbers: [],
+      paymentIds: [],
+      verifiedByWebhook: false,
+      verifiedByReporter: false,
+      webhookEventId: '',
+      webhookSignatureValid: false,
+      receiptHash: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      verifiedAt: '',
+    };
+    const nextSession = {
+      order: localOrder,
+      topupId: '',
+      method: targetMethod as WalletTopupUiMethod,
+      isDirectMobileOffline: true,
+    };
+    walletSessionRef.current = nextSession;
+    setWalletIframeLoaded(false);
+    setWalletIframeSettling(false);
+    setWalletPaymentConfirmedOnServer(false);
+    setWalletVerifyStatus('');
+    setTopupNotice(null);
+    setNativeTopupOpenedUrl('');
+    setWalletSafepaySession(nextSession);
+  };
+
+  useEffect(() => {
+    const pending = pendingAutoStartTopupRef.current;
+    if (
+      !pending ||
+      tab !== 'wallet' ||
+      walletSafepayUnreachable ||
+      paymentSettings.showSafepay === false ||
+      !walletSafepayConfig?.configured ||
+      walletSafepaySession ||
+      submittingTopup
+    ) {
+      return;
+    }
+    pendingAutoStartTopupRef.current = null;
+    void startTopupSafepayOrder(pending.amountPkr, pending.method);
+  }, [
+    tab,
+    walletSafepayUnreachable,
+    paymentSettings.showSafepay,
+    walletSafepayConfig?.configured,
+    walletSafepaySession,
+    submittingTopup,
+  ]);
+
   const handleSubmitTopup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingTopupLockRef.current) return;
@@ -1443,125 +1748,33 @@ export function UserDashboard({
       return;
     }
 
+    if (
+      isNativeTopupInAppMobileWallet &&
+      (topupMethod === 'jazzcash' || topupMethod === 'easypaisa')
+    ) {
+      openInAppDirectTopupMobileWallet(amountNum, topupMethod);
+      return;
+    }
+
+    if (
+      isNativeTopupSafepayWalletHandoff &&
+      (topupMethod === 'google_pay' || topupMethod === 'raast')
+    ) {
+      const handoffUrl = buildNativeTopupSafepayUrl(amountNum, topupMethod);
+      setNativeTopupOpenedUrl(handoffUrl);
+      const displayLabel = topupMethod === 'google_pay' ? 'Google Pay' : 'Raast';
+      setTopupNotice({
+        kind: 'success',
+        text: `Opened Safepay ${displayLabel} Checkout in your secure browser. Return here after paying — your wallet balance updates automatically.`,
+      });
+      await openExternalUrlInBrowser(handoffUrl);
+      return;
+    }
+
     const spMethodId = toSafepayTopupMethodId(topupMethod);
     if (isTopupUsingSafepay && spMethodId) {
-      submittingTopupLockRef.current = true;
-      setSubmittingTopup(true);
-      try {
-        const idempotencyKey = `wtop_${user.uid}_${spMethodId}_${amountNum}_n${walletAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
-        const order = await createSafepaySession({
-          purpose: 'wallet_topup',
-          paymentMethod: spMethodId,
-          amountPkr: amountNum,
-          isTestPayment: false,
-          userId: user.uid,
-          userName: user.displayName,
-          userEmail: user.email,
-          userPhone: user.phone,
-          idempotencyKey,
-        });
-
-        walletFullScreenRef.current = false;
-        setWalletIframeLoaded(false);
-        setWalletIframeSettling(false);
-        const methodLabel =
-          topupMethodsAll.find((m) => m.id === topupMethod)?.label || topupMethod;
-        const firestoreTopupMethod = toFirestoreTopupMethod(topupMethod);
-        activeTopupMetaRef.current = {
-          tracker: order.tracker,
-          amountPkr: amountNum,
-          method: topupMethod,
-          methodLabel,
-        };
-        const initialSession = {
-          order,
-          topupId: '',
-          method: topupMethod,
-        };
-        walletSessionRef.current = initialSession;
-        setWalletSafepaySession(initialSession);
-        submittingTopupLockRef.current = false;
-        setSubmittingTopup(false);
-        const createTopupPromise = submitWalletTopupRequest({
-          user,
-          amountPkr: amountNum,
-          method: firestoreTopupMethod,
-          transactionId: order.tracker,
-          senderAccount: `${methodLabel} (PKR)`,
-          receiptNote: `Online Wallet Recharge ${order.orderId}`,
-          safepaySession: {
-            orderId: order.orderId,
-            tracker: order.tracker,
-            checkoutUrl: order.checkoutUrl,
-            receiptHash: order.tracker,
-          },
-        })
-          .then((res) => {
-            void linkSafepayPaymentIds({
-              orderId: order.orderId,
-              tracker: order.tracker,
-              topupId: res.topupId,
-            });
-            try {
-              const payload = JSON.stringify({
-                orderId: order.orderId,
-                tracker: order.tracker,
-                purpose: 'wallet_topup',
-                topupId: res.topupId,
-                uiMethod: topupMethod,
-                createdAt: Date.now(),
-              });
-              window.sessionStorage.setItem('qismat_pending_checkout', payload);
-              window.localStorage.setItem('qismat_pending_checkout', payload);
-            } catch {
-              // Ignore storage restrictions
-            }
-            setWalletSafepaySession((prev) => {
-              if (!prev || prev.order.tracker !== order.tracker) return prev;
-              const updated = { ...prev, topupId: res.topupId };
-              walletSessionRef.current = updated;
-              return updated;
-            });
-            return res.topupId;
-          })
-          .catch((err) => {
-            setWalletSafepaySession((prev) =>
-              prev && prev.order.tracker === order.tracker ? null : prev
-            );
-            setTopupNotice({
-              kind: 'error',
-              text:
-                err instanceof Error
-                  ? err.message
-                  : 'Unable to record wallet recharge session.',
-            });
-            return null;
-          });
-
-        pendingTopupCreateRef.current = {
-          tracker: order.tracker,
-          promise: createTopupPromise,
-        };
-        return;
-      } catch (err) {
-        const errMsg =
-          err instanceof Error
-            ? err.message
-            : 'Unable to open secure checkout for wallet recharge.';
-        if (/unreachable|unable to reach|failed to fetch|preview session refreshed|network/i.test(errMsg)) {
-          setWalletSafepayUnreachable(true);
-          if (topupMethod === 'google_pay') {
-            setTopupMethod(isAdminTopupOptionEnabled('card') ? 'card' : 'bank_transfer');
-          }
-        }
-        setTopupNotice({
-          kind: 'error',
-          text: errMsg,
-        });
-        submittingTopupLockRef.current = false;
-        setSubmittingTopup(false);
-        return;
-      }
+      await startTopupSafepayOrder(amountNum, topupMethod);
+      return;
     }
 
     const manualMethod = toFirestoreTopupMethod(topupMethod);
@@ -1905,6 +2118,7 @@ export function UserDashboard({
 
               {manualTopupFallback &&
                 !walletSafepayUnreachable &&
+                paymentSettings.showSafepay !== false &&
                 toSafepayTopupMethodId(topupMethod) !== null &&
                 (walletSafepayConfig === null ||
                   (walletSafepayConfig.configured && isTopupMethodEnabledOnSafepay(topupMethod))) && (
@@ -1923,7 +2137,7 @@ export function UserDashboard({
                   </div>
                 )}
 
-              {visibleTopupMethods.length > 0 && isTopupUsingSafepay ? (
+              {visibleTopupMethods.length > 0 && (isTopupUsingSafepay || isNativeTopupSafepayWalletHandoff || isNativeTopupInAppMobileWallet) ? (
                 <div className="space-y-2">
                   <div className="px-3 py-2 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-center gap-2 text-[11px] font-medium text-emerald-950">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1936,12 +2150,27 @@ export function UserDashboard({
                       <div>
                         Registered mobile:{' '}
                         <strong className="font-mono-tabular text-zinc-900">
-                          {user.phone || 'Enter in secure checkout'}
+                          {user.phone && /^(\+?92|0092|0)?3\d{9}$/.test(user.phone.replace(/[^\d+]/g, ''))
+                            ? user.phone
+                            : 'Enter Pakistani 03XX number in checkout'}
                         </strong>
                       </div>
                       <div className="text-zinc-500">
-                        Never enter your wallet PIN, MPIN, or OTP inside QismatDraw — authorize only via the official prompt.
+                        Never enter your wallet PIN, MPIN, or OTP inside QismatDraw — authorize only via the official Safepay prompt.
                       </div>
+                    </div>
+                  )}
+                  {nativeTopupOpenedUrl && isNativeTopupSafepayWalletHandoff && (
+                    <div className="flex justify-start">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void openExternalUrlInBrowser(nativeTopupOpenedUrl);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Re-open Safepay Checkout
+                      </button>
                     </div>
                   )}
                   <div className="flex justify-end">
@@ -1952,6 +2181,7 @@ export function UserDashboard({
                           setTopupMethod('card');
                         }
                         setManualTopupFallback(true);
+                        setNativeTopupOpenedUrl('');
                         setTopupNotice(null);
                       }}
                       className="text-[11px] font-semibold text-zinc-500 hover:text-[#312ECB] underline cursor-pointer"
@@ -2239,9 +2469,9 @@ export function UserDashboard({
                 {submittingTopup ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>{isTopupUsingSafepay ? 'Opening Secure Checkout...' : 'Submitting Top-Up Request...'}</span>
+                    <span>{isTopupUsingSafepay || isNativeTopupSafepayWalletHandoff || isNativeTopupInAppMobileWallet ? 'Opening Secure Checkout...' : 'Submitting Top-Up Request...'}</span>
                   </>
-                ) : isTopupUsingSafepay ? (
+                ) : isTopupUsingSafepay || isNativeTopupSafepayWalletHandoff || isNativeTopupInAppMobileWallet ? (
                   <span>
                     Pay Now &amp; Recharge ({formatPkr(Math.max(0, Math.round(Number(topupAmountPkr) || 0)))})
                   </span>
@@ -3244,17 +3474,19 @@ export function UserDashboard({
                         Browser
                       </button>
                     )}
-                  <button
-                    type="button"
-                    disabled={walletVerifyingNow}
-                    onClick={() => {
-                      void walletPollRef.current?.(undefined, true);
-                    }}
-                    className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline whitespace-nowrap cursor-pointer disabled:opacity-60 shrink-0"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${walletVerifyingNow ? 'animate-spin' : ''}`} />
-                    {walletVerifyingNow ? 'Checking...' : 'Verify'}
-                  </button>
+                  {!walletSafepaySession.isDirectMobileOffline && (
+                    <button
+                      type="button"
+                      disabled={walletVerifyingNow}
+                      onClick={() => {
+                        void walletPollRef.current?.(undefined, true);
+                      }}
+                      className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline whitespace-nowrap cursor-pointer disabled:opacity-60 shrink-0"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${walletVerifyingNow ? 'animate-spin' : ''}`} />
+                      {walletVerifyingNow ? 'Checking...' : 'Verify'}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -3317,6 +3549,39 @@ export function UserDashboard({
                     <SafepayMobileWalletPanel
                       order={walletSafepaySession.order}
                       defaultPhone={user.phone || ''}
+                      directMobileFallback={
+                        walletSafepaySession.isDirectMobileOffline
+                          ? {
+                              accountTitle:
+                                walletSafepaySession.order.paymentMethod === 'easypaisa'
+                                  ? paymentSettings.easypaisaTitle
+                                  : paymentSettings.jazzcashTitle,
+                              accountNumber:
+                                walletSafepaySession.order.paymentMethod === 'easypaisa'
+                                  ? paymentSettings.easypaisaNumber
+                                  : paymentSettings.jazzcashNumber,
+                              onSubmitDirectPayment: async ({ senderPhone, transactionId: tid }) => {
+                                const walletMethod =
+                                  walletSafepaySession.order.paymentMethod === 'easypaisa'
+                                    ? 'easypaisa'
+                                    : 'jazzcash';
+                                const res = await submitWalletTopupRequest({
+                                  user,
+                                  amountPkr: walletSafepaySession.order.amountPkr,
+                                  method: walletMethod,
+                                  transactionId: tid,
+                                  senderAccount: senderPhone,
+                                  receiptNote: `Mobile App ${walletMethod === 'easypaisa' ? 'Easypaisa' : 'JazzCash'} Top-Up`,
+                                });
+                                setWalletSafepaySession(null);
+                                setTopupNotice({
+                                  kind: 'success',
+                                  text: `Top-up request for ${formatMoney(walletSafepaySession.order.amountPkr)} submitted (Ref ${res.normalizedTransactionId}). Your wallet will be credited once verified.`,
+                                });
+                              },
+                            }
+                          : undefined
+                      }
                       onPaymentCaptured={() => {
                         setWalletIframeSettling(true);
                         void walletPollRef.current?.('success', true);

@@ -4,21 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
-import { VitePWA } from 'vite-plugin-pwa';
 
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(() => {
-  return {
-    plugins: [
-      react(),
-      tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: [
-          'favicon.ico',
-          'favicon-32x32.png',
-          'favicon-48x48.png',
+export default defineConfig(async ({ command }) => {
+  const pwaPlugins =
+    command === 'build'
+      ? [
+          (await import('vite-plugin-pwa')).VitePWA({
+            registerType: 'autoUpdate',
+            includeAssets: [
+                'favicon.ico',
+                'favicon-32x32.png',
+                'favicon-48x48.png',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
@@ -104,10 +102,30 @@ export default defineConfig(() => {
             },
           ],
         },
-        devOptions: {
-          enabled: false,
-        },
-      }),
+            devOptions: {
+              enabled: false,
+            },
+          }),
+        ]
+      : [
+          {
+            name: 'dev-pwa-register-stub',
+            resolveId(id: string) {
+              if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
+            },
+            load(id: string) {
+              if (id === '\0virtual:pwa-register') {
+                return 'export function registerSW() { return () => Promise.resolve(); }';
+              }
+            },
+          },
+        ];
+
+  return {
+    plugins: [
+      react(),
+      tailwindcss(),
+      ...pwaPlugins,
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -133,6 +151,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    optimizeDeps: {
+      entries: ['index.html'],
+    },
     build: {
       target: ['es2020', 'chrome80', 'safari13.1'],
     },
@@ -148,7 +169,10 @@ export default defineConfig(() => {
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : { ignored: ['**/mobile-wrapper/**', '**/public/downloads/**'] },
     },
   };
 });

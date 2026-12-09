@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   FlaskConical,
   Lock,
@@ -15,27 +17,52 @@ import {
   redirectToSafepayCheckout,
   submitSafepayWalletPayment,
 } from '../lib/safepayClient';
+import { isRunningInsideNativeWrapper } from '../lib/mobileSessionBridge';
 import { formatPkr } from '../lib/formatters';
+
+export interface DirectMobileWalletFallbackConfig {
+  accountTitle: string;
+  accountNumber: string;
+  onSubmitDirectPayment: (params: {
+    senderPhone: string;
+    cnic?: string;
+    transactionId: string;
+  }) => Promise<void>;
+}
 
 interface SafepayMobileWalletPanelProps {
   order: SafepayOrderRecord;
   defaultPhone?: string;
   onPaymentCaptured: () => void;
+  directMobileFallback?: DirectMobileWalletFallbackConfig;
+}
+
+function extractPakistaniMobile(raw?: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (/^03\d{9}$/.test(digits)) return digits;
+  if (/^923\d{9}$/.test(digits)) return `0${digits.slice(2)}`;
+  if (/^00923\d{9}$/.test(digits)) return `0${digits.slice(4)}`;
+  if (/^3\d{9}$/.test(digits)) return `0${digits}`;
+  return '';
 }
 
 export function SafepayMobileWalletPanel({
   order,
   defaultPhone = '',
   onPaymentCaptured,
+  directMobileFallback,
 }: SafepayMobileWalletPanelProps) {
+  const isDirectMobileMode = Boolean(directMobileFallback);
   const isEasypaisa = order.paymentMethod === 'easypaisa';
   const methodName = isEasypaisa ? 'Easypaisa' : 'JazzCash';
-  const isSandbox = order.environment === 'sandbox';
+  const isSandbox = !isDirectMobileMode && order.environment === 'sandbox';
 
   const initialNeedsCnic =
     !isEasypaisa || String(order.safepayIntent || '').toUpperCase() === 'PAYFAST';
 
-  const [phone, setPhone] = useState(defaultPhone || order.userPhone || '');
+  const [phone, setPhone] = useState(
+    () => extractPakistaniMobile(defaultPhone) || extractPakistaniMobile(order.userPhone) || ''
+  );
   const [cnic, setCnic] = useState('');
   const [needsCnic, setNeedsCnic] = useState(initialNeedsCnic);
   const [activeTracker, setActiveTracker] = useState(order.tracker);
@@ -45,6 +72,8 @@ export function SafepayMobileWalletPanel({
   );
   const [requiresOtp, setRequiresOtp] = useState(false);
   const [otp, setOtp] = useState('');
+  const [directTid, setDirectTid] = useState('');
+  const [copiedAccount, setCopiedAccount] = useState(false);
   const [requestId, setRequestId] = useState('');
   const [authorizedPhone, setAuthorizedPhone] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -58,7 +87,9 @@ export function SafepayMobileWalletPanel({
     const nextIsEasypaisa = order.paymentMethod === 'easypaisa';
     const nextNeedsCnic =
       !nextIsEasypaisa || String(order.safepayIntent || '').toUpperCase() === 'PAYFAST';
-    setPhone(defaultPhone || order.userPhone || '');
+    setPhone(
+      extractPakistaniMobile(defaultPhone) || extractPakistaniMobile(order.userPhone) || ''
+    );
     setCnic('');
     setNeedsCnic(nextNeedsCnic);
     setActiveTracker(order.tracker);
@@ -66,6 +97,8 @@ export function SafepayMobileWalletPanel({
     setStep(order.status === 'paid' ? 'paid' : 'input');
     setRequiresOtp(false);
     setOtp('');
+    setDirectTid('');
+    setCopiedAccount(false);
     setRequestId('');
     setAuthorizedPhone('');
     setStatusMessage('');
@@ -74,6 +107,17 @@ export function SafepayMobileWalletPanel({
     busyLockRef.current = false;
     setBusy(false);
   }, [order.orderId, order.tracker, order.checkoutUrl, order.paymentMethod, order.safepayIntent, order.status, order.userPhone, defaultPhone]);
+
+  const copyEscrowAccount = async (val: string) => {
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedAccount(true);
+      window.setTimeout(() => setCopiedAccount(false), 1800);
+    } catch {
+      // Ignore clipboard restrictions
+    }
+  };
 
   const brandBg = isEasypaisa ? 'bg-[#00A859]' : 'bg-[#D71920]';
   const brandButton = isEasypaisa
@@ -95,6 +139,29 @@ export function SafepayMobileWalletPanel({
   const handleAuthorize = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busyLockRef.current) return;
+    const normalizedPhone = extractPakistaniMobile(phone);
+    if (!normalizedPhone) {
+      setError(
+        `Please enter a valid 11-digit Pakistani ${methodName} mobile number (e.g., ${isEasypaisa ? '03451111111' : '03021111111'} or +923001234567).`
+      );
+      return;
+    }
+    const cleanCnic = cnic.replace(/\D/g, '');
+    if (needsCnic && !/^\d{13}$/.test(cleanCnic)) {
+      setError('Please enter a valid 13-digit CNIC number (digits only, e.g., 4210112345671).');
+      return;
+    }
+    if (isDirectMobileMode && directMobileFallback) {
+      setError('');
+      setWasDeclined(false);
+      setAuthorizedPhone(normalizedPhone);
+      setStatusMessage(
+        `Send ${formatPkr(order.amountPkr)} from your ${methodName} app (${normalizedPhone}) to the official QismatDraw ${methodName} account below, then enter your Transaction ID (TID) to confirm right here inside the app.`
+      );
+      setStep('confirm');
+      return;
+    }
+
     busyLockRef.current = true;
     setError('');
     setWasDeclined(false);
@@ -104,8 +171,8 @@ export function SafepayMobileWalletPanel({
         action: 'authorize',
         orderId: order.orderId,
         tracker: activeTracker,
-        phone: phone.trim(),
-        ...(needsCnic ? { cnic: cnic.replace(/\D/g, '') } : {}),
+        phone: normalizedPhone,
+        ...(needsCnic ? { cnic: cleanCnic } : {}),
       });
 
       if (res.order?.tracker) {
@@ -151,6 +218,38 @@ export function SafepayMobileWalletPanel({
   const handleCapture = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busyLockRef.current) return;
+
+    if (isDirectMobileMode && directMobileFallback) {
+      const cleanTid = directTid.replace(/\s+/g, '').trim().toUpperCase();
+      if (!/^[A-Z0-9-]{6,40}$/.test(cleanTid)) {
+        setError(
+          `Please enter a valid ${methodName} Transaction ID / TID (6 to 40 letters or digits) from your ${methodName} SMS or receipt.`
+        );
+        return;
+      }
+      busyLockRef.current = true;
+      setError('');
+      setBusy(true);
+      try {
+        await directMobileFallback.onSubmitDirectPayment({
+          senderPhone: authorizedPhone || extractPakistaniMobile(phone),
+          ...(needsCnic ? { cnic: cnic.replace(/\D/g, '') } : {}),
+          transactionId: cleanTid,
+        });
+        setStep('paid');
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : `Unable to submit ${methodName} payment. Please check your TID and try again.`
+        );
+      } finally {
+        busyLockRef.current = false;
+        setBusy(false);
+      }
+      return;
+    }
+
     busyLockRef.current = true;
     setError('');
     setWasDeclined(false);
@@ -261,10 +360,14 @@ export function SafepayMobileWalletPanel({
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <div className="text-sm font-extrabold text-emerald-950">
-              {methodName} Payment Verified
+              {isDirectMobileMode
+                ? `${methodName} Payment Submitted`
+                : `${methodName} Payment Verified`}
             </div>
             <p className="text-xs text-zinc-600 leading-relaxed">
-              {formatPkr(order.amountPkr)} settled through Safepay ({order.orderId}). Finalizing your order now...
+              {isDirectMobileMode
+                ? `${formatPkr(order.amountPkr)} submitted via ${methodName} (${order.orderId}). Opening your receipt now...`
+                : `${formatPkr(order.amountPkr)} settled through Safepay (${order.orderId}). Finalizing your order now...`}
             </p>
           </div>
         ) : step === 'input' ? (
@@ -344,20 +447,22 @@ export function SafepayMobileWalletPanel({
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
-                {wasDeclined && isTrustedSafepayCheckoutUrl(activeCheckoutUrl) && (
-                  <div className="pl-6">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        redirectToSafepayCheckout(activeCheckoutUrl);
-                      }}
-                      className="inline-flex items-center gap-1 font-bold text-[#312ECB] hover:underline cursor-pointer"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Open Safepay Hosted Checkout Page</span>
-                    </button>
-                  </div>
-                )}
+                {wasDeclined &&
+                  !isRunningInsideNativeWrapper() &&
+                  isTrustedSafepayCheckoutUrl(activeCheckoutUrl) && (
+                    <div className="pl-6">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          redirectToSafepayCheckout(activeCheckoutUrl);
+                        }}
+                        className="inline-flex items-center gap-1 font-bold text-[#312ECB] hover:underline cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open Safepay Hosted Checkout Page</span>
+                      </button>
+                    </div>
+                  )}
               </div>
             )}
 
@@ -389,7 +494,11 @@ export function SafepayMobileWalletPanel({
             <div className={`rounded-xl border p-3.5 space-y-1.5 ${brandSoft}`}>
               <div className="flex items-center gap-2 text-xs font-extrabold">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Payment Request Sent to {authorizedPhone}</span>
+                <span>
+                  {isDirectMobileMode
+                    ? `Complete ${methodName} Transfer (${authorizedPhone})`
+                    : `Payment Request Sent to ${authorizedPhone}`}
+                </span>
               </div>
               <p className="text-xs leading-relaxed opacity-90">{statusMessage}</p>
               {requestId && (
@@ -399,7 +508,59 @@ export function SafepayMobileWalletPanel({
               )}
             </div>
 
-            {requiresOtp && (
+            {isDirectMobileMode && directMobileFallback && (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-zinc-500">
+                      {methodName} ({directMobileFallback.accountTitle})
+                    </div>
+                    <div className="text-sm font-extrabold font-mono-tabular text-zinc-950">
+                      {directMobileFallback.accountNumber}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyEscrowAccount(directMobileFallback.accountNumber)}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-300 text-xs font-bold text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+                  >
+                    {copiedAccount ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedAccount ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="safepay-direct-tid"
+                    className="block text-xs font-bold text-zinc-800"
+                  >
+                    {methodName} Transaction ID (TID)
+                  </label>
+                  <input
+                    id="safepay-direct-tid"
+                    type="text"
+                    required
+                    maxLength={40}
+                    value={directTid}
+                    onChange={(e) => {
+                      setDirectTid(e.target.value.replace(/[^a-zA-Z0-9-]/g, '').toUpperCase().slice(0, 40));
+                      setError('');
+                    }}
+                    placeholder="e.g. TID 1234567890"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB] focus:ring-2 focus:ring-indigo-100"
+                  />
+                  <p className="text-[11px] text-zinc-500 leading-relaxed">
+                    After sending {formatPkr(order.amountPkr)} in your {methodName} app, paste the TID from your receipt SMS to confirm without leaving the app.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {!isDirectMobileMode && requiresOtp && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label

@@ -694,6 +694,7 @@ service cloud.firestore {
           'cardSettlementAccountNo', 'cardSettlementSwift',
           'prizeCurrencyEnabled', 'prizeCurrencyCode', 'prizeCurrencyCustomRate', 'showAllCountryCurrencies',
           'publicShareOrigin',
+          'androidLatestVersion', 'androidUpdateUrl', 'androidUpdateNotes', 'forceAndroidUpdate',
           'updatedAt'
         ])
         && isValidId(data.id)
@@ -725,6 +726,10 @@ service cloud.firestore {
         && (!('prizeCurrencyCustomRate' in data) || (data.prizeCurrencyCustomRate is number && data.prizeCurrencyCustomRate >= 0 && data.prizeCurrencyCustomRate <= 100000))
         && (!('showAllCountryCurrencies' in data) || data.showAllCountryCurrencies is bool)
         && (!('publicShareOrigin' in data) || (data.publicShareOrigin is string && data.publicShareOrigin.size() <= 200))
+        && (!('androidLatestVersion' in data) || (data.androidLatestVersion is string && data.androidLatestVersion.size() <= 24 && (data.androidLatestVersion == '' || data.androidLatestVersion.matches('^[0-9]+\\.[0-9]+(\\.[0-9]+)?$'))))
+        && (!('androidUpdateUrl' in data) || (data.androidUpdateUrl is string && data.androidUpdateUrl.size() <= 300))
+        && (!('androidUpdateNotes' in data) || (data.androidUpdateNotes is string && data.androidUpdateNotes.size() <= 300))
+        && (!('forceAndroidUpdate' in data) || data.forceAndroidUpdate is bool)
         && data.updatedAt is timestamp;
     }
 

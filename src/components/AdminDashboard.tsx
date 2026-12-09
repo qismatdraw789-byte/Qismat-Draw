@@ -5003,12 +5003,96 @@ export function AdminDashboard({
             </div>
           </div>
 
+          {/* Mobile App Update Publisher (Android APK) */}
+          <div className="pt-4 border-t border-zinc-200 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-zinc-900">
+                Mobile App Update Alert (Android APK)
+              </h3>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                When you release a newer Android APK version (above the installed version), all mobile app users automatically see an &ldquo;Update Application&rdquo; prompt inside the app.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Latest Android Version
+                </label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={gwForm.androidLatestVersion || ''}
+                  onChange={(e) =>
+                    setGwForm({
+                      ...gwForm,
+                      androidLatestVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
+                    })
+                  }
+                  placeholder="e.g. 1.0.5"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Custom Update Download Link (Optional)
+                </label>
+                <input
+                  type="url"
+                  maxLength={300}
+                  value={gwForm.androidUpdateUrl || ''}
+                  onChange={(e) =>
+                    setGwForm({
+                      ...gwForm,
+                      androidUpdateUrl: e.target.value.slice(0, 300),
+                    })
+                  }
+                  placeholder="Leave blank to use /download?autodownload=1"
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                What&apos;s New / Update Notes (Shown to Users)
+              </label>
+              <input
+                type="text"
+                maxLength={300}
+                value={gwForm.androidUpdateNotes || ''}
+                onChange={(e) =>
+                  setGwForm({
+                    ...gwForm,
+                    androidUpdateNotes: e.target.value.slice(0, 300),
+                  })
+                }
+                placeholder="e.g. In-app JazzCash & Easypaisa checkout, faster loading, and bug fixes."
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+              />
+            </div>
+            <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(gwForm.forceAndroidUpdate)}
+                onChange={(e) =>
+                  setGwForm({
+                    ...gwForm,
+                    forceAndroidUpdate: e.target.checked,
+                  })
+                }
+                className="rounded border-zinc-300 text-[#312ECB]"
+              />
+              <span>
+                <strong>Require immediate update</strong> (hides &ldquo;Remind Me Later&rdquo; until the user updates)
+              </span>
+            </label>
+          </div>
+
           <button
             type="submit"
             disabled={busyId === 'gateways'}
             className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
           >
-            {busyId === 'gateways' ? 'Saving...' : 'Save Payment Account Details'}
+            {busyId === 'gateways' ? 'Saving...' : 'Save Settings & App Update Config'}
           </button>
         </form>
       )}

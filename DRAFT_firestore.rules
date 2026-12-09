@@ -6,6 +6,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // 0. Boot Connectivity Probe (read-only get for testConnection check; never writable or listable)
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
     // --- Primitive Helpers ---
     function isSignedIn() {
       return request.auth != null;
@@ -688,6 +694,7 @@ service cloud.firestore {
           'cardSettlementAccountNo', 'cardSettlementSwift',
           'prizeCurrencyEnabled', 'prizeCurrencyCode', 'prizeCurrencyCustomRate', 'showAllCountryCurrencies',
           'publicShareOrigin',
+          'androidLatestVersion', 'androidUpdateUrl', 'androidUpdateNotes', 'forceAndroidUpdate',
           'updatedAt'
         ])
         && isValidId(data.id)
@@ -719,6 +726,27 @@ service cloud.firestore {
         && (!('prizeCurrencyCustomRate' in data) || (data.prizeCurrencyCustomRate is number && data.prizeCurrencyCustomRate >= 0 && data.prizeCurrencyCustomRate <= 100000))
         && (!('showAllCountryCurrencies' in data) || data.showAllCountryCurrencies is bool)
         && (!('publicShareOrigin' in data) || (data.publicShareOrigin is string && data.publicShareOrigin.size() <= 200))
+        && (!('androidLatestVersion' in data) || (data.androidLatestVersion is string && data.androidLatestVersion.size() <= 24 && (data.androidLatestVersion == '' || data.androidLatestVersion.matches('^[0-9]+\\.[0-9]+(\\.[0-9]+)?$'))))
+        && (!('androidUpdateUrl' in data) || (data.androidUpdateUrl is string && data.androidUpdateUrl.size() <= 300))
+        && (!('androidUpdateNotes' in data) || (data.androidUpdateNotes is string && data.androidUpdateNotes.size() <= 300))
+        && (!('forceAndroidUpdate' in data) || data.forceAndroidUpdate is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenanceSettings(data) {
+      return data.keys().hasAll([
+          'id', 'enabled', 'title', 'message', 'estimatedReturn', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'enabled', 'title', 'message', 'estimatedReturn', 'updatedByUid', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == 'maintenance'
+        && data.enabled is bool
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 500
+        && data.estimatedReturn is string && data.estimatedReturn.size() <= 100
+        && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
 
@@ -1293,15 +1321,21 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(logId);
     }
 
-    // 11. Settings (Payment Receiving Accounts)
+    // 11. Settings (Payment Receiving Accounts & Application Maintenance Mode)
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if false;
       allow create, update: if isAdmin()
         && isValidId(settingId)
-        && isValidPaymentSettings(incoming())
         && incoming().id == settingId
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (settingId == 'maintenance'
+            && isValidMaintenanceSettings(incoming())
+            && incoming().updatedByUid == request.auth.uid)
+          || (settingId != 'maintenance'
+            && isValidPaymentSettings(incoming()))
+        );
       allow delete: if false;
     }
 

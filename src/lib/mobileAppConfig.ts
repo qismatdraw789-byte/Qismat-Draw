@@ -14,14 +14,74 @@ export interface MobileAppConfig {
   downloadPath: string;
 }
 
+export const INSTALLED_MOBILE_APP_VERSION = '1.0.5';
+
+export function normalizeAppVersion(raw?: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^v/i, '')
+    .slice(0, 24);
+  return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleaned) ? cleaned : '';
+}
+
+export function compareSemver(a?: string, b?: string): number {
+  const normA = normalizeAppVersion(a);
+  const normB = normalizeAppVersion(b);
+  if (!normA && !normB) return 0;
+  if (!normA) return -1;
+  if (!normB) return 1;
+  const partsA = normA.split('.').map((n) => parseInt(n, 10) || 0);
+  const partsB = normB.split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(partsA.length, partsB.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = partsA[i] || 0;
+    const vb = partsB[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+export function resolveSafeUpdateUrl(
+  customUrl?: string,
+  publicOrigin?: string,
+  fallbackPath = '/download?autodownload=1'
+): string {
+  const raw = String(customUrl || '').trim();
+  if (raw) {
+    if (raw.startsWith('/download') || raw.startsWith('/downloads/')) {
+      const origin = getPublicAppOrigin(true, publicOrigin);
+      try {
+        return new URL(raw, origin).toString();
+      } catch {
+        return raw;
+      }
+    }
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+    } catch {
+      // Fall through to safe fallback
+    }
+  }
+  const origin = getPublicAppOrigin(true, publicOrigin);
+  try {
+    return new URL(fallbackPath, origin).toString();
+  } catch {
+    return 'https://qismatdraw.app/download?autodownload=1';
+  }
+}
+
 export const DEFAULT_MOBILE_APP_CONFIG: MobileAppConfig = {
   appName: 'QismatDraw',
   androidPackageId: 'app.qismatdraw.mobile',
   iosBundleId: 'app.qismatdraw.mobile',
-  androidApkUrl: '',
-  androidApkAvailable: false,
+  androidApkUrl: '/downloads/qismatdraw.apk',
+  androidApkAvailable: true,
   androidApkSizeBytes: 0,
-  androidApkVersion: '1.0.0',
+  androidApkVersion: INSTALLED_MOBILE_APP_VERSION,
   iosIpaUrl: '',
   iosIpaAvailable: false,
   iosIpaSizeBytes: 0,

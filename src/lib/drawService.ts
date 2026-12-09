@@ -470,6 +470,10 @@ export const DEFAULT_PAYMENT_SETTINGS: Omit<PaymentSettings, 'updatedAt'> = {
   prizeCurrencyCustomRate: 0,
   showAllCountryCurrencies: true,
   publicShareOrigin: '',
+  androidLatestVersion: '1.0.5',
+  androidUpdateUrl: '',
+  androidUpdateNotes: '',
+  forceAndroidUpdate: false,
 };
 
 export const DEFAULT_MAINTENANCE_SETTINGS: Omit<MaintenanceSettings, 'updatedAt'> = {
@@ -4673,6 +4677,13 @@ export async function savePaymentSettings(
           : 0,
       showAllCountryCurrencies: settings.showAllCountryCurrencies !== false,
       publicShareOrigin: (settings.publicShareOrigin || '').trim().slice(0, 200),
+      androidLatestVersion: (() => {
+        const v = (settings.androidLatestVersion || '').trim().replace(/^v/i, '').slice(0, 24);
+        return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(v) ? v : '';
+      })(),
+      androidUpdateUrl: (settings.androidUpdateUrl || '').trim().slice(0, 300),
+      androidUpdateNotes: (settings.androidUpdateNotes || '').trim().slice(0, 300),
+      forceAndroidUpdate: Boolean(settings.forceAndroidUpdate),
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, 'settings', 'paymentConfig'), cleanPayload);
@@ -4846,6 +4857,13 @@ export async function savePublicShareOriginSetting(
         : 0,
     showAllCountryCurrencies: currentSettings.showAllCountryCurrencies !== false,
     publicShareOrigin: cleanOrigin,
+    androidLatestVersion: (() => {
+      const v = (currentSettings.androidLatestVersion || '').trim().replace(/^v/i, '').slice(0, 24);
+      return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(v) ? v : '';
+    })(),
+    androidUpdateUrl: (currentSettings.androidUpdateUrl || '').trim().slice(0, 300),
+    androidUpdateNotes: (currentSettings.androidUpdateNotes || '').trim().slice(0, 300),
+    forceAndroidUpdate: Boolean(currentSettings.forceAndroidUpdate),
     updatedAt: serverTimestamp(),
   };
   await setDoc(doc(db, 'settings', 'paymentConfig'), cleanPayload);
