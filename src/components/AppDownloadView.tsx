@@ -23,8 +23,10 @@ import {
   buildAppDownloadShareUrl,
   buildCurrentOriginDownloadUrl,
   DEFAULT_MOBILE_APP_CONFIG,
+  downloadVerifiedApkFile,
   fetchMobileAppConfig,
   resolvePublicMobilePackageUrl,
+  type ApkDownloadProgress,
   type MobileAppConfig,
 } from '../lib/mobileAppConfig';
 import {
@@ -100,11 +102,27 @@ export function AppDownloadOptions({
   const [pushFeedback, setPushFeedback] = useState<string>('');
   const [pushBusy, setPushBusy] = useState(false);
   const [apkDownloading, setApkDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<ApkDownloadProgress | null>(null);
+  const [readyBlobUrl, setReadyBlobUrl] = useState<string>('');
   const [apkStatus, setApkStatus] = useState<{ kind: 'idle' | 'ok' | 'warn'; message: string }>({
     kind: 'idle',
     message: '',
   });
   const autoDownloadTriggeredRef = useRef(false);
+  const readyBlobUrlRef = useRef<string>('');
+
+  useEffect(() => {
+    return () => {
+      if (readyBlobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(readyBlobUrlRef.current);
+        } catch {
+          // Ignore revoke errors
+        }
+        readyBlobUrlRef.current = '';
+      }
+    };
+  }, []);
 
   const loadConfig = useCallback(async (force = false) => {
     setConfigLoading(true);
@@ -183,60 +201,6 @@ export function AppDownloadOptions({
   const publicApkUrl = resolvePublicMobilePackageUrl(config.androidApkUrl, publicShareOrigin);
   const apkFilename = `QismatDraw-v${config.androidApkVersion}.apk`;
 
-  const triggerNativeApkDownload = (targetUrl: string, filename: string) => {
-    const link = document.createElement('a');
-    link.href = targetUrl;
-    link.download = filename;
-    link.rel = 'noopener noreferrer';
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const verifyApkStreamUrl = useCallback(async (targetUrl: string): Promise<boolean> => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
-    try {
-      const resp = await fetch(targetUrl, {
-        method: 'GET',
-        headers: { Range: 'bytes=0-15' },
-        credentials: 'include',
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-      if (!resp.ok) return false;
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-      if (contentType.includes('text/html') || contentType.includes('application/json')) {
-        return false;
-      }
-
-      if (resp.body && typeof resp.body.getReader === 'function') {
-        const reader = resp.body.getReader();
-        const collected: number[] = [];
-        while (collected.length < 4) {
-          const { done, value } = await reader.read();
-          if (done || !value) break;
-          for (let i = 0; i < value.byteLength && collected.length < 4; i++) {
-            collected.push(value[i]);
-          }
-        }
-        try {
-          controller.abort();
-        } catch {
-          // Ignore abort cleanup
-        }
-        // Genuine APK is a ZIP archive starting with 'PK' (0x50, 0x4B)
-        return collected.length >= 2 && collected[0] === 0x50 && collected[1] === 0x4b;
-      }
-
-      const buf = new Uint8Array(await resp.arrayBuffer());
-      return buf.byteLength >= 2 && buf[0] === 0x50 && buf[1] === 0x4b;
-    } finally {
-      window.clearTimeout(timer);
-    }
-  }, []);
-
   const handleDownloadAndroidApk = useCallback(async () => {
     if (!config.androidApkUrl || apkDownloading) return;
 
@@ -252,6 +216,11 @@ export function AppDownloadOptions({
     }
 
     setApkDownloading(true);
+    setDownloadProgress({
+      receivedBytes: 0,
+      totalBytes: config.androidApkSizeBytes || 0,
+      percent: 0,
+    });
     setApkStatus({ kind: 'idle', message: '' });
 
     try {
@@ -259,20 +228,32 @@ export function AppDownloadOptions({
         new Set([config.androidApkUrl, publicApkUrl].filter(Boolean))
       );
 
-      for (const candidate of candidates) {
-        try {
-          const isValidApk = await verifyApkStreamUrl(candidate);
-          if (isValidApk) {
-            triggerNativeApkDownload(candidate, apkFilename);
-            setApkStatus({
-              kind: 'ok',
-              message: `${apkFilename} download started! Check your browser's Downloads bar/notification, then tap to install.`,
-            });
-            return;
+      const result = await downloadVerifiedApkFile({
+        urls: candidates,
+        filename: apkFilename,
+        fallbackTotalBytes: config.androidApkSizeBytes,
+        keepBlobUrl: true,
+        onProgress: (progress) => setDownloadProgress(progress),
+      });
+
+      if (result.ok) {
+        if (result.blobUrl) {
+          if (readyBlobUrlRef.current && readyBlobUrlRef.current !== result.blobUrl) {
+            try {
+              URL.revokeObjectURL(readyBlobUrlRef.current);
+            } catch {
+              // Ignore revoke errors
+            }
           }
-        } catch {
-          // Try next candidate URL
+          readyBlobUrlRef.current = result.blobUrl;
+          setReadyBlobUrl(result.blobUrl);
         }
+        const verifiedSizeLabel = result.sizeBytes ? ` (${formatPackageSize(result.sizeBytes)})` : '';
+        setApkStatus({
+          kind: 'ok',
+          message: `${apkFilename}${verifiedSizeLabel} verified & ready! Check Chrome Downloads to install, or tap "Save ${apkFilename}" below if saving did not start automatically.`,
+        });
+        return;
       }
 
       setApkStatus({
@@ -289,12 +270,12 @@ export function AppDownloadOptions({
   }, [
     apkDownloading,
     apkFilename,
+    config.androidApkSizeBytes,
     config.androidApkUrl,
     device.isInAppBrowser,
     isInsideNativeApp,
     isRunningInIframe,
     publicApkUrl,
-    verifyApkStreamUrl,
   ]);
 
   // Support /download?autodownload=1 when popping out of an iframe into a top-level browser tab
@@ -445,12 +426,36 @@ export function AppDownloadOptions({
                 {isInsideNativeApp
                   ? 'App Already Installed · Download APK in Chrome'
                   : apkDownloading
-                    ? 'Verifying & Starting APK Download...'
+                    ? downloadProgress && downloadProgress.percent !== null
+                      ? `Downloading Verified APK... ${downloadProgress.percent}%`
+                      : 'Downloading Verified APK...'
                     : `Download Android APK (v${config.androidApkVersion}${
                         apkSizeLabel ? ` · ${apkSizeLabel}` : ''
                       })`}
               </span>
             </button>
+
+            {apkDownloading && downloadProgress && (
+              <div className="space-y-1">
+                <div className="w-full h-2 rounded-full bg-emerald-100 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-600 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(4, downloadProgress.percent ?? 15)}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-semibold text-emerald-900 font-mono-tabular">
+                  <span>Verifying signed Android package...</span>
+                  <span>
+                    {formatPackageSize(downloadProgress.receivedBytes) || '0 MB'}
+                    {downloadProgress.totalBytes > 0
+                      ? ` / ${formatPackageSize(downloadProgress.totalBytes)}`
+                      : ''}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {apkStatus.kind !== 'idle' && apkStatus.message && (
               <div
@@ -461,6 +466,16 @@ export function AppDownloadOptions({
                 }`}
               >
                 <p>{apkStatus.message}</p>
+                {apkStatus.kind === 'ok' && readyBlobUrl && (
+                  <a
+                    href={readyBlobUrl}
+                    download={apkFilename}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Save {apkFilename} Now
+                  </a>
+                )}
                 {apkStatus.kind === 'warn' && (
                   <div className="flex flex-wrap gap-2">
                     <a

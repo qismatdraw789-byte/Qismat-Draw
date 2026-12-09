@@ -659,7 +659,7 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
         && data.message is string && data.message.size() >= 2 && data.message.size() <= 500
-        && data.type is string && data.type in ['ticket_pending', 'ticket_confirmed', 'payment_rejected', 'prize_sold_out', 'draw_scheduled', 'draw_live', 'winner_announced', 'claim_update', 'referral_reward', 'password_reset', 'wallet_topup_pending', 'wallet_credited', 'wallet_topup_rejected']
+        && data.type is string && data.type in ['ticket_pending', 'ticket_confirmed', 'payment_rejected', 'prize_sold_out', 'draw_scheduled', 'draw_live', 'winner_announced', 'claim_update', 'referral_reward', 'password_reset', 'wallet_topup_pending', 'wallet_credited', 'wallet_topup_rejected', 'app_update']
         && data.prizeId is string && data.prizeId.size() <= 128
         && data.read is bool
         && data.createdAt is timestamp

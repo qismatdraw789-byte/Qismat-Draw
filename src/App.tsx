@@ -38,6 +38,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { AboutAppModal } from './components/AboutAppModal';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AppDownloadView } from './components/AppDownloadView';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
@@ -60,6 +61,7 @@ import { TicketPurchaseModal } from './components/TicketPurchaseModal';
 import { type AppView, TopNav } from './components/TopNav';
 import { type DashTab, UserDashboard } from './components/UserDashboard';
 import { WinnersArchive } from './components/WinnersArchive';
+import { useLanguage } from './contexts/LanguageContext';
 import {
   bindNativePushListeners,
   dispatchLocalAppNotification,
@@ -68,6 +70,7 @@ import {
   isPushOptedIn,
   rememberSeenPushIds,
 } from './lib/pushNotificationService';
+import { computeAndroidUpdateState, resolveSafeUpdateUrl } from './lib/mobileAppConfig';
 import {
   formatMoneyFromPkr,
   isValidCurrencyCode,
@@ -170,12 +173,14 @@ import type {
 const BOOTSTRAPPED_ADMIN_EMAIL = 'qismatdraw@gmail.com';
 
 export default function App() {
+  const { t, translateCategory } = useLanguage();
   const [view, setView] = useState<AppView>('home');
   const [authReady, setAuthReady] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'calling-number'>('register');
   const [authModalPrefill, setAuthModalPrefill] = useState<{
     authMethod: 'email' | 'phone';
@@ -567,12 +572,12 @@ export default function App() {
       if (drawId) {
         setHighlightedWinnerDrawId(sanitizeSharedPrizeId(drawId));
         setView('winners');
+      } else if (section === 'download' || (prizeId && prizeId.startsWith('app_update'))) {
+        setView('download');
       } else if (prizeId) {
         setPendingPrizeIdFromUrl(sanitizeSharedPrizeId(prizeId));
       } else if (section === 'live-draws') {
         setView('live-draws');
-      } else if (section === 'download') {
-        setView('download');
       } else {
         setView('dashboard');
         setDashboardTabRequest('notifications');
@@ -588,26 +593,60 @@ export default function App() {
       return;
     }
     if (!notifSnapshotBaselineRef.current) {
+      if (myNotifications.length === 0) return;
       notifSnapshotBaselineRef.current = true;
       const seen = getSeenPushIds();
+      const unseenAppUpdates = myNotifications.filter(
+        (n) => !n.read && n.type === 'app_update' && !seen.has(n.id)
+      );
       myNotifications.forEach((n) => seen.add(n.id));
       rememberSeenPushIds(Array.from(seen));
+      if (
+        unseenAppUpdates.length > 0 &&
+        isPushOptedIn() &&
+        getPushPermissionState() === 'granted'
+      ) {
+        const updateUrl = resolveSafeUpdateUrl(
+          paymentSettings.androidUpdateUrl,
+          publicShareOrigin || paymentSettings.publicShareOrigin || '',
+          '/download?autodownload=1'
+        );
+        const latestUpdateNotif = unseenAppUpdates[0];
+        void dispatchLocalAppNotification({
+          title: latestUpdateNotif.title || 'New QismatDraw App Update',
+          body: latestUpdateNotif.message,
+          tag: `qd-${latestUpdateNotif.id}`,
+          url: updateUrl,
+        });
+      }
       return;
     }
     if (!isPushOptedIn() || getPushPermissionState() !== 'granted') return;
     const seen = getSeenPushIds();
     const unseen = myNotifications.filter((n) => !n.read && !seen.has(n.id));
     if (unseen.length === 0) return;
+    const updateUrl = resolveSafeUpdateUrl(
+      paymentSettings.androidUpdateUrl,
+      publicShareOrigin || paymentSettings.publicShareOrigin || '',
+      '/download?autodownload=1'
+    );
     unseen.slice(0, 3).forEach((n) => {
       seen.add(n.id);
       void dispatchLocalAppNotification({
         title: n.title || 'QismatDraw Alert',
         body: n.message,
         tag: `qd-${n.id}`,
+        url: n.type === 'app_update' ? updateUrl : '/',
       });
     });
     rememberSeenPushIds(Array.from(seen));
-  }, [userProfile?.uid, myNotifications]);
+  }, [
+    userProfile?.uid,
+    myNotifications,
+    paymentSettings.androidUpdateUrl,
+    paymentSettings.publicShareOrigin,
+    publicShareOrigin,
+  ]);
 
   // Automatically bring connected online viewers straight into the Live Draw Theater
   // the moment the admin taps "Start Live Draw Online & Reveal Winner" (countdown / spinning / slowing / revealed),
@@ -4008,6 +4047,26 @@ export default function App() {
     handleNavigate('dashboard', 'wallet');
   };
 
+  const handleOpenProfile = () => {
+    if (!userProfile) {
+      setAuthModalPromoContext(null);
+      setAuthModalPrefill({ authMethod: 'email', countryIso: '', callingNumber: '', email: '' });
+      setAuthModalMode('login');
+      setAuthModalOpen(true);
+      return;
+    }
+    handleNavigate('dashboard', 'profile');
+  };
+
+  const navAppUpdateState = computeAndroidUpdateState({
+    androidLatestVersion: paymentSettings.androidLatestVersion,
+    androidUpdateUrl: paymentSettings.androidUpdateUrl,
+    androidUpdateNotes: paymentSettings.androidUpdateNotes,
+    forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+    paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+    publicShareOrigin,
+  });
+
   const handleQuickResumeFromMaintenance = async () => {
     if (!userProfile || !isAdmin || maintenanceQuickBusy) return;
     setMaintenanceQuickBusy(true);
@@ -4089,6 +4148,10 @@ export default function App() {
           userProfile ? formatMoney(Number(userProfile.walletBalancePkr ?? 0)) : undefined
         }
         onOpenWallet={handleOpenWallet}
+        onOpenProfile={handleOpenProfile}
+        onOpenAbout={() => setAboutModalOpen(true)}
+        hasAppUpdate={navAppUpdateState.hasUpdate}
+        latestAppVersion={navAppUpdateState.latestVersion}
         onOpenAuth={(mode) => {
           setAuthModalPromoContext(null);
           setAuthModalPrefill({ authMethod: 'email', countryIso: '', callingNumber: '', email: '' });
@@ -4279,13 +4342,13 @@ export default function App() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <div>
                   <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 font-display">
-                    Active Campaigns
+                    {t('home.activeCampaigns')}
                   </h2>
                   <p className="text-xs sm:text-sm text-zinc-600 mt-0.5">
                     {startingFromPricePkr !== null
-                      ? `Tickets starting from ${formatMoney(startingFromPricePkr)} · `
+                      ? `${t('home.ticketsStartingFrom')} ${formatMoney(startingFromPricePkr)} · `
                       : ''}
-                    When all tickets for a campaign finish, the draw is automatically announced for the next calendar day.
+                    {t('home.drawAutoAnnounced')}
                   </p>
                 </div>
 
@@ -4311,7 +4374,7 @@ export default function App() {
                             : 'text-zinc-600 hover:text-zinc-900'
                         }`}
                       >
-                        {cat}
+                        {translateCategory(cat)}
                       </button>
                     ))}
                   </div>
@@ -4323,14 +4386,14 @@ export default function App() {
                   {catalogSlow && (
                     <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <span className="text-xs font-medium text-amber-900">
-                        Campaign feed is taking longer than expected to load on this connection.
+                        {t('home.catalogSlow')}
                       </span>
                       <button
                         type="button"
                         onClick={() => window.location.reload()}
                         className="px-4 py-1.5 bg-amber-900 text-white text-xs font-bold rounded-full hover:bg-amber-800 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Retry Connection
+                        {t('home.retryConnection')}
                       </button>
                     </div>
                   )}
@@ -4858,33 +4921,38 @@ export default function App() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-2.5">
               <BrandLogo size="sm" showWordmark />
-              <span>· Prices in {activeCurrencyCode} · Global Card Payments Accepted</span>
+              <span>
+                · {t('footer.pricesIn')} {activeCurrencyCode} · {t('footer.globalCards')}
+              </span>
             </div>
             <div className="flex flex-wrap items-center gap-5">
               <button onClick={() => handleNavigate('home')} className="hover:text-zinc-900 cursor-pointer">
-                Win
+                {t('nav.win')}
               </button>
               <button onClick={() => handleNavigate('live-draws')} className="hover:text-zinc-900 cursor-pointer">
-                Draws
+                {t('nav.draws')}
               </button>
               <button onClick={() => handleNavigate('winners')} className="hover:text-zinc-900 cursor-pointer">
-                Winners
+                {t('nav.winners')}
               </button>
               <button onClick={() => handleNavigate('faq')} className="hover:text-zinc-900 cursor-pointer">
-                Support &amp; FAQ
+                {t('nav.supportFaq')}
               </button>
               <button onClick={() => handleNavigate('rules')} className="hover:text-zinc-900 cursor-pointer">
-                Rules &amp; Refund Policy
+                {t('footer.rulesRefund')}
               </button>
               <button onClick={() => handleNavigate('download')} className="hover:text-[#312ECB] font-semibold cursor-pointer">
-                Mobile App Download
+                {t('footer.mobileAppDownload')}
+              </button>
+              <button onClick={() => setAboutModalOpen(true)} className="hover:text-zinc-900 cursor-pointer">
+                {t('nav.about')}
               </button>
               <PWAInstallButton variant="footer" />
             </div>
           </div>
 
           <div className="pt-4 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-zinc-700">Customer Support:</span>
+            <span className="font-semibold text-zinc-700">{t('footer.customerSupport')}</span>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <a
                 href={SUPPORT_EMAIL_HREF}
@@ -5016,6 +5084,15 @@ export default function App() {
         onSuccess={({ checkedOutPrizeIds }) => {
           setCart((prev) => prev.filter((i) => !checkedOutPrizeIds.includes(i.prize.id)));
         }}
+      />
+
+      <AboutAppModal
+        open={aboutModalOpen}
+        onClose={() => setAboutModalOpen(false)}
+        paymentSettings={paymentSettings}
+        publicShareOrigin={publicShareOrigin}
+        onOpenRules={() => handleNavigate('rules')}
+        onOpenFaq={() => handleNavigate('faq')}
       />
 
       <AppUpdatePrompt

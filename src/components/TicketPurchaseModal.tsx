@@ -60,6 +60,7 @@ import type {
   SafepayPaymentMethodId,
   UserProfile,
 } from '../types/draw';
+import { useLanguage, type TranslationKey } from '../contexts/LanguageContext';
 import type { CartItem } from './CartView';
 import { PrizePhotoFrame } from './PrizePhotoFrame';
 import { SafepayMobileWalletPanel } from './SafepayMobileWalletPanel';
@@ -178,6 +179,7 @@ export function TicketPurchaseModal({
   onPaymentFailed,
   onSuccess,
 }: TicketPurchaseModalProps) {
+  const { t } = useLanguage();
   const isCartBundle = Boolean(cartItems && cartItems.length > 0);
   const showAllCountriesSelector = paymentSettings.showAllCountryCurrencies !== false;
   const activeCurrencyCode = isValidCurrencyCode(displayCurrencyCode)
@@ -211,6 +213,8 @@ export function TicketPurchaseModal({
   const [receiptNote, setReceiptNote] = useState('');
   const [copiedField, setCopiedField] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [openingMethodId, setOpeningMethodId] = useState<CheckoutUiMethod | null>(null);
+  const [inlineMethodStep, setInlineMethodStep] = useState<CheckoutUiMethod | null>(null);
   const submittingLockRef = useRef(false);
   const [manualFallback, setManualFallback] = useState(false);
   const [error, setError] = useState('');
@@ -416,6 +420,8 @@ export function TicketPurchaseModal({
       lastSessionKeyRef.current = '';
       setReceipt(null);
       setSafepayRedirectSession(null);
+      setInlineMethodStep(null);
+      setOpeningMethodId(null);
       setNativeWalletCheckoutOpenedUrl('');
       autoStartedRef.current = false;
       setError('');
@@ -460,6 +466,8 @@ export function TicketPurchaseModal({
       }
       setReceipt(null);
       setSafepayRedirectSession(null);
+      setInlineMethodStep(null);
+      setOpeningMethodId(null);
       setNativeWalletCheckoutOpenedUrl('');
       autoStartedRef.current = false;
       setCheckoutIframeLoaded(false);
@@ -1704,7 +1712,9 @@ export function TicketPurchaseModal({
           autoRedirected: true,
         };
         activeSessionRef.current = initialSession;
+        setInlineMethodStep(null);
         setSafepayRedirectSession(initialSession);
+        setOpeningMethodId(null);
         setSubmitting(false);
         return;
       }
@@ -1756,6 +1766,7 @@ export function TicketPurchaseModal({
         setCvc('');
       }
 
+      setInlineMethodStep(null);
       setReceipt({
         paymentIds: res.paymentIds,
         normalizedTransactionId: res.normalizedTransactionId,
@@ -1813,6 +1824,7 @@ export function TicketPurchaseModal({
       setError(errMsg);
     } finally {
       submittingLockRef.current = false;
+      setOpeningMethodId(null);
       setSubmitting(false);
     }
   };
@@ -1828,17 +1840,41 @@ export function TicketPurchaseModal({
   const singleRemaining = singleItem?.remainingInventory ?? 0;
   const quickPresets = [1, 3, 5, 10].filter((n) => n <= (singleItem?.maxAllowedNow ?? 1));
 
+  const activeInlineMeta = inlineMethodStep
+    ? METHODS.find((m) => m.id === inlineMethodStep) || null
+    : null;
+
+  const isOnNextPaymentStep = Boolean(safepayRedirectSession || inlineMethodStep);
+
+  const getLocalizedMethodLabel = (id: CheckoutUiMethod, fallback: string) => {
+    const key = `checkout.method.${id}` as TranslationKey;
+    return t(key) || fallback;
+  };
+  const getLocalizedMethodSub = (id: CheckoutUiMethod, fallback: string) => {
+    const key = `checkout.methodSub.${id}` as TranslationKey;
+    return t(key) || fallback;
+  };
+
   const headerTitle = safepayRedirectSession
     ? getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod)
-    : receipt
-      ? 'Order Confirmed'
-      : 'QismatDraw Checkout';
+    : inlineMethodStep
+      ? activeInlineMeta
+        ? getLocalizedMethodLabel(activeInlineMeta.id, activeInlineMeta.label)
+        : t('checkout.completePayment')
+      : receipt
+        ? t('checkout.orderConfirmed')
+        : t('checkout.title');
+
+  const ticketUnitLabel =
+    totalTickets === 1 ? t('checkout.ticketSingular') : t('checkout.ticketPlural');
 
   const headerSubtitle = safepayRedirectSession
-    ? 'Safepay Secure Checkout'
-    : receipt
-      ? 'Verified Receipt'
-      : `${totalTickets} ${totalTickets === 1 ? 'Ticket' : 'Tickets'} · ${formatPrice(totalPkr)}`;
+    ? t('checkout.secureCheckout')
+    : inlineMethodStep
+      ? `${totalTickets} ${ticketUnitLabel} · ${formatPrice(totalPkr)}`
+      : receipt
+        ? t('checkout.verifiedReceipt')
+        : `${totalTickets} ${ticketUnitLabel} · ${formatPrice(totalPkr)}`;
 
   const isDirectMobileWalletSession = Boolean(
     safepayRedirectSession &&
@@ -1846,6 +1882,54 @@ export function TicketPurchaseModal({
         safepayRedirectSession.order.paymentMethod === 'easypaisa' ||
         safepayRedirectSession.order.paymentMethod === 'jazzcash')
   );
+
+  const canMethodAutoLaunchOnline = (targetMethod: CheckoutUiMethod): boolean => {
+    if (manualFallback) return false;
+    const spId = mapToSafepayMethodId(targetMethod);
+    if (!spId) return false;
+    const gatewayReady =
+      !safepayConfigUnreachable &&
+      paymentSettings.showSafepay !== false &&
+      (safepayConfig === null || (safepayConfig.configured && isSafepayMethodEnabledOnMerchant(targetMethod)));
+    const nativeDirectReady =
+      isRunningInsideNativeWrapper() &&
+      safepayConfigUnreachable &&
+      paymentSettings.showSafepay !== false &&
+      (targetMethod === 'jazzcash' ||
+        targetMethod === 'easypaisa' ||
+        targetMethod === 'google_pay' ||
+        targetMethod === 'raast');
+    return gatewayReady || nativeDirectReady;
+  };
+
+  const handleSelectPaymentMethod = (targetMethod: CheckoutUiMethod) => {
+    if (submitting || submittingLockRef.current) return;
+    setMethod(targetMethod);
+    setManualFallback(false);
+    setNativeWalletCheckoutOpenedUrl('');
+    setError('');
+
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+    if (blockedItem || totalTickets < 1) return;
+
+    // Immediately show the next step in the same checkout window for every payment method
+    if (canMethodAutoLaunchOnline(targetMethod)) {
+      setInlineMethodStep(null);
+      setOpeningMethodId(targetMethod);
+      void submitCheckout(targetMethod);
+      return;
+    }
+
+    setInlineMethodStep(targetMethod);
+    window.setTimeout(() => {
+      if (scrollBodyRef.current) {
+        scrollBodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }, 20);
+  };
 
   const releaseActiveHoldIfOpen = () => {
     const activeOrder = activeSessionRef.current?.order;
@@ -1869,10 +1953,18 @@ export function TicketPurchaseModal({
       checkoutAttemptNonceRef.current += 1;
       releaseActiveHoldIfOpen();
       setSafepayRedirectSession(null);
+      setInlineMethodStep(null);
+      setOpeningMethodId(null);
       setCheckoutIframeLoaded(false);
       setCheckoutIframeSettling(false);
       setPaymentConfirmedOnServer(false);
       setCheckoutProcessing3ds(false);
+      setError('');
+      return;
+    }
+    if (inlineMethodStep) {
+      setInlineMethodStep(null);
+      setManualFallback(false);
       setError('');
       return;
     }
@@ -1904,23 +1996,21 @@ export function TicketPurchaseModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) handleCloseModal();
       }}
-      className={`fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center ${
-        safepayRedirectSession ? 'p-0 sm:p-4' : 'p-2.5 sm:p-4'
-      }`}
+      className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={isCartBundle ? 'Ticket Cart Checkout' : `Buy Tickets — ${primaryPrize.title}`}
-        className={`bg-white border border-zinc-200 w-full flex flex-col overflow-hidden shadow-2xl ${
-          safepayRedirectSession
-            ? 'h-[100dvh] sm:h-[min(90dvh,740px)] sm:max-w-[540px] rounded-none sm:rounded-2xl border-0 sm:border'
-            : 'max-w-[480px] max-h-[92dvh] rounded-2xl'
+        className={`bg-white border border-zinc-200 w-full max-w-[480px] sm:max-w-[500px] rounded-2xl flex flex-col overflow-hidden shadow-2xl ${
+          safepayRedirectSession && !isDirectMobileWalletSession
+            ? 'h-[min(86dvh,700px)]'
+            : 'max-h-[88dvh]'
         }`}
       >
         {/* Top Bar with Non-Truncating Amount Pill */}
         <div className="shrink-0 flex items-center justify-between gap-2 px-3.5 sm:px-4 min-h-14 py-2 bg-white border-b border-zinc-200/80">
-          {safepayRedirectSession ? (
+          {isOnNextPaymentStep ? (
             <button
               type="button"
               onClick={handleBackAction}
@@ -1946,9 +2036,9 @@ export function TicketPurchaseModal({
             )}
           </div>
 
-          {safepayRedirectSession && (
+          {isOnNextPaymentStep && (
             <span className="shrink-0 px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 text-xs font-extrabold text-zinc-950 font-mono-tabular whitespace-nowrap">
-              {formatPkr(safepayRedirectSession.order.amountPkr)}
+              {formatPkr(safepayRedirectSession ? safepayRedirectSession.order.amountPkr : totalPkr)}
             </span>
           )}
 
@@ -2282,8 +2372,8 @@ export function TicketPurchaseModal({
           </div>
         ) : (
           <form id="qismat-payment-form" onSubmit={handleSubmit} className="space-y-3.5">
-            {/* Compact Prize + Ticket Quantity Card */}
-            {isCartBundle ? (
+            {/* Compact Prize + Ticket Quantity Card (Step 1 only; hidden once user enters method next step) */}
+            {!inlineMethodStep && (isCartBundle ? (
               <div className="bg-white border border-zinc-200/90 rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-zinc-900 uppercase tracking-wide">
@@ -2462,7 +2552,7 @@ export function TicketPurchaseModal({
                   </div>
                 )}
               </div>
-            )}
+            ))}
 
             {!user ? (
               <div className="p-4 bg-white border border-zinc-200 rounded-2xl text-center space-y-3">
@@ -2487,11 +2577,12 @@ export function TicketPurchaseModal({
               </div>
             ) : (
               <div className="space-y-3">
-                {/* Compact Payment Method Grid */}
+                {/* Compact Payment Method Grid (Step 1) */}
+                {!inlineMethodStep && (
                 <div className="bg-white border border-zinc-200/90 rounded-2xl p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold text-zinc-900 uppercase tracking-wide">
-                      Payment Method
+                      {t('checkout.paymentMethod')}
                     </span>
                     <div className="flex items-center gap-2">
                       {isAdmin && (
@@ -2510,7 +2601,7 @@ export function TicketPurchaseModal({
                       )}
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        Auto-Verify
+                        {t('checkout.autoVerify')}
                       </span>
                     </div>
                   </div>
@@ -2571,6 +2662,7 @@ export function TicketPurchaseModal({
                     <div className="grid grid-cols-2 gap-2">
                       {visibleMethods.map((m) => {
                         const selected = method === m.id;
+                        const isOpeningThis = submitting && openingMethodId === m.id;
                         const badgeClass =
                           m.id === 'wallet'
                             ? 'bg-emerald-600 text-white'
@@ -2604,13 +2696,9 @@ export function TicketPurchaseModal({
                           <button
                             key={m.id}
                             type="button"
-                            onClick={() => {
-                              setMethod(m.id);
-                              setManualFallback(false);
-                              setNativeWalletCheckoutOpenedUrl('');
-                              setError('');
-                            }}
-                            className={`p-2.5 text-left rounded-xl transition-all cursor-pointer flex flex-col gap-1.5 touch-manipulation ${
+                            disabled={submitting}
+                            onClick={() => handleSelectPaymentMethod(m.id)}
+                            className={`p-2.5 text-left rounded-xl transition-all cursor-pointer flex flex-col gap-1.5 touch-manipulation disabled:opacity-65 ${
                               selected
                                 ? 'border-2 border-[#312ECB] bg-indigo-50/60'
                                 : 'border border-zinc-200 bg-white hover:border-zinc-300'
@@ -2622,20 +2710,24 @@ export function TicketPurchaseModal({
                               >
                                 {badgeText}
                               </span>
-                              {selected && (
+                              {isOpeningThis ? (
+                                <RefreshCw className="w-4 h-4 text-[#312ECB] animate-spin shrink-0" />
+                              ) : selected ? (
                                 <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#312ECB] text-white shrink-0">
                                   <Check className="w-2.5 h-2.5" />
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                             <div className="w-full min-w-0">
                               <div className="text-xs font-bold text-zinc-950 leading-snug break-words">
-                                {m.label}
+                                {isOpeningThis
+                                  ? `${t('checkout.opening')} ${getLocalizedMethodLabel(m.id, m.label)}`
+                                  : getLocalizedMethodLabel(m.id, m.label)}
                               </div>
                               <div className="text-[10.5px] text-zinc-500 mt-0.5 font-mono-tabular leading-tight break-words">
                                 {m.id === 'wallet'
                                   ? formatPrice(availableWalletPkr)
-                                  : m.subtitle}
+                                  : getLocalizedMethodSub(m.id, m.subtitle)}
                               </div>
                             </div>
                           </button>
@@ -2650,9 +2742,85 @@ export function TicketPurchaseModal({
                     </div>
                   )}
                 </div>
+                )}
 
                 {visibleMethods.length === 0 ? null : method === 'wallet' ? (
-                  !walletHasEnough ? (
+                  inlineMethodStep === 'wallet' ? (
+                    <div className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3.5 shadow-xs">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-600 text-white shrink-0">
+                            <Wallet className="w-5 h-5" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold text-zinc-950 leading-tight">
+                              {t('checkout.walletTitle')}
+                            </div>
+                            <div className="text-xs text-zinc-500 leading-tight mt-0.5">
+                              {t('checkout.walletSubtitle')}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-zinc-600">{t('checkout.availableWallet')}</span>
+                          <span className="font-mono-tabular font-bold text-zinc-900">
+                            {formatPrice(availableWalletPkr)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-zinc-600">
+                            {t('checkout.orderTotal')} ({totalTickets} {ticketUnitLabel})
+                          </span>
+                          <span className="font-mono-tabular font-bold text-[#312ECB]">
+                            - {formatPrice(totalPkr)}
+                          </span>
+                        </div>
+                        <div className="pt-2 border-t border-zinc-200 flex items-center justify-between">
+                          <span className="font-bold text-zinc-900">
+                            {walletHasEnough
+                              ? t('checkout.balanceAfter')
+                              : t('checkout.shortfallNeeded')}
+                          </span>
+                          <span
+                            className={`font-mono-tabular font-extrabold ${
+                              walletHasEnough ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {walletHasEnough
+                              ? formatPrice(Math.max(0, availableWalletPkr - totalPkr))
+                              : formatPrice(walletShortfallPkr)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {!walletHasEnough && (
+                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2.5">
+                          <div className="text-[11px] text-amber-900 leading-snug">
+                            Add{' '}
+                            <strong className="font-mono-tabular">
+                              {formatPrice(walletShortfallPkr)}
+                            </strong>{' '}
+                            to pay from your wallet, or tap Back to pick JazzCash / Easypaisa.
+                          </div>
+                          {onOpenWallet && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenWallet();
+                              }}
+                              className="px-3 py-1.5 bg-zinc-950 hover:bg-zinc-800 text-white text-[11px] font-bold rounded-full shrink-0 cursor-pointer"
+                            >
+                              Recharge
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : !walletHasEnough ? (
                     <div className="p-3 bg-white border border-amber-200 rounded-xl flex items-center justify-between gap-2.5">
                       <div className="text-[11px] text-amber-900 leading-snug">
                         Need{' '}
@@ -3239,7 +3407,7 @@ export function TicketPurchaseModal({
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold text-zinc-500 leading-tight">
-                  Total · {totalTickets} {totalTickets === 1 ? 'Ticket' : 'Tickets'}
+                  {t('prize.total')} · {totalTickets} {ticketUnitLabel}
                 </div>
                 <div className="text-lg font-black font-mono-tabular text-zinc-950 leading-tight truncate">
                   {formatPrice(totalPkr)}
@@ -3265,7 +3433,7 @@ export function TicketPurchaseModal({
                 {submitting ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-                    <span>{method === 'wallet' ? 'Confirming...' : 'Opening...'}</span>
+                    <span>{method === 'wallet' ? t('checkout.confirming') : t('checkout.opening')}</span>
                   </>
                 ) : (
                   <>
@@ -3276,10 +3444,12 @@ export function TicketPurchaseModal({
                     )}
                     <span>
                       {method === 'wallet'
-                        ? `Pay Wallet · ${formatPrice(totalPkr)}`
+                        ? inlineMethodStep === 'wallet'
+                          ? `${t('checkout.confirmAndPay')} · ${formatPrice(totalPkr)}`
+                          : `${t('checkout.payWallet')} · ${formatPrice(totalPkr)}`
                         : method === 'bank_transfer'
-                          ? `Submit · ${formatPkr(totalPkr)}`
-                          : `Pay Now · ${formatPkr(totalPkr)}`}
+                          ? `${t('checkout.submit')} · ${formatPkr(totalPkr)}`
+                          : `${t('checkout.payNow')} · ${formatPkr(totalPkr)}`}
                     </span>
                   </>
                 )}

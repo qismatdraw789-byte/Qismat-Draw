@@ -161,7 +161,8 @@ export type NotificationType =
   | 'password_reset'
   | 'wallet_topup_pending'
   | 'wallet_credited'
-  | 'wallet_topup_rejected';
+  | 'wallet_topup_rejected'
+  | 'app_update';
 
 export interface AppNotification {
   id: string;

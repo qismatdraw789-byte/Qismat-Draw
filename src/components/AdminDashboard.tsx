@@ -78,10 +78,16 @@ import {
   saveMaintenanceSettings,
   savePaymentSettings,
   seedStarterCatalogIfEmpty,
+  sendAppUpdateNotificationToUsers,
   sendCustomBroadcastNotification,
   setPrizeDisabledByAdmin,
   updateDrawClaimStatus,
 } from '../lib/drawService';
+import {
+  INSTALLED_MOBILE_APP_VERSION,
+  compareSemver,
+  normalizeAppVersion,
+} from '../lib/mobileAppConfig';
 import {
   copyTextToClipboard,
   downloadCsvReport,
@@ -434,6 +440,8 @@ export function AdminDashboard({
   const [notifTitle, setNotifTitle] = useState('');
   const [notifMsg, setNotifMsg] = useState('');
   const [notifPrizeId, setNotifPrizeId] = useState('');
+  const [notifType, setNotifType] = useState<'draw_live' | 'app_update'>('draw_live');
+  const [notifyUsersOnUpdateSave, setNotifyUsersOnUpdateSave] = useState(true);
 
   const pendingPayments = payments.filter((p) => p.status === 'pending');
   const paidPayments = payments.filter((p) => p.status === 'paid' || p.status === 'verified');
@@ -1257,14 +1265,18 @@ export function AdminDashboard({
         targetUserIds,
         notifTitle.trim(),
         notifMsg.trim(),
-        'draw_live',
-        notifPrizeId,
+        notifType,
+        notifType === 'app_update' ? 'app_update' : notifPrizeId,
         admin.uid,
         admin.email
       );
       setNotifTitle('');
       setNotifMsg('');
-      setFeedback(`Sent announcement to ${targetUserIds.length} recipient(s).`);
+      setFeedback(
+        notifType === 'app_update'
+          ? `Sent app update notification to ${targetUserIds.length} user(s).`
+          : `Sent announcement to ${targetUserIds.length} recipient(s).`
+      );
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Unable to send announcement.');
     } finally {
@@ -1299,10 +1311,69 @@ export function AdminDashboard({
     setBusyId('gateways');
     setFeedback('');
     try {
+      const prevVersion =
+        normalizeAppVersion(paymentSettings.androidLatestVersion) || INSTALLED_MOBILE_APP_VERSION;
+      const nextVersion = normalizeAppVersion(gwForm.androidLatestVersion);
       await savePaymentSettings(gwForm, admin.uid, admin.email);
-      setFeedback('Payment receiving account details and visibility saved.');
+
+      let notifiedCount = 0;
+      const versionBumped = Boolean(nextVersion && compareSemver(nextVersion, prevVersion) > 0);
+      if (versionBumped && notifyUsersOnUpdateSave && customers.length > 0) {
+        try {
+          notifiedCount = await sendAppUpdateNotificationToUsers({
+            userIds: customers.map((c) => c.uid),
+            latestVersion: nextVersion,
+            releaseNotes: gwForm.androidUpdateNotes,
+            forceUpdate: Boolean(gwForm.forceAndroidUpdate),
+            adminUid: admin.uid,
+            adminEmail: admin.email,
+          });
+        } catch {
+          // Non-blocking: settings are still saved and in-app update prompt remains active
+        }
+      }
+
+      setFeedback(
+        notifiedCount > 0
+          ? `Settings saved & app update v${nextVersion} notification sent to ${notifiedCount} user(s).`
+          : 'Payment receiving account details and app update settings saved.'
+      );
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Unable to save payment account settings.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSendAppUpdateNotification = async () => {
+    const version = normalizeAppVersion(gwForm.androidLatestVersion);
+    if (!version) {
+      setFeedback(
+        'Enter a Latest Android Version (for example 1.0.6) above before sending an update notification.'
+      );
+      return;
+    }
+    if (customers.length === 0) {
+      setFeedback('No registered users found to notify yet.');
+      return;
+    }
+    setBusyId('notify_app_update');
+    setFeedback('');
+    try {
+      await savePaymentSettings(gwForm, admin.uid, admin.email);
+      const count = await sendAppUpdateNotificationToUsers({
+        userIds: customers.map((c) => c.uid),
+        latestVersion: version,
+        releaseNotes: gwForm.androidUpdateNotes,
+        forceUpdate: Boolean(gwForm.forceAndroidUpdate),
+        adminUid: admin.uid,
+        adminEmail: admin.email,
+      });
+      setFeedback(`App update notification (v${version}) sent to ${count} registered user(s).`);
+    } catch (err) {
+      setFeedback(
+        err instanceof Error ? err.message : 'Unable to send app update notification.'
+      );
     } finally {
       setBusyId('');
     }
@@ -4341,6 +4412,21 @@ export function AdminDashboard({
               Send draw schedule updates or live draw announcements directly to participants.
             </p>
             <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Notification Type
+              </label>
+              <select
+                value={notifType}
+                onChange={(e) =>
+                  setNotifType(e.target.value === 'app_update' ? 'app_update' : 'draw_live')
+                }
+                className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg bg-white"
+              >
+                <option value="draw_live">Live Draw / General Announcement</option>
+                <option value="app_update">New App Version Update Notification</option>
+              </select>
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Audience</label>
               <select
                 value={notifPrizeId}
@@ -5085,15 +5171,39 @@ export function AdminDashboard({
                 <strong>Require immediate update</strong> (hides &ldquo;Remind Me Later&rdquo; until the user updates)
               </span>
             </label>
+            <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyUsersOnUpdateSave}
+                onChange={(e) => setNotifyUsersOnUpdateSave(e.target.checked)}
+                className="rounded border-zinc-300 text-[#312ECB]"
+              />
+              <span>
+                <strong>Automatically send update notification</strong> to all registered users when saving a newer version
+              </span>
+            </label>
           </div>
 
-          <button
-            type="submit"
-            disabled={busyId === 'gateways'}
-            className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
-          >
-            {busyId === 'gateways' ? 'Saving...' : 'Save Settings & App Update Config'}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={busyId === 'gateways' || busyId === 'notify_app_update'}
+              className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+            >
+              {busyId === 'gateways' ? 'Saving...' : 'Save Settings & App Update Config'}
+            </button>
+            <button
+              type="button"
+              disabled={busyId === 'gateways' || busyId === 'notify_app_update'}
+              onClick={() => void handleSendAppUpdateNotification()}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {busyId === 'notify_app_update'
+                ? 'Sending Update Alert...'
+                : `Send Update Notification to All Users (${customers.length})`}
+            </button>
+          </div>
         </form>
       )}
 

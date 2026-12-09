@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Minus, Plus, Share2, ShoppingBag, Ticket as TicketIcon, Trophy } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 import {
   computeNextCalendarDayDrawIso,
   formatPkr,
@@ -28,6 +29,7 @@ export function PrizeCard({
   onInspectDraw,
   onSharePrize,
 }: PrizeCardProps) {
+  const { isUrdu, t, translateCategory } = useLanguage();
 
   const isCompleted = prize.status === 'completed' || prize.drawStatus === 'completed';
   const isActuallySoldOut =
@@ -77,11 +79,11 @@ export function PrizeCard({
   const drawDateText =
     isCompleted
       ? winnerDraw
-        ? `Announced: ${formatPktDateTime(winnerDraw.executedAt)}`
-        : 'Draw Completed'
+        ? `${t('prize.announced')}: ${formatPktDateTime(winnerDraw.executedAt)}`
+        : t('prize.drawCompleted')
       : prize.drawScheduledAt
-        ? `Draw Date: ${formatPktDateTime(prize.drawScheduledAt)}`
-        : 'Draw Date: Next Calendar Day on 100% Sellout';
+        ? `${t('prize.drawDate')}: ${formatPktDateTime(prize.drawScheduledAt)}`
+        : `${t('prize.drawDate')}: ${t('prize.nextCalendarDay')}`;
 
   return (
     <article className="bg-white border border-zinc-200/90 rounded-3xl shadow-xs overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5">
@@ -90,7 +92,7 @@ export function PrizeCard({
         <div className="bg-zinc-900 text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide">
           <span className="inline-flex items-center gap-1.5">
             <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>WINNER ANNOUNCED</span>
+            <span>{t('prize.winnerAnnounced')}</span>
           </span>
           <span className="font-mono-tabular text-amber-300 truncate">
             {winnerDraw
@@ -100,7 +102,7 @@ export function PrizeCard({
         </div>
       ) : isActuallySoldOut ? (
         <div className="bg-[#F43F5E] text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide">
-          <span>SOLD OUT · DRAW COUNTDOWN</span>
+          <span>{t('prize.soldOutCountdown')}</span>
           <span className="font-mono-tabular">
             <CountdownTimer targetIso={soldCountdownIso} compact />
           </span>
@@ -143,7 +145,7 @@ export function PrizeCard({
                 {prize.soldTickets.toLocaleString('en-PK')}
               </span>
               <span className="text-[9px] font-bold tracking-wider uppercase text-zinc-500 mt-0.5">
-                SOLD
+                {t('prize.sold')}
               </span>
             </div>
             <div className="w-px h-7 bg-zinc-200 shrink-0" />
@@ -152,7 +154,7 @@ export function PrizeCard({
                 {remainingTickets.toLocaleString('en-PK')}
               </span>
               <span className="text-[9px] font-bold tracking-wider uppercase text-zinc-500 mt-0.5">
-                AVAILABLE
+                {t('prize.available')}
               </span>
             </div>
           </div>
@@ -160,10 +162,11 @@ export function PrizeCard({
 
         <div className="text-right text-[11px] leading-tight text-zinc-500 font-mono-tabular min-w-0">
           <div className="font-bold text-zinc-800">
-            Out of {prize.totalTickets.toLocaleString('en-PK')}
+            {t('prize.outOf')} {prize.totalTickets.toLocaleString('en-PK')}
           </div>
           <div className="mt-0.5">
-            Max {prize.maxTicketsPerUser}/user
+            {t('prize.max')} {prize.maxTicketsPerUser}
+            {t('prize.perUser')}
           </div>
         </div>
       </div>
@@ -181,7 +184,7 @@ export function PrizeCard({
         >
           {/* Subtle Category Marker Top-Left */}
           <div className="absolute top-3 left-3 z-10 bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-md text-[11px] font-semibold text-zinc-800 border border-zinc-200/70">
-            {prize.category}
+            {translateCategory(prize.category)}
           </div>
 
           {onSharePrize && (
@@ -205,11 +208,11 @@ export function PrizeCard({
           {prize.status === 'completed' ? (
             <div className="bg-emerald-700 text-white font-display font-extrabold text-xs tracking-wider px-6 py-1.5 rounded-full shadow-md inline-flex items-center gap-1.5">
               <Trophy className="w-3.5 h-3.5 text-amber-300" />
-              <span>WINNER</span>
+              <span>{t('prize.winner')}</span>
             </div>
           ) : (
             <div className="bg-[#F43F5E] text-white font-display font-extrabold text-sm tracking-wider px-7 py-1.5 rounded-full shadow-md">
-              WIN
+              {t('prize.win')}
             </div>
           )}
         </div>
@@ -232,9 +235,9 @@ export function PrizeCard({
             <>
               <div className="bg-zinc-50 border border-zinc-200/90 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
                 <div>
-                  <div className="text-[11px] font-bold text-zinc-700">Tickets to Buy</div>
+                  <div className="text-[11px] font-bold text-zinc-700">{t('prize.ticketsToBuy')}</div>
                   <div className="text-[11px] font-mono-tabular text-zinc-500">
-                    {formatMoney(prize.ticketPricePkr)} each · Total{' '}
+                    {formatMoney(prize.ticketPricePkr)} {t('prize.each')} · {t('prize.total')}{' '}
                     <strong className="text-[#312ECB]">
                       {formatMoney(selectedQty * prize.ticketPricePkr)}
                     </strong>
@@ -289,8 +292,9 @@ export function PrizeCard({
                   className="flex-1 min-h-[48px] px-4 py-3 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.99] text-white text-xs sm:text-sm font-extrabold tracking-wide rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-sm"
                 >
                   <TicketIcon className="w-4 h-4 shrink-0" />
-                  BUY {selectedQty} TICKET{selectedQty === 1 ? '' : 'S'} ·{' '}
-                  {formatMoney(selectedQty * prize.ticketPricePkr)}
+                  {isUrdu
+                    ? `${selectedQty} ${selectedQty === 1 ? t('prize.ticket') : t('prize.tickets')} ${t('prize.buy')} · ${formatMoney(selectedQty * prize.ticketPricePkr)}`
+                    : `${t('prize.buy')} ${selectedQty} ${selectedQty === 1 ? t('prize.ticket') : t('prize.tickets')} · ${formatMoney(selectedQty * prize.ticketPricePkr)}`}
                 </button>
                 <button
                   type="button"
@@ -309,16 +313,16 @@ export function PrizeCard({
                 <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-left space-y-1.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800">
                     <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                    <span>Official Prize Winner</span>
+                    <span>{t('prize.officialWinner')}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-zinc-600 font-medium">Winner Name</span>
+                    <span className="text-zinc-600 font-medium">{t('prize.winnerName')}</span>
                     <span className="font-bold text-zinc-900 truncate">
                       {winnerDraw.winnerDisplayName}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-zinc-600 font-medium">Ticket No.</span>
+                    <span className="text-zinc-600 font-medium">{t('prize.ticketNo')}</span>
                     <span className="font-mono-tabular font-extrabold text-emerald-800 truncate">
                       {winnerDraw.winningTicketNumber}
                     </span>
@@ -331,9 +335,7 @@ export function PrizeCard({
                 onClick={() => onInspectDraw(prize)}
                 className="w-full min-h-[48px] px-5 py-3 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-bold tracking-wide rounded-full transition-colors cursor-pointer whitespace-nowrap"
               >
-                {isCompleted
-                  ? 'WINNER ANNOUNCED · VIEW RESULT'
-                  : 'ALL TICKETS SOLD · VIEW NEXT-DAY DRAW'}
+                {isCompleted ? t('prize.viewResult') : t('prize.viewNextDayDraw')}
               </button>
             </div>
           )}
@@ -342,7 +344,9 @@ export function PrizeCard({
           <div className="text-[11px] text-zinc-500 leading-relaxed">
             <span>{drawDateText}</span>
             <span aria-hidden="true"> · </span>
-            <span className="font-mono-tabular">Campaign ID: {prize.code}</span>
+            <span className="font-mono-tabular">
+              {t('prize.campaignId')}: {prize.code}
+            </span>
           </div>
         </div>
       </div>

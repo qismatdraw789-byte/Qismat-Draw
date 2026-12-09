@@ -4934,6 +4934,50 @@ export async function sendCustomBroadcastNotification(
   }
 }
 
+export async function sendAppUpdateNotificationToUsers(params: {
+  userIds: string[];
+  latestVersion: string;
+  releaseNotes?: string;
+  forceUpdate?: boolean;
+  adminUid: string;
+  adminEmail: string;
+}): Promise<number> {
+  const cleanVersion = (params.latestVersion || '')
+    .trim()
+    .replace(/^v/i, '')
+    .slice(0, 24);
+  if (!/^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleanVersion)) {
+    throw new Error('Please enter a valid version number (for example 1.0.6) before notifying users.');
+  }
+  const uniqueUserIds = Array.from(new Set(params.userIds.filter(Boolean)));
+  if (uniqueUserIds.length === 0) {
+    return 0;
+  }
+  const notes = (params.releaseNotes || '').trim();
+  const title = (
+    params.forceUpdate
+      ? `Important App Update Required (v${cleanVersion})`
+      : `New QismatDraw App Version v${cleanVersion} Available`
+  ).slice(0, 140);
+  const message = (
+    notes
+      ? `Version ${cleanVersion} is now ready to install. ${notes} Tap "Update Application" to install the latest version.`
+      : `Version ${cleanVersion} of the QismatDraw mobile app is now available with the latest improvements. Tap "Update Application" to install.`
+  ).slice(0, 500);
+  const prizeRefTag = `app_update_${cleanVersion.replace(/\./g, '_')}`.slice(0, 128);
+
+  await sendCustomBroadcastNotification(
+    uniqueUserIds,
+    title,
+    message,
+    'app_update',
+    prizeRefTag,
+    params.adminUid,
+    params.adminEmail
+  );
+  return uniqueUserIds.length;
+}
+
 export async function seedStarterCatalogIfEmpty(adminUid: string, adminEmail: string): Promise<boolean> {
   try {
     const prizesSnap = await getDocs(collection(db, 'prizes'));

@@ -9,6 +9,11 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
+  html[lang="ur"] {
+    --font-display: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'Noto Sans Arabic', 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
   html, body {
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;

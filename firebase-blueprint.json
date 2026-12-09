@@ -208,7 +208,7 @@
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "maxLength": 140 },
         "message": { "type": "string", "maxLength": 500 },
-        "type": { "type": "string", "enum": ["ticket_pending", "ticket_confirmed", "payment_rejected", "prize_sold_out", "draw_scheduled", "draw_live", "winner_announced", "claim_update", "referral_reward", "password_reset", "wallet_topup_pending", "wallet_credited", "wallet_topup_rejected"] },
+        "type": { "type": "string", "enum": ["ticket_pending", "ticket_confirmed", "payment_rejected", "prize_sold_out", "draw_scheduled", "draw_live", "winner_announced", "claim_update", "referral_reward", "password_reset", "wallet_topup_pending", "wallet_credited", "wallet_topup_rejected", "app_update"] },
         "prizeId": { "type": "string", "maxLength": 128 },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },

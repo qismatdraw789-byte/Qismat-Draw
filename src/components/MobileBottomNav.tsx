@@ -1,4 +1,5 @@
 import { Home, ShoppingBag, Ticket, Trophy, Wallet } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 import type { AppView } from './TopNav';
 
 interface MobileBottomNavProps {
@@ -12,12 +13,13 @@ export function MobileBottomNav({
   cartCount,
   onNavigate,
 }: MobileBottomNavProps) {
+  const { t } = useLanguage();
   const tabs: Array<{ id: AppView; label: string; icon: typeof Home; badge?: number }> = [
-    { id: 'home', label: 'Home', icon: Home },
-    { id: 'live-draws', label: 'Draws', icon: Trophy },
-    { id: 'dashboard', label: 'Entries', icon: Ticket },
-    { id: 'winners', label: 'Winners', icon: Wallet },
-    { id: 'cart', label: 'Cart', icon: ShoppingBag, badge: cartCount },
+    { id: 'home', label: t('nav.home'), icon: Home },
+    { id: 'live-draws', label: t('nav.draws'), icon: Trophy },
+    { id: 'dashboard', label: t('nav.entries'), icon: Ticket },
+    { id: 'winners', label: t('nav.winners'), icon: Wallet },
+    { id: 'cart', label: t('nav.cart'), icon: ShoppingBag, badge: cartCount },
   ];
 
   return (

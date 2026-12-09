@@ -8,6 +8,7 @@ import {
   indexedDBLocalPersistence,
   initializeAuth,
   inMemoryPersistence,
+  setPersistence,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
@@ -40,6 +41,23 @@ export const auth = (() => {
     return getAuth(app);
   }
 })();
+
+export async function applyAuthPersistence(rememberMe: boolean): Promise<void> {
+  try {
+    if (rememberMe) {
+      try {
+        await setPersistence(auth, indexedDBLocalPersistence);
+      } catch {
+        await setPersistence(auth, browserLocalPersistence);
+      }
+    } else {
+      await setPersistence(auth, browserSessionPersistence);
+    }
+  } catch {
+    // Ignore storage persistence errors in restricted webviews/private browsing
+  }
+}
+
 export const functions = getFunctions(
   app,
   import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1'

@@ -1,0 +1,434 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+
+export type AppLanguage = 'en' | 'ur';
+
+const STORAGE_KEY = 'qismatdraw_lang';
+
+const TRANSLATIONS = {
+  en: {
+    // Navigation & Drawer
+    'nav.win': 'Win',
+    'nav.draws': 'Draws',
+    'nav.winners': 'Winners',
+    'nav.entries': 'Entries',
+    'nav.rules': 'Rules',
+    'nav.admin': 'Admin',
+    'nav.cart': 'Cart',
+    'nav.home': 'Home',
+    'nav.wallet': 'Wallet',
+    'nav.myWallet': 'My Wallet',
+    'nav.profile': 'Profile',
+    'nav.language': 'Language',
+    'nav.rulesLegal': 'Rules & Legal',
+    'nav.supportFaq': 'Support & FAQ',
+    'nav.about': 'About',
+    'nav.signIn': 'Sign In',
+    'nav.login': 'Login',
+    'nav.register': 'Register',
+    'nav.signOut': 'Sign Out',
+    'nav.update': 'Update',
+
+    // Home Campaigns
+    'home.activeCampaigns': 'Active Campaigns',
+    'home.ticketsStartingFrom': 'Tickets starting from',
+    'home.drawAutoAnnounced':
+      'When all tickets for a campaign finish, the draw is automatically announced for the next calendar day.',
+    'home.catalogSlow':
+      'Campaign feed is taking longer than expected to load on this connection.',
+    'home.retryConnection': 'Retry Connection',
+    'home.category.All': 'All',
+    'home.category.Cash': 'Cash',
+    'home.category.Cash Prize': 'Cash Prize',
+    'home.category.Electronics': 'Electronics',
+    'home.category.Vehicles': 'Vehicles',
+    'home.category.Gold': 'Gold',
+    'home.category.Lifestyle': 'Lifestyle',
+
+    // Prize Card
+    'prize.sold': 'SOLD',
+    'prize.available': 'AVAILABLE',
+    'prize.outOf': 'Out of',
+    'prize.max': 'Max',
+    'prize.perUser': '/user',
+    'prize.win': 'WIN',
+    'prize.winner': 'WINNER',
+    'prize.winnerAnnounced': 'WINNER ANNOUNCED',
+    'prize.soldOutCountdown': 'SOLD OUT · DRAW COUNTDOWN',
+    'prize.ticketsToBuy': 'Tickets to Buy',
+    'prize.each': 'each',
+    'prize.total': 'Total',
+    'prize.buy': 'BUY',
+    'prize.ticket': 'TICKET',
+    'prize.tickets': 'TICKETS',
+    'prize.officialWinner': 'Official Prize Winner',
+    'prize.winnerName': 'Winner Name',
+    'prize.ticketNo': 'Ticket No.',
+    'prize.viewResult': 'WINNER ANNOUNCED · VIEW RESULT',
+    'prize.viewNextDayDraw': 'ALL TICKETS SOLD · VIEW NEXT-DAY DRAW',
+    'prize.announced': 'Announced',
+    'prize.drawCompleted': 'Draw Completed',
+    'prize.drawDate': 'Draw Date',
+    'prize.nextCalendarDay': 'Next Calendar Day on 100% Sellout',
+    'prize.campaignId': 'Campaign ID',
+
+    // About Modal
+    'about.badge': 'About Application',
+    'about.title': 'QismatDraw Mobile App',
+    'about.installedVersion': 'Installed App Version',
+    'about.latestRelease': 'Latest Release',
+    'about.checking': 'Checking...',
+    'about.new': 'NEW',
+    'about.upToDate': 'Up to date',
+    'about.platform': 'Platform',
+    'about.androidNative': 'Android Native App',
+    'about.mobileWebApk': 'Mobile Web / Android APK',
+    'about.newVersionAvailable': 'New Version Available',
+    'about.updateAppNow': 'Update App Now',
+    'about.downloadingApk': 'Downloading Verified APK...',
+    'about.downloadingCurrent': 'Downloading Current Version...',
+    'about.downloadCurrentVersion': 'Download Current Version',
+    'about.updateSafeNote':
+      'Tap once to automatically start downloading the APK update. Your account, tickets, and wallet balance stay safe.',
+    'about.appUpToDateTitle': 'Your QismatDraw app is up to date',
+    'about.runningVersion': 'Running version',
+    'about.verifiedJustNow': 'Verified just now',
+    'about.checkForUpdates': 'Check for Updates',
+    'about.support': 'Support',
+    'about.openDownloadNewTab': 'Open Download Page in New Tab',
+
+    // Checkout Modal
+    'checkout.title': 'QismatDraw Checkout',
+    'checkout.orderConfirmed': 'Order Confirmed',
+    'checkout.completePayment': 'Complete Payment',
+    'checkout.verifiedReceipt': 'Verified Receipt',
+    'checkout.secureCheckout': 'Safepay Secure Checkout',
+    'checkout.paymentMethod': 'Payment Method',
+    'checkout.autoVerify': 'Auto-Verify',
+    'checkout.ticketSingular': 'Ticket',
+    'checkout.ticketPlural': 'Tickets',
+    'checkout.walletTitle': 'QismatDraw Wallet Balance',
+    'checkout.walletSubtitle': 'Instant ticket confirmation · Zero fees',
+    'checkout.availableWallet': 'Available Wallet Balance',
+    'checkout.orderTotal': 'Order Total',
+    'checkout.balanceAfter': 'Balance After Payment',
+    'checkout.shortfallNeeded': 'Shortfall Needed',
+    'checkout.confirmAndPay': 'Confirm & Pay',
+    'checkout.payWallet': 'Pay Wallet',
+    'checkout.payNow': 'Pay Now',
+    'checkout.submit': 'Submit',
+    'checkout.confirming': 'Confirming...',
+    'checkout.opening': 'Opening...',
+    'checkout.payWithWallet': 'Pay with Wallet Balance',
+    'checkout.switchManual': 'Switch to Manual Transfer',
+    'checkout.method.card': 'Card Payment',
+    'checkout.method.google_pay': 'Google Pay',
+    'checkout.method.jazzcash': 'JazzCash',
+    'checkout.method.easypaisa': 'Easypaisa',
+    'checkout.method.raast': 'Raast',
+    'checkout.method.wallet': 'Wallet Balance',
+    'checkout.method.bank_transfer': 'Bank Transfer',
+    'checkout.methodSub.card': 'Visa · Mastercard',
+    'checkout.methodSub.google_pay': 'Fast Digital Pay',
+    'checkout.methodSub.jazzcash': 'Mobile Wallet',
+    'checkout.methodSub.easypaisa': 'Mobile Wallet',
+    'checkout.methodSub.raast': 'Instant SBP Pay',
+    'checkout.methodSub.wallet': 'QismatDraw PKR',
+    'checkout.methodSub.bank_transfer': 'Pakistani Bank IBFT',
+
+    // Dashboard & Profile
+    'dash.participantAccount': 'Participant Account',
+    'dash.welcome': 'Welcome',
+    'dash.entries': 'Entries',
+    'dash.wallet': 'Wallet',
+    'dash.payments': 'Payments',
+    'dash.upcomingDraws': 'Upcoming Draws',
+    'dash.winnings': 'Winnings',
+    'dash.alerts': 'Alerts',
+    'dash.profile': 'Profile',
+    'dash.walletBalance': 'Wallet Balance',
+    'dash.confirmedTickets': 'Confirmed Tickets',
+    'dash.personalProfile': 'Personal Profile & Delivery Information',
+    'dash.fullName': 'Full Name',
+    'dash.callingNumber': 'Calling Number — All Countries (For Winner Calls)',
+    'dash.city': 'City',
+    'dash.verifiedEmail': 'Verified Email',
+    'dash.accountLoginMethod': 'Account Login Method',
+    'dash.deliveryAddress': 'Prize Delivery Address',
+    'dash.saveProfile': 'Save Profile',
+    'dash.saving': 'Saving...',
+
+    // Auth
+    'auth.rememberMe': 'Remember me',
+
+    // Footer
+    'footer.pricesIn': 'Prices in',
+    'footer.globalCards': 'Global Card Payments Accepted',
+    'footer.rulesRefund': 'Rules & Refund Policy',
+    'footer.mobileAppDownload': 'Mobile App Download',
+    'footer.customerSupport': 'Customer Support:',
+  },
+  ur: {
+    // Navigation & Drawer
+    'nav.win': 'جیتیں',
+    'nav.draws': 'قرعہ اندازی',
+    'nav.winners': 'فاتحین',
+    'nav.entries': 'ٹکٹس',
+    'nav.rules': 'قوانین',
+    'nav.admin': 'ایڈمن',
+    'nav.cart': 'کارٹ',
+    'nav.home': 'ہوم',
+    'nav.wallet': 'والٹ',
+    'nav.myWallet': 'میرا والٹ',
+    'nav.profile': 'پروفائل',
+    'nav.language': 'زبان',
+    'nav.rulesLegal': 'قوانین اور شرائط',
+    'nav.supportFaq': 'مدد اور سوالات',
+    'nav.about': 'ایپ کے بارے میں',
+    'nav.signIn': 'لاگ ان',
+    'nav.login': 'لاگ ان',
+    'nav.register': 'رجسٹر',
+    'nav.signOut': 'لاگ آؤٹ',
+    'nav.update': 'اپ ڈیٹ',
+
+    // Home Campaigns
+    'home.activeCampaigns': 'جاری مہمات',
+    'home.ticketsStartingFrom': 'ٹکٹس کی شروعات',
+    'home.drawAutoAnnounced':
+      'جب کسی مہم کے تمام ٹکٹس فروخت ہو جائیں تو قرعہ اندازی خودکار طور پر اگلے دن مقرر ہو جاتی ہے۔',
+    'home.catalogSlow':
+      'اس کنکشن پر مہمات لوڈ ہونے میں معمول سے زیادہ وقت لگ رہا ہے۔',
+    'home.retryConnection': 'دوبارہ کوشش کریں',
+    'home.category.All': 'سب',
+    'home.category.Cash': 'نقد انعام',
+    'home.category.Cash Prize': 'نقد انعام',
+    'home.category.Electronics': 'الیکٹرانکس',
+    'home.category.Vehicles': 'گاڑیاں',
+    'home.category.Gold': 'سونا',
+    'home.category.Lifestyle': 'لائف اسٹائل',
+
+    // Prize Card
+    'prize.sold': 'فروخت',
+    'prize.available': 'دستیاب',
+    'prize.outOf': 'کل',
+    'prize.max': 'حد',
+    'prize.perUser': '/صارف',
+    'prize.win': 'جیتیں',
+    'prize.winner': 'فاتح',
+    'prize.winnerAnnounced': 'فاتح کا اعلان ہو گیا',
+    'prize.soldOutCountdown': 'ٹکٹس ختم · قرعہ اندازی کاؤنٹ ڈاؤن',
+    'prize.ticketsToBuy': 'ٹکٹ خریدیں',
+    'prize.each': 'فی ٹکٹ',
+    'prize.total': 'کل',
+    'prize.buy': 'خریدیں',
+    'prize.ticket': 'ٹکٹ',
+    'prize.tickets': 'ٹکٹس',
+    'prize.officialWinner': 'آفیشل انعام فاتح',
+    'prize.winnerName': 'فاتح کا نام',
+    'prize.ticketNo': 'ٹکٹ نمبر',
+    'prize.viewResult': 'فاتح کا اعلان · نتیجہ دیکھیں',
+    'prize.viewNextDayDraw': 'تمام ٹکٹس فروخت · قرعہ اندازی دیکھیں',
+    'prize.announced': 'اعلان',
+    'prize.drawCompleted': 'قرعہ اندازی مکمل',
+    'prize.drawDate': 'قرعہ اندازی کی تاریخ',
+    'prize.nextCalendarDay': '100% فروخت پر اگلے دن',
+    'prize.campaignId': 'مہم آئی ڈی',
+
+    // About Modal
+    'about.badge': 'ایپلی کیشن کی تفصیل',
+    'about.title': 'قسمت ڈرا موبائل ایپ',
+    'about.installedVersion': 'انسٹال شدہ ورژن',
+    'about.latestRelease': 'تازہ ترین ورژن',
+    'about.checking': 'چیک ہو رہا ہے...',
+    'about.new': 'نیا',
+    'about.upToDate': 'اپ ٹو ڈیٹ',
+    'about.platform': 'پلیٹ فارم',
+    'about.androidNative': 'اینڈرائیڈ ایپ',
+    'about.mobileWebApk': 'موبائل ویب / اینڈرائیڈ APK',
+    'about.newVersionAvailable': 'نیا ورژن دستیاب ہے',
+    'about.updateAppNow': 'ابھی اپ ڈیٹ کریں',
+    'about.downloadingApk': 'APK ڈاؤن لوڈ ہو رہی ہے...',
+    'about.downloadingCurrent': 'موجودہ ورژن ڈاؤن لوڈ ہو رہا ہے...',
+    'about.downloadCurrentVersion': 'موجودہ ورژن ڈاؤن لوڈ کریں',
+    'about.updateSafeNote':
+      'APK اپ ڈیٹ خودکار طور پر ڈاؤن لوڈ کرنے کے لیے ایک بار ٹیپ کریں۔ آپ کا اکاؤنٹ، ٹکٹس اور والٹ بیلنس محفوظ رہیں گے۔',
+    'about.appUpToDateTitle': 'آپ کی قسمت ڈرا ایپ اپ ٹو ڈیٹ ہے',
+    'about.runningVersion': 'موجودہ ورژن',
+    'about.verifiedJustNow': 'ابھی تصدیق ہوئی',
+    'about.checkForUpdates': 'اپ ڈیٹ چیک کریں',
+    'about.support': 'مدد',
+    'about.openDownloadNewTab': 'نئے ٹیب میں ڈاؤن لوڈ پیج کھولیں',
+
+    // Checkout Modal
+    'checkout.title': 'قسمت ڈرا چیک آؤٹ',
+    'checkout.orderConfirmed': 'آرڈر کی تصدیق ہو گئی',
+    'checkout.completePayment': 'ادائیگی مکمل کریں',
+    'checkout.verifiedReceipt': 'تصدیق شدہ رسید',
+    'checkout.secureCheckout': 'سیف پے محفوظ چیک آؤٹ',
+    'checkout.paymentMethod': 'ادائیگی کا طریقہ',
+    'checkout.autoVerify': 'خودکار تصدیق',
+    'checkout.ticketSingular': 'ٹکٹ',
+    'checkout.ticketPlural': 'ٹکٹس',
+    'checkout.walletTitle': 'قسمت ڈرا والٹ بیلنس',
+    'checkout.walletSubtitle': 'فوری ٹکٹ کی تصدیق · کوئی فیس نہیں',
+    'checkout.availableWallet': 'دستیاب والٹ بیلنس',
+    'checkout.orderTotal': 'کل رقم',
+    'checkout.balanceAfter': 'ادائیگی کے بعد بیلنس',
+    'checkout.shortfallNeeded': 'مزید درکار رقم',
+    'checkout.confirmAndPay': 'تصدیق اور ادائیگی',
+    'checkout.payWallet': 'والٹ سے ادائیگی',
+    'checkout.payNow': 'ابھی ادائیگی کریں',
+    'checkout.submit': 'جمع کروائیں',
+    'checkout.confirming': 'تصدیق ہو رہی ہے...',
+    'checkout.opening': 'کھل رہا ہے...',
+    'checkout.payWithWallet': 'والٹ بیلنس سے ادائیگی کریں',
+    'checkout.switchManual': 'مینوئل ٹرانسفر پر جائیں',
+    'checkout.method.card': 'کارڈ ادائیگی',
+    'checkout.method.google_pay': 'گوگل پے',
+    'checkout.method.jazzcash': 'جیز کیش',
+    'checkout.method.easypaisa': 'ایزی پیسہ',
+    'checkout.method.raast': 'راست',
+    'checkout.method.wallet': 'والٹ بیلنس',
+    'checkout.method.bank_transfer': 'بینک ٹرانسفر',
+    'checkout.methodSub.card': 'ویزا · ماسٹر کارڈ',
+    'checkout.methodSub.google_pay': 'تیز ڈیجیٹل ادائیگی',
+    'checkout.methodSub.jazzcash': 'موبائل والٹ',
+    'checkout.methodSub.easypaisa': 'موبائل والٹ',
+    'checkout.methodSub.raast': 'فوری SBP ادائیگی',
+    'checkout.methodSub.wallet': 'قسمت ڈرا PKR',
+    'checkout.methodSub.bank_transfer': 'پاکستانی بینک IBFT',
+
+    // Dashboard & Profile
+    'dash.participantAccount': 'صارف اکاؤنٹ',
+    'dash.welcome': 'خوش آمدید',
+    'dash.entries': 'ٹکٹس',
+    'dash.wallet': 'والٹ',
+    'dash.payments': 'ادائیگیاں',
+    'dash.upcomingDraws': 'آنے والی قرعہ اندازی',
+    'dash.winnings': 'انعامات',
+    'dash.alerts': 'اطلاعات',
+    'dash.profile': 'پروفائل',
+    'dash.walletBalance': 'والٹ بیلنس',
+    'dash.confirmedTickets': 'تصدیق شدہ ٹکٹس',
+    'dash.personalProfile': 'ذاتی پروفائل اور ڈیلیوری معلومات',
+    'dash.fullName': 'پورا نام',
+    'dash.callingNumber': 'کالنگ نمبر — تمام ممالک (فاتح کال کے لیے)',
+    'dash.city': 'شہر',
+    'dash.verifiedEmail': 'تصدیق شدہ ای میل',
+    'dash.accountLoginMethod': 'لاگ ان کا طریقہ',
+    'dash.deliveryAddress': 'انعام کی ڈیلیوری کا پتہ',
+    'dash.saveProfile': 'پروفائل محفوظ کریں',
+    'dash.saving': 'محفوظ ہو رہا ہے...',
+
+    // Auth
+    'auth.rememberMe': 'مجھے یاد رکھیں',
+
+    // Footer
+    'footer.pricesIn': 'قیمتیں',
+    'footer.globalCards': 'عالمی کارڈ ادائیگیاں قبول ہیں',
+    'footer.rulesRefund': 'قوانین اور ریفنڈ پالیسی',
+    'footer.mobileAppDownload': 'موبائل ایپ ڈاؤن لوڈ',
+    'footer.customerSupport': 'کسٹمر سپورٹ:',
+  },
+} as const;
+
+export type TranslationKey = keyof typeof TRANSLATIONS.en;
+
+interface LanguageContextValue {
+  lang: AppLanguage;
+  isUrdu: boolean;
+  setLang: (next: AppLanguage) => void;
+  toggleLang: () => void;
+  t: (key: TranslationKey) => string;
+  translateCategory: (category: string) => string;
+}
+
+const LanguageContext = createContext<LanguageContextValue | null>(null);
+
+function readInitialLanguage(): AppLanguage {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === 'ur' || saved === 'en') return saved;
+  } catch {
+    // Ignore storage access errors in restricted webviews
+  }
+  return 'en';
+}
+
+export function LanguageProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<AppLanguage>(readInitialLanguage);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+    try {
+      window.localStorage.setItem(STORAGE_KEY, lang);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [lang]);
+
+  const setLang = useCallback((next: AppLanguage) => {
+    setLangState(next === 'ur' ? 'ur' : 'en');
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLangState((prev) => (prev === 'ur' ? 'en' : 'ur'));
+  }, []);
+
+  const t = useCallback(
+    (key: TranslationKey): string => {
+      return TRANSLATIONS[lang][key] ?? TRANSLATIONS.en[key];
+    },
+    [lang]
+  );
+
+  const translateCategory = useCallback(
+    (category: string): string => {
+      const lookup = `home.category.${category}` as TranslationKey;
+      if (lookup in TRANSLATIONS[lang]) {
+        return TRANSLATIONS[lang][lookup];
+      }
+      return category;
+    },
+    [lang]
+  );
+
+  const value = useMemo<LanguageContextValue>(
+    () => ({
+      lang,
+      isUrdu: lang === 'ur',
+      setLang,
+      toggleLang,
+      t,
+      translateCategory,
+    }),
+    [lang, setLang, toggleLang, t, translateCategory]
+  );
+
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+}
+
+export function useLanguage(): LanguageContextValue {
+  const ctx = useContext(LanguageContext);
+  if (!ctx) {
+    return {
+      lang: 'en',
+      isUrdu: false,
+      setLang: () => {},
+      toggleLang: () => {},
+      t: (key) => TRANSLATIONS.en[key],
+      translateCategory: (category) => category,
+    };
+  }
+  return ctx;
+}

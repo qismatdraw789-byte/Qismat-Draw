@@ -6,6 +6,7 @@ import {
 } from 'firebase/auth';
 import {
   ArrowLeft,
+  Check,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -19,6 +20,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 import {
   fetchEmailPasswordProviderStatus,
   fetchOtpProviderAvailability,
@@ -31,11 +33,66 @@ import {
   detectDefaultCountryIso,
   validateInternationalCallingNumber,
 } from '../lib/callingCodes';
-import { auth } from '../lib/firebase';
+import { applyAuthPersistence, auth } from '../lib/firebase';
 import { BrandLogo } from './BrandLogo';
 import { CallingNumberInput } from './CallingNumberInput';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { Prize } from '../types/draw';
+
+const REMEMBER_ME_STORAGE_KEY = 'qismatdraw_remember_me';
+const REMEMBERED_LOGIN_STORAGE_KEY = 'qismatdraw_remembered_login';
+
+interface RememberedLoginInfo {
+  authMethod: 'email' | 'phone';
+  email?: string;
+  countryIso?: string;
+  callingNumber?: string;
+}
+
+function readRememberMePreference(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(REMEMBER_ME_STORAGE_KEY);
+    if (raw === 'false') return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return true;
+}
+
+function readRememberedLoginInfo(): RememberedLoginInfo | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(REMEMBERED_LOGIN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RememberedLoginInfo>;
+    if (parsed && (parsed.authMethod === 'email' || parsed.authMethod === 'phone')) {
+      return {
+        authMethod: parsed.authMethod,
+        email: typeof parsed.email === 'string' ? parsed.email : undefined,
+        countryIso: typeof parsed.countryIso === 'string' ? parsed.countryIso : undefined,
+        callingNumber: typeof parsed.callingNumber === 'string' ? parsed.callingNumber : undefined,
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function persistRememberedLogin(remember: boolean, info?: RememberedLoginInfo): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(REMEMBER_ME_STORAGE_KEY, remember ? 'true' : 'false');
+    if (remember && info) {
+      window.localStorage.setItem(REMEMBERED_LOGIN_STORAGE_KEY, JSON.stringify(info));
+    } else if (!remember) {
+      window.localStorage.removeItem(REMEMBERED_LOGIN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export interface AuthPromoContext {
   prize?: Prize | null;
@@ -245,6 +302,7 @@ export function AuthModal({
   onSendPhoneResetOtp,
   onConfirmPhoneResetOtp,
 }: AuthModalProps) {
+  const { t } = useLanguage();
   const [mode, setMode] = useState<'login' | 'register' | 'calling-number' | 'reset'>(initialMode);
   const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
   const [fullName, setFullName] = useState('');
@@ -256,6 +314,7 @@ export function AuthModal({
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(readRememberMePreference);
 
   // New-user OTP & Firebase provider verification state
   const [otpProviders, setOtpProviders] = useState<OtpProviderAvailability>({
@@ -387,20 +446,35 @@ export function AuthModal({
         setNotice('Reset code detected from your link. Enter your new password below to complete the reset.');
       } else {
         setMode(initialMode);
-        setAuthMethod(initialAuthMethod);
+        const savedRemember = readRememberMePreference();
+        setRememberMe(savedRemember);
+        const savedLogin = savedRemember ? readRememberedLoginInfo() : null;
+        const hasExplicitPrefill = Boolean(initialEmail || initialCallingNumber);
+
+        const resolvedAuthMethod =
+          !hasExplicitPrefill && initialMode === 'login' && savedLogin
+            ? savedLogin.authMethod
+            : initialAuthMethod;
+        setAuthMethod(resolvedAuthMethod);
         const smsActive = otpProviders.sms || fbProviders.phoneAuthEnabled;
         setRegisterVerifyChannel(
-          initialAuthMethod === 'phone' ? (smsActive ? 'mobile' : 'direct') : 'email'
+          resolvedAuthMethod === 'phone' ? (smsActive ? 'mobile' : 'direct') : 'email'
         );
         setPhoneResetFlow(fbProviders.phoneAuthEnabled ? 'otp' : 'password');
         if (initialCountryIso) {
           setCountryIso(initialCountryIso);
+        } else if (!hasExplicitPrefill && savedLogin?.countryIso) {
+          setCountryIso(savedLogin.countryIso);
         }
         if (initialCallingNumber) {
           setCallingNumber(initialCallingNumber);
+        } else if (!hasExplicitPrefill && savedLogin?.callingNumber) {
+          setCallingNumber(savedLogin.callingNumber);
         }
         if (initialEmail) {
           setEmail(initialEmail);
+        } else if (!hasExplicitPrefill && savedLogin?.email) {
+          setEmail(savedLogin.email);
         }
         setEmailResetStep('request');
         setEmailResetCodeInput('');
@@ -708,8 +782,13 @@ export function AuthModal({
             code: 'auth/password-login-disabled',
           });
         }
+        await applyAuthPersistence(rememberMe);
         if (authMethod === 'email') {
           const result = await onEmailSignIn(email, password);
+          persistRememberedLogin(rememberMe, {
+            authMethod: 'email',
+            email: email.trim(),
+          });
           if (result.needsCallingNumber) {
             setPassword('');
             setMode('calling-number');
@@ -719,6 +798,11 @@ export function AuthModal({
         } else {
           const { e164: validPhone } = validateInternationalCallingNumber(countryIso, callingNumber);
           await onPhoneSignIn(validPhone, password);
+          persistRememberedLogin(rememberMe, {
+            authMethod: 'phone',
+            countryIso,
+            callingNumber: callingNumber.trim(),
+          });
         }
       }
       setPassword('');
@@ -878,6 +962,10 @@ export function AuthModal({
     setNotice('');
     setLoadingMethod('google');
     try {
+      await applyAuthPersistence(mode === 'login' ? rememberMe : true);
+      if (mode === 'login') {
+        persistRememberedLogin(rememberMe);
+      }
       const result = await onGoogleSignIn();
       if (result.needsCallingNumber) {
         setMode('calling-number');
@@ -1905,6 +1993,37 @@ export function AuthModal({
                         </button>
                       </div>
                     </div>
+                  )}
+
+                  {mode === 'login' && (
+                    <label className="flex items-center justify-between gap-3 py-1.5 px-0.5 cursor-pointer select-none">
+                      <span className="text-sm font-medium text-zinc-700">
+                        {t('auth.rememberMe')}
+                      </span>
+                      <span className="relative inline-flex items-center justify-center shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={rememberMe}
+                          disabled={busy}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            setRememberMe(next);
+                            persistRememberedLogin(next);
+                          }}
+                          className="sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`w-5 h-5 rounded-[5px] flex items-center justify-center border transition-colors ${
+                            rememberMe
+                              ? 'bg-[#00A88F] border-[#00A88F] text-white'
+                              : 'bg-white border-zinc-300 text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </span>
+                      </span>
+                    </label>
                   )}
 
                   <button

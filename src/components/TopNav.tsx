@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { Menu, ShoppingBag, Wallet, X } from 'lucide-react';
+import { Info, Languages, Menu, ShoppingBag, User, Wallet, X } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 import type { UserProfile } from '../types/draw';
+import { INSTALLED_MOBILE_APP_VERSION } from '../lib/mobileAppConfig';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -24,6 +26,10 @@ interface TopNavProps {
   cartCount: number;
   walletBalanceLabel?: string;
   onOpenWallet?: () => void;
+  onOpenProfile?: () => void;
+  onOpenAbout?: () => void;
+  hasAppUpdate?: boolean;
+  latestAppVersion?: string;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onSignOut: () => void;
 }
@@ -37,26 +43,34 @@ export function TopNav({
   cartCount,
   walletBalanceLabel,
   onOpenWallet,
+  onOpenProfile,
+  onOpenAbout,
+  hasAppUpdate = false,
+  latestAppVersion,
   onOpenAuth,
   onSignOut,
 }: TopNavProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { lang, setLang, toggleLang, t } = useLanguage();
 
   const navItems: Array<{ id: AppView; label: string }> = [
-    { id: 'home', label: 'Win' },
-    { id: 'live-draws', label: 'Draws' },
-    { id: 'winners', label: 'Winners' },
+    { id: 'home', label: t('nav.win') },
+    { id: 'live-draws', label: t('nav.draws') },
+    { id: 'winners', label: t('nav.winners') },
     ...(user
       ? [
           {
             id: 'dashboard' as AppView,
-            label: unreadNotifications > 0 ? `Entries (${unreadNotifications})` : 'Entries',
+            label:
+              unreadNotifications > 0
+                ? `${t('nav.entries')} (${unreadNotifications})`
+                : t('nav.entries'),
           },
         ]
       : []),
     ...(isAdmin
-      ? [{ id: 'admin' as AppView, label: 'Admin' }]
-      : [{ id: 'rules' as AppView, label: 'Rules' }]),
+      ? [{ id: 'admin' as AppView, label: t('nav.admin') }]
+      : [{ id: 'rules' as AppView, label: t('nav.rules') }]),
   ];
 
   const handleNavClick = (view: AppView) => {
@@ -66,9 +80,9 @@ export function TopNav({
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-zinc-200 pt-[env(safe-area-inset-top)]">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-1.5 sm:gap-4 md:gap-8">
         {/* Zone 1: Brand Logo + Dream-style Segmented Win|Draws Switcher on mobile */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => handleNavClick('home')}
@@ -91,23 +105,23 @@ export function TopNav({
           <div className="md:hidden flex items-center p-0.5 sm:p-1 bg-zinc-100 rounded-full shrink-0">
             <button
               onClick={() => handleNavClick('home')}
-              className={`px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 currentView === 'home'
                   ? 'bg-white text-zinc-900 shadow-xs'
                   : 'text-zinc-500 hover:text-zinc-900'
               }`}
             >
-              Win
+              {t('nav.win')}
             </button>
             <button
               onClick={() => handleNavClick('live-draws')}
-              className={`px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 currentView === 'live-draws'
                   ? 'bg-white text-zinc-900 shadow-xs'
                   : 'text-zinc-500 hover:text-zinc-900'
               }`}
             >
-              Draws
+              {t('nav.draws')}
             </button>
           </div>
         </div>
@@ -130,20 +144,6 @@ export function TopNav({
               </button>
             );
           })}
-          {user && onOpenWallet && (
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenWallet();
-              }}
-              title="Open QismatDraw Wallet"
-              className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-zinc-900 hover:border-zinc-300 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Wallet className="w-4 h-4 text-[#312ECB]" />
-              <span className="font-mono-tabular">{walletBalanceLabel || 'Wallet'}</span>
-            </button>
-          )}
           <button
             onClick={() => handleNavClick('cart')}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
@@ -153,19 +153,44 @@ export function TopNav({
             }`}
           >
             <ShoppingBag className="w-4 h-4" />
-            Cart{cartCount > 0 ? ` (${cartCount})` : ''}
+            {t('nav.cart')}
+            {cartCount > 0 ? ` (${cartCount})` : ''}
           </button>
         </nav>
 
-        {/* Zone 3: Single Primary Action + Top-Right Install App + Mobile Hamburger */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        {/* Zone 3: Top-Right Language + Wallet + Primary Action + Install App + Mobile Hamburger */}
+        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
           <div className="hidden md:flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleLang}
+              title="Switch Language (English / اردو)"
+              aria-label="Switch Language (English / Urdu)"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-700 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Languages className="w-3.5 h-3.5 text-[#312ECB] shrink-0" />
+              <span>{lang === 'ur' ? 'اردو' : 'EN'}</span>
+            </button>
+            {user && onOpenWallet && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenWallet();
+                }}
+                title="Open QismatDraw Wallet"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Wallet className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-mono-tabular">{walletBalanceLabel || t('nav.wallet')}</span>
+              </button>
+            )}
             {user ? (
               <button
                 onClick={onSignOut}
                 className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-zinc-900 bg-white border border-zinc-300 rounded-full hover:bg-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Sign Out
+                {t('nav.signOut')}
               </button>
             ) : (
               <div className="flex items-center gap-2">
@@ -173,13 +198,13 @@ export function TopNav({
                   onClick={() => onOpenAuth('login')}
                   className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-zinc-900 bg-white border border-zinc-300 rounded-full hover:bg-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Sign In
+                  {t('nav.signIn')}
                 </button>
                 <button
                   onClick={() => onOpenAuth('register')}
                   className="inline-flex items-center justify-center px-5 py-2 text-xs font-bold text-white bg-[#312ECB] rounded-full hover:bg-[#2522B4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Register
+                  {t('nav.register')}
                 </button>
               </div>
             )}
@@ -187,11 +212,44 @@ export function TopNav({
           </div>
 
           <div className="md:hidden flex items-center gap-1 shrink-0">
-            <PWAInstallButton variant="header-mobile" />
+            {user && onOpenWallet ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenWallet();
+                }}
+                aria-label={`Open My Wallet (${walletBalanceLabel || 'Wallet'})`}
+                title="Open My Wallet"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 max-w-[126px] cursor-pointer"
+              >
+                <Wallet className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-mono-tabular truncate">
+                  {walletBalanceLabel || t('nav.wallet')}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenAuth('login');
+                }}
+                aria-label="Sign in to open Wallet"
+                title="Wallet"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Wallet className="w-3.5 h-3.5 shrink-0" />
+                <span>{t('nav.wallet')}</span>
+              </button>
+            )}
+            <div className="hidden sm:inline-flex">
+              <PWAInstallButton variant="header-mobile" />
+            </div>
             <button
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center text-zinc-800 hover:text-zinc-900 rounded-lg cursor-pointer"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center text-zinc-800 hover:text-zinc-900 rounded-lg cursor-pointer"
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
@@ -201,7 +259,7 @@ export function TopNav({
 
       {/* Mobile Hamburger Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-zinc-200 bg-white px-4 py-4 space-y-2">
+        <div className="md:hidden border-t border-zinc-200 bg-white px-4 py-4 space-y-2 max-h-[calc(100vh-4rem)] overflow-y-auto">
           <div className="px-3 pb-2">
             <BrandLogo size="sm" showWordmark />
           </div>
@@ -225,17 +283,74 @@ export function TopNav({
                 setMobileMenuOpen(false);
                 onOpenWallet();
               }}
-              className="flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#312ECB] bg-indigo-50/70 hover:bg-indigo-100/70"
+              className="flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#312ECB] bg-indigo-50/70 hover:bg-indigo-100/70 cursor-pointer"
             >
               <span className="inline-flex items-center gap-2">
                 <Wallet className="w-4 h-4" />
-                My Wallet
+                {t('nav.myWallet')}
               </span>
               {walletBalanceLabel && (
                 <span className="font-mono-tabular text-xs font-bold">{walletBalanceLabel}</span>
               )}
             </button>
           )}
+          {onOpenProfile && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenProfile();
+              }}
+              className="flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <User className="w-4 h-4 text-zinc-600" />
+                {t('nav.profile')}
+              </span>
+              {user?.displayName && (
+                <span className="text-xs text-zinc-500 truncate max-w-[140px]">
+                  {user.displayName}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Language Option: English & Urdu */}
+          <div className="flex items-center justify-between gap-2 w-full px-3 py-2 rounded-lg text-sm font-medium text-zinc-700">
+            <span className="inline-flex items-center gap-2 shrink-0">
+              <Languages className="w-4 h-4 text-zinc-600" />
+              <span>{t('nav.language')}</span>
+            </span>
+            <div
+              role="group"
+              aria-label="Select Language"
+              className="inline-flex items-center p-0.5 bg-zinc-100 border border-zinc-200/80 rounded-full shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                className={`px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                  lang === 'en'
+                    ? 'bg-[#312ECB] text-white shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('ur')}
+                className={`px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                  lang === 'ur'
+                    ? 'bg-[#312ECB] text-white shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                اردو
+              </button>
+            </div>
+          </div>
+
           <button
             onClick={() => handleNavClick('rules')}
             className={`block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${
@@ -244,7 +359,7 @@ export function TopNav({
                 : 'text-zinc-700 hover:bg-zinc-50'
             }`}
           >
-            Rules &amp; Legal
+            {t('nav.rulesLegal')}
           </button>
           <button
             onClick={() => handleNavClick('faq')}
@@ -254,8 +369,32 @@ export function TopNav({
                 : 'text-zinc-700 hover:bg-zinc-50'
             }`}
           >
-            Support &amp; FAQ
+            {t('nav.supportFaq')}
           </button>
+          {onOpenAbout && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenAbout();
+              }}
+              className="flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Info className="w-4 h-4 text-zinc-600" />
+                {t('nav.about')}
+              </span>
+              {hasAppUpdate && latestAppVersion ? (
+                <span className="px-2 py-0.5 rounded-full bg-[#FF2A6D] text-white text-[11px] font-bold">
+                  {t('nav.update')} v{latestAppVersion}
+                </span>
+              ) : (
+                <span className="font-mono-tabular text-xs text-zinc-400">
+                  v{INSTALLED_MOBILE_APP_VERSION}
+                </span>
+              )}
+            </button>
+          )}
           <div className="pt-1">
             <PWAInstallButton
               variant="drawer"
@@ -271,7 +410,7 @@ export function TopNav({
                 }}
                 className="w-full py-2.5 text-sm font-semibold text-zinc-900 bg-zinc-100 rounded-full"
               >
-                Sign Out ({user.displayName})
+                {t('nav.signOut')} ({user.displayName})
               </button>
             ) : (
               <div className="grid grid-cols-2 gap-2">
@@ -282,7 +421,7 @@ export function TopNav({
                   }}
                   className="py-2.5 text-sm font-semibold text-zinc-900 border border-zinc-300 rounded-full"
                 >
-                  Login
+                  {t('nav.login')}
                 </button>
                 <button
                   onClick={() => {
@@ -291,7 +430,7 @@ export function TopNav({
                   }}
                   className="py-2.5 text-sm font-bold text-white bg-[#312ECB] rounded-full"
                 >
-                  Register
+                  {t('nav.register')}
                 </button>
               </div>
             )}

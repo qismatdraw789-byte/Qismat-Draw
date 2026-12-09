@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDownToLine, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { ArrowDownToLine, Bell, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { PaymentSettings } from '../types/draw';
 import {
   INSTALLED_MOBILE_APP_VERSION,
-  compareSemver,
+  computeAndroidUpdateState,
   fetchMobileAppConfig,
   normalizeAppVersion,
-  resolveSafeUpdateUrl,
+  triggerAutomaticAppUpdate,
 } from '../lib/mobileAppConfig';
+import {
+  dispatchLocalAppNotification,
+  getPushPermissionState,
+  requestAppPushPermission,
+  type PushPermissionState,
+} from '../lib/pushNotificationService';
 import {
   isRunningInsideNativeWrapper,
   openExternalUrlInBrowser,
@@ -19,6 +25,7 @@ interface AppUpdatePromptProps {
 }
 
 const DISMISS_STORAGE_KEY = 'qismatdraw_dismissed_update_version';
+const NOTIFIED_VERSION_STORAGE_KEY = 'qismatdraw_notified_update_version';
 
 function isAndroidDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -39,6 +46,8 @@ export function AppUpdatePrompt({
     }
   });
   const [openingUpdate, setOpeningUpdate] = useState(false);
+  const [pushState, setPushState] = useState<PushPermissionState>(() => getPushPermissionState());
+  const [enablingPush, setEnablingPush] = useState(false);
 
   const isNative = isRunningInsideNativeWrapper();
   const isMobileAndroid = isNative || isAndroidDevice();
@@ -72,50 +81,56 @@ export function AppUpdatePrompt({
     };
   }, []);
 
-  const updateInfo = useMemo(() => {
-    const fsVersion = normalizeAppVersion(paymentSettings.androidLatestVersion);
-    const srvVersion = normalizeAppVersion(serverApkVersion);
+  const updateInfo = useMemo(
+    () =>
+      computeAndroidUpdateState({
+        androidLatestVersion: paymentSettings.androidLatestVersion,
+        androidUpdateUrl: paymentSettings.androidUpdateUrl,
+        androidUpdateNotes: paymentSettings.androidUpdateNotes,
+        forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+        paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+        publicShareOrigin,
+        serverApkVersion,
+        serverApkUrl,
+      }),
+    [
+      paymentSettings.androidLatestVersion,
+      paymentSettings.androidUpdateUrl,
+      paymentSettings.androidUpdateNotes,
+      paymentSettings.forceAndroidUpdate,
+      paymentSettings.publicShareOrigin,
+      publicShareOrigin,
+      serverApkVersion,
+      serverApkUrl,
+    ]
+  );
 
-    let latestVersion = '';
-    if (fsVersion && srvVersion) {
-      latestVersion = compareSemver(fsVersion, srvVersion) >= 0 ? fsVersion : srvVersion;
-    } else {
-      latestVersion = fsVersion || srvVersion;
+  // Dispatch one device/browser notification per newly published app version when permission is granted
+  useEffect(() => {
+    if (!updateInfo.hasUpdate || !updateInfo.latestVersion) return;
+    try {
+      const lastNotified = window.localStorage.getItem(NOTIFIED_VERSION_STORAGE_KEY) || '';
+      if (lastNotified === updateInfo.latestVersion) return;
+      if (getPushPermissionState() === 'granted') {
+        window.localStorage.setItem(NOTIFIED_VERSION_STORAGE_KEY, updateInfo.latestVersion);
+        void dispatchLocalAppNotification({
+          title: updateInfo.isForced
+            ? `Important QismatDraw Update (v${updateInfo.latestVersion})`
+            : `QismatDraw v${updateInfo.latestVersion} Update Available`,
+          body: `${updateInfo.releaseNotes} Tap to download and install the latest version.`,
+          tag: `qismatdraw-app-update-${updateInfo.latestVersion}`,
+          url: updateInfo.updateUrl,
+        });
+      }
+    } catch {
+      // Ignore storage or notification errors
     }
-
-    const hasUpdate = Boolean(
-      latestVersion && compareSemver(latestVersion, INSTALLED_MOBILE_APP_VERSION) > 0
-    );
-
-    const effectiveOrigin = publicShareOrigin || paymentSettings.publicShareOrigin || '';
-    const updateUrl = resolveSafeUpdateUrl(
-      paymentSettings.androidUpdateUrl || serverApkUrl,
-      effectiveOrigin,
-      '/download?autodownload=1'
-    );
-
-    const releaseNotes =
-      (paymentSettings.androidUpdateNotes || '').trim() ||
-      'Includes the latest JazzCash & Easypaisa mobile payment improvements, performance upgrades, and security enhancements.';
-
-    const isForced = Boolean(paymentSettings.forceAndroidUpdate);
-
-    return {
-      hasUpdate,
-      latestVersion,
-      updateUrl,
-      releaseNotes,
-      isForced,
-    };
   }, [
-    paymentSettings.androidLatestVersion,
-    paymentSettings.androidUpdateUrl,
-    paymentSettings.androidUpdateNotes,
-    paymentSettings.forceAndroidUpdate,
-    paymentSettings.publicShareOrigin,
-    publicShareOrigin,
-    serverApkVersion,
-    serverApkUrl,
+    updateInfo.hasUpdate,
+    updateInfo.latestVersion,
+    updateInfo.isForced,
+    updateInfo.releaseNotes,
+    updateInfo.updateUrl,
   ]);
 
   if (!updateInfo.hasUpdate || !isMobileAndroid) {
@@ -127,11 +142,11 @@ export function AppUpdatePrompt({
   const handleTriggerUpdate = async () => {
     setOpeningUpdate(true);
     try {
-      if (isNative) {
-        await openExternalUrlInBrowser(updateInfo.updateUrl);
-      } else {
-        window.location.assign(updateInfo.updateUrl);
-      }
+      await triggerAutomaticAppUpdate({
+        updateInfo,
+        isNative,
+        openExternalUrl: openExternalUrlInBrowser,
+      });
     } finally {
       window.setTimeout(() => setOpeningUpdate(false), 1200);
     }
@@ -144,6 +159,23 @@ export function AppUpdatePrompt({
       window.sessionStorage.setItem(DISMISS_STORAGE_KEY, updateInfo.latestVersion);
     } catch {
       // Ignore storage errors
+    }
+  };
+
+  const handleEnableUpdateNotifications = async () => {
+    setEnablingPush(true);
+    try {
+      const res = await requestAppPushPermission();
+      setPushState(res.state);
+      if (res.ok) {
+        try {
+          window.localStorage.setItem(NOTIFIED_VERSION_STORAGE_KEY, updateInfo.latestVersion);
+        } catch {
+          // Ignore storage error
+        }
+      }
+    } finally {
+      setEnablingPush(false);
     }
   };
 
@@ -251,6 +283,18 @@ export function AppUpdatePrompt({
                 className="w-full py-2.5 px-4 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-bold transition-colors cursor-pointer"
               >
                 Remind Me Later
+              </button>
+            )}
+
+            {pushState === 'default' && (
+              <button
+                type="button"
+                disabled={enablingPush}
+                onClick={() => void handleEnableUpdateNotifications()}
+                className="w-full py-2 px-3 rounded-xl text-[11px] font-semibold text-[#312ECB] hover:bg-indigo-50 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {enablingPush ? 'Enabling...' : 'Turn on push alerts for future updates'}
               </button>
             )}
           </div>

@@ -50592,6 +50592,28 @@ var ImagePlus = createLucideIcon("image-plus", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Info = createLucideIcon("info", [
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "10",
+		key: "1mglay"
+	}],
+	["path", {
+		d: "M12 16v-4",
+		key: "1dtifu"
+	}],
+	["path", {
+		d: "M12 8h.01",
+		key: "e9boi3"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var KeyRound = createLucideIcon("key-round", [["path", {
 	d: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",
 	key: "1s6t7t"
@@ -50602,6 +50624,38 @@ var KeyRound = createLucideIcon("key-round", [["path", {
 	fill: "currentColor",
 	key: "w0ekpg"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Languages = createLucideIcon("languages", [
+	["path", {
+		d: "m5 8 6 6",
+		key: "1wu5hv"
+	}],
+	["path", {
+		d: "m4 14 6-6 2-3",
+		key: "1k1g8d"
+	}],
+	["path", {
+		d: "M2 5h12",
+		key: "or177f"
+	}],
+	["path", {
+		d: "M7 2h1",
+		key: "1t2jsx"
+	}],
+	["path", {
+		d: "m22 22-5-10-5 10",
+		key: "don7ne"
+	}],
+	["path", {
+		d: "M14 18h6",
+		key: "1m8k6r"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -51573,6 +51627,2177 @@ var X = createLucideIcon("x", [["path", {
 	d: "m6 6 12 12",
 	key: "d8bk6v"
 }]]);
+// src/lib/formatters.ts
+function formatPkr(amount) {
+	return `PKR ${(Number.isFinite(amount) ? Math.round(amount) : 0).toLocaleString("en-PK")}`;
+}
+function formatPktDateTime(value) {
+	if (!value) return "Pending Schedule";
+	let date;
+	if (typeof value === "string") date = new Date(value);
+	else if (value instanceof Date) date = value;
+	else if (typeof value.toDate === "function") date = value.toDate();
+	else return "Pending Schedule";
+	if (Number.isNaN(date.getTime())) return "Pending Schedule";
+	return new Intl.DateTimeFormat("en-PK", {
+		dateStyle: "medium",
+		timeStyle: "short",
+		timeZone: "Asia/Karachi"
+	}).format(date) + " PKT";
+}
+function resolveDateValue(value) {
+	if (!value) return null;
+	let date;
+	if (typeof value === "string") date = new Date(value);
+	else if (value instanceof Date) date = value;
+	else if (typeof value.toDate === "function") date = value.toDate();
+	else return null;
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+var PKT_OFFSET_MS = 18e6;
+function isoToPktDateAndTime(iso) {
+	const base = resolveDateValue(iso) || new Date(Date.now() + 864e5);
+	const pkt = new Date(base.getTime() + PKT_OFFSET_MS);
+	const pad = (n) => String(n).padStart(2, "0");
+	return {
+		date: `${pkt.getUTCFullYear()}-${pad(pkt.getUTCMonth() + 1)}-${pad(pkt.getUTCDate())}`,
+		time: `${pad(pkt.getUTCHours())}:${pad(pkt.getUTCMinutes())}`
+	};
+}
+function pktDateAndTimeToIso(dateStr, timeStr) {
+	const dateMatch = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	const timeMatch = timeStr.trim().match(/^(\d{2}):(\d{2})$/);
+	if (!dateMatch || !timeMatch) return null;
+	const year = Number(dateMatch[1]);
+	const month = Number(dateMatch[2]);
+	const day = Number(dateMatch[3]);
+	const hour = Number(timeMatch[1]);
+	const minute = Number(timeMatch[2]);
+	if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+	const utcMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0) - PKT_OFFSET_MS;
+	const result = new Date(utcMs);
+	if (Number.isNaN(result.getTime())) return null;
+	return result.toISOString();
+}
+/**
+* Automatically schedules a lucky draw for the following calendar day at 8:00 PM PKT (15:00 UTC)
+* when all tickets for a prize are sold out.
+*/
+function computeNextCalendarDayDrawIso(fromDate = /* @__PURE__ */ new Date()) {
+	const pktNow = new Date(fromDate.getTime() + PKT_OFFSET_MS);
+	const nextPktDay = new Date(Date.UTC(pktNow.getUTCFullYear(), pktNow.getUTCMonth(), pktNow.getUTCDate() + 1, 20, 0, 0, 0));
+	return (/* @__PURE__ */ new Date(nextPktDay.getTime() - PKT_OFFSET_MS)).toISOString();
+}
+function formatTicketNumber(code, seq) {
+	return `QD-${code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "DRAW"}-${String(seq).padStart(4, "0")}`;
+}
+function generateId(prefix) {
+	const rand = Math.random().toString(36).slice(2, 8);
+	return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+function downloadCsvReport(filename, headers, rows) {
+	const escapeCell = (cell) => {
+		const str = String(cell ?? "");
+		if (str.includes(",") || str.includes("\"") || str.includes("\n")) return `"${str.replace(/"/g, "\"\"")}"`;
+		return str;
+	};
+	const csv = [headers.map(escapeCell).join(","), ...rows.map((r) => r.map(escapeCell).join(","))].join("\n");
+	const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = filename;
+	document.body.appendChild(a);
+	a.click();
+	document.body.removeChild(a);
+	URL.revokeObjectURL(url);
+}
+function normalizeCallingNumberDigits(raw) {
+	let digits = raw.replace(/\D/g, "");
+	if (digits.startsWith("00")) digits = digits.slice(2);
+	if (digits.length === 11 && digits.startsWith("03")) digits = `92${digits.slice(1)}`;
+	return digits;
+}
+function phoneToAuthEmail(rawPhone) {
+	return `phone.${normalizeCallingNumberDigits(rawPhone)}@phone.qismatdraw.app`;
+}
+function isSyntheticPhoneAuthEmail(email) {
+	return Boolean(email && email.toLowerCase().endsWith("@phone.qismatdraw.app"));
+}
+function isDevPreviewOrigin() {
+	if (typeof window === "undefined") return false;
+	return window.location.hostname.startsWith("ais-dev-");
+}
+function isAiStudioPreviewOrigin() {
+	if (typeof window === "undefined") return false;
+	const host = window.location.hostname.toLowerCase();
+	return host.startsWith("ais-dev-") || host.startsWith("ais-pre-");
+}
+var PUBLIC_SHARE_ORIGIN_STORAGE_KEY = "qismatdraw_public_share_origin";
+function normalizeCustomPublicOrigin(raw) {
+	if (!raw) return "";
+	const trimmed = raw.trim();
+	if (!trimmed) return "";
+	const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+	try {
+		const parsed = new URL(withProto);
+		if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+		if (!parsed.hostname || !parsed.hostname.includes(".")) return "";
+		return parsed.origin;
+	} catch {
+		return "";
+	}
+}
+function getSavedPublicShareOrigin() {
+	if (typeof window === "undefined") return "";
+	try {
+		return normalizeCustomPublicOrigin(window.localStorage.getItem(PUBLIC_SHARE_ORIGIN_STORAGE_KEY));
+	} catch {
+		return "";
+	}
+}
+function setSavedPublicShareOrigin(origin) {
+	const normalized = normalizeCustomPublicOrigin(origin);
+	if (typeof window !== "undefined") try {
+		if (normalized) window.localStorage.setItem(PUBLIC_SHARE_ORIGIN_STORAGE_KEY, normalized);
+		else window.localStorage.removeItem(PUBLIC_SHARE_ORIGIN_STORAGE_KEY);
+	} catch {}
+	return normalized;
+}
+function sanitizeSharedPrizeId(raw) {
+	if (!raw) return "";
+	let decoded = raw.trim();
+	if (/%[0-9a-fA-F]{2}/.test(decoded)) try {
+		decoded = decodeURIComponent(decoded);
+	} catch {}
+	return (decoded.replace(/&amp;/gi, "&").split(/[\s/?#&=]/)[0] || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+}
+function getPublicAppOrigin(useSharedPreviewOrigin = false, customPublicOrigin) {
+	const cleanCustom = normalizeCustomPublicOrigin(customPublicOrigin);
+	if (cleanCustom) return cleanCustom;
+	if (typeof window === "undefined") return "https://qismatdraw.app";
+	const rawOrigin = window.location.origin;
+	if (!(typeof rawOrigin === "string" && rawOrigin !== "null" && (rawOrigin.startsWith("https://") || rawOrigin.startsWith("http://")))) return getSavedPublicShareOrigin() || "https://qismatdraw.app";
+	const host = window.location.hostname.toLowerCase();
+	if (host.startsWith("ais-dev-") || host.startsWith("ais-pre-") || host === "localhost" || host === "127.0.0.1") {
+		const saved = getSavedPublicShareOrigin();
+		if (saved) try {
+			const savedHost = new URL(saved).hostname.toLowerCase();
+			if (!savedHost.startsWith("ais-dev-") && !savedHost.startsWith("ais-pre-")) return saved;
+		} catch {}
+	}
+	if (useSharedPreviewOrigin && host.startsWith("ais-dev-")) return rawOrigin.replace("://ais-dev-", "://ais-pre-");
+	return rawOrigin;
+}
+function buildCampaignShareUrl(prizeId, useSharedPreviewOrigin = false, customPublicOrigin) {
+	const base = getPublicAppOrigin(useSharedPreviewOrigin, customPublicOrigin);
+	const cleanPrizeId = sanitizeSharedPrizeId(prizeId);
+	try {
+		const url = new URL(base);
+		url.pathname = "/";
+		url.search = "";
+		url.hash = "";
+		if (cleanPrizeId) url.searchParams.set("prize", cleanPrizeId);
+		return url.toString();
+	} catch {
+		return cleanPrizeId ? `https://qismatdraw.app/?prize=${encodeURIComponent(cleanPrizeId)}` : "https://qismatdraw.app/";
+	}
+}
+function buildWinnerShareUrl(drawId, useSharedPreviewOrigin = false, customPublicOrigin) {
+	const base = getPublicAppOrigin(useSharedPreviewOrigin, customPublicOrigin);
+	const cleanDrawId = sanitizeSharedPrizeId(drawId);
+	try {
+		const url = new URL(base);
+		url.pathname = "/";
+		url.search = "";
+		url.hash = "";
+		url.searchParams.set("section", "winners");
+		if (cleanDrawId) url.searchParams.set("draw", cleanDrawId);
+		return url.toString();
+	} catch {
+		return cleanDrawId ? `https://qismatdraw.app/?section=winners&draw=${encodeURIComponent(cleanDrawId)}` : "https://qismatdraw.app/?section=winners";
+	}
+}
+function extractDeepLinkParams(search, hash, pathname = "") {
+	const normalizeQuery = (raw) => {
+		let cleaned = raw.replace(/^\?/, "").replace(/&amp;/gi, "&");
+		if (cleaned && /%(?:26|3[dD]|3[fF])/.test(cleaned)) try {
+			const decoded = decodeURIComponent(cleaned).replace(/&amp;/gi, "&");
+			if (decoded.includes("=")) cleaned = decoded;
+		} catch {
+			cleaned = cleaned.replace(/%26/gi, "&").replace(/%3D/gi, "=");
+		}
+		return cleaned;
+	};
+	const extractPathPrize = (rawPath) => {
+		const prizePathMatch = rawPath.split("?")[0].replace(/\/+$/, "").match(/^\/(?:p|prize|campaign|share)\/([^/?#]+)$/i);
+		if (prizePathMatch === null || prizePathMatch === void 0 ? void 0 : prizePathMatch[1]) try {
+			return decodeURIComponent(prizePathMatch[1]);
+		} catch {
+			return prizePathMatch[1];
+		}
+	};
+	const extractPathDraw = (rawPath) => {
+		const drawPathMatch = rawPath.split("?")[0].replace(/\/+$/, "").match(/^\/(?:w|winner|draw)\/([^/?#]+)$/i);
+		if (drawPathMatch === null || drawPathMatch === void 0 ? void 0 : drawPathMatch[1]) try {
+			return decodeURIComponent(drawPathMatch[1]);
+		} catch {
+			return drawPathMatch[1];
+		}
+	};
+	const searchParams = new URLSearchParams(normalizeQuery(search));
+	let prizeParam = searchParams.get("prize") || searchParams.get("campaign");
+	let drawParam = searchParams.get("draw") || searchParams.get("winner");
+	let sectionParam = searchParams.get("section");
+	const downloadParam = searchParams.get("download");
+	if (!sectionParam && (downloadParam === "app" || downloadParam === "1" || downloadParam === "true" || downloadParam === "android" || downloadParam === "ios")) sectionParam = "download";
+	let authModeParam = searchParams.get("mode");
+	let oobCodeParam = searchParams.get("oobCode");
+	let safepayStatusParam = searchParams.get("safepay_status");
+	let safepayOrderIdParam = searchParams.get("order_id");
+	let safepayTrackerParam = searchParams.get("tracker") || searchParams.get("beacon");
+	if (pathname && !sectionParam) {
+		const cleanPath = pathname.split("?")[0].replace(/\/+$/, "").toLowerCase();
+		if (cleanPath === "/download" || cleanPath === "/download-app" || cleanPath === "/app") sectionParam = "download";
+	}
+	const nestedReturnUrl = searchParams.get("return_url");
+	if (nestedReturnUrl && (!prizeParam || !drawParam || !sectionParam)) try {
+		const parsedReturn = new URL(nestedReturnUrl);
+		if (!prizeParam) prizeParam = parsedReturn.searchParams.get("prize") || parsedReturn.searchParams.get("campaign") || extractPathPrize(parsedReturn.pathname) || null;
+		if (!drawParam) drawParam = parsedReturn.searchParams.get("draw") || parsedReturn.searchParams.get("winner") || extractPathDraw(parsedReturn.pathname) || null;
+		if (!sectionParam) sectionParam = parsedReturn.searchParams.get("section");
+	} catch {}
+	if (pathname && !prizeParam) {
+		const pathPrize = extractPathPrize(pathname);
+		if (pathPrize) prizeParam = pathPrize;
+	}
+	if (pathname && !drawParam) {
+		const pathDraw = extractPathDraw(pathname);
+		if (pathDraw) drawParam = pathDraw;
+	}
+	if (hash && (!prizeParam || !drawParam || !sectionParam || !authModeParam || !oobCodeParam || !safepayStatusParam || !safepayOrderIdParam || !safepayTrackerParam)) {
+		const rawHash = hash.startsWith("#") ? hash.slice(1) : hash;
+		const queryIdx = rawHash.indexOf("?");
+		const hashPathPart = queryIdx >= 0 ? rawHash.slice(0, queryIdx) : rawHash;
+		if (hashPathPart.startsWith("/")) {
+			const cleanHashPath = hashPathPart.replace(/\/+$/, "").toLowerCase();
+			if (!sectionParam && (cleanHashPath === "/download" || cleanHashPath === "/download-app" || cleanHashPath === "/app")) sectionParam = "download";
+			if (!prizeParam) {
+				const hashPrize = extractPathPrize(hashPathPart);
+				if (hashPrize) prizeParam = hashPrize;
+			}
+			if (!drawParam) {
+				const hashDraw = extractPathDraw(hashPathPart);
+				if (hashDraw) drawParam = hashDraw;
+			}
+		}
+		const hashQuery = normalizeQuery(queryIdx >= 0 ? rawHash.slice(queryIdx + 1) : rawHash);
+		if (hashQuery.includes("=")) {
+			const hashParams = new URLSearchParams(hashQuery);
+			if (!prizeParam) prizeParam = hashParams.get("prize") || hashParams.get("campaign");
+			if (!drawParam) drawParam = hashParams.get("draw") || hashParams.get("winner");
+			if (!sectionParam) sectionParam = hashParams.get("section");
+			if (!sectionParam && hashParams.get("download")) sectionParam = "download";
+			if (!authModeParam) authModeParam = hashParams.get("mode");
+			if (!oobCodeParam) oobCodeParam = hashParams.get("oobCode");
+			if (!safepayStatusParam) safepayStatusParam = hashParams.get("safepay_status");
+			if (!safepayOrderIdParam) safepayOrderIdParam = hashParams.get("order_id");
+			if (!safepayTrackerParam) safepayTrackerParam = hashParams.get("tracker") || hashParams.get("beacon");
+		}
+	}
+	searchParams.delete("ref");
+	searchParams.delete("invite");
+	if (prizeParam) {
+		prizeParam = sanitizeSharedPrizeId(prizeParam) || null;
+		searchParams.delete("prize");
+		searchParams.delete("campaign");
+	}
+	if (drawParam) {
+		drawParam = sanitizeSharedPrizeId(drawParam) || null;
+		searchParams.delete("draw");
+		searchParams.delete("winner");
+	}
+	if (sectionParam) {
+		sectionParam = sectionParam.trim().toLowerCase() || null;
+		searchParams.delete("section");
+	}
+	if (authModeParam) searchParams.delete("mode");
+	if (oobCodeParam) searchParams.delete("oobCode");
+	if (safepayStatusParam) {
+		safepayStatusParam = safepayStatusParam.trim().toLowerCase();
+		searchParams.delete("safepay_status");
+	}
+	if (safepayOrderIdParam) {
+		safepayOrderIdParam = safepayOrderIdParam.trim();
+		searchParams.delete("order_id");
+	}
+	if (safepayTrackerParam) {
+		safepayTrackerParam = safepayTrackerParam.trim();
+		searchParams.delete("tracker");
+		searchParams.delete("beacon");
+	}
+	return {
+		prizeParam,
+		drawParam,
+		sectionParam,
+		authModeParam,
+		oobCodeParam,
+		safepayStatusParam,
+		safepayOrderIdParam,
+		safepayTrackerParam,
+		cleanedSearch: searchParams.toString()
+	};
+}
+function extractPasswordResetCode(rawInput) {
+	const trimmed = rawInput.trim();
+	if (!trimmed) return "";
+	if (trimmed.includes("oobCode=")) try {
+		const fromUrl = new URL(trimmed).searchParams.get("oobCode");
+		if (fromUrl) return fromUrl.trim();
+	} catch {
+		const match = trimmed.match(/[?&]oobCode=([^&#\s]+)/);
+		if (match === null || match === void 0 ? void 0 : match[1]) return decodeURIComponent(match[1]).trim();
+	}
+	return trimmed;
+}
+function trySyncExecCommandCopy(text) {
+	if (typeof document === "undefined") return false;
+	const activeBefore = document.activeElement;
+	const textarea = document.createElement("textarea");
+	textarea.value = text;
+	textarea.readOnly = true;
+	textarea.setAttribute("readonly", "");
+	textarea.setAttribute("aria-hidden", "true");
+	textarea.style.position = "fixed";
+	textarea.style.top = "0";
+	textarea.style.left = "0";
+	textarea.style.width = "2px";
+	textarea.style.height = "2px";
+	textarea.style.padding = "0";
+	textarea.style.border = "0";
+	textarea.style.outline = "none";
+	textarea.style.boxShadow = "none";
+	textarea.style.background = "transparent";
+	textarea.style.opacity = "0.01";
+	textarea.style.fontSize = "16px";
+	textarea.style.pointerEvents = "none";
+	document.body.appendChild(textarea);
+	let copied = false;
+	try {
+		textarea.focus({ preventScroll: true });
+		textarea.select();
+		textarea.setSelectionRange(0, text.length);
+		copied = document.execCommand("copy");
+		if (!copied && typeof window !== "undefined" && window.getSelection) {
+			const range = document.createRange();
+			range.selectNodeContents(textarea);
+			const selection = window.getSelection();
+			if (selection) {
+				selection.removeAllRanges();
+				selection.addRange(range);
+				textarea.setSelectionRange(0, text.length);
+				copied = document.execCommand("copy");
+				selection.removeAllRanges();
+			}
+		}
+	} catch {
+		copied = false;
+	} finally {
+		document.body.removeChild(textarea);
+		if (activeBefore && typeof activeBefore.focus === "function") try {
+			activeBefore.focus({ preventScroll: true });
+		} catch {}
+	}
+	return copied;
+}
+async function copyTextToClipboard(text, fallbackInput) {
+	var _navigator$clipboard;
+	if (!text) return false;
+	let syncCopied = trySyncExecCommandCopy(text);
+	if (!syncCopied && fallbackInput && typeof document !== "undefined") try {
+		fallbackInput.focus({ preventScroll: true });
+		fallbackInput.select();
+		fallbackInput.setSelectionRange(0, fallbackInput.value.length);
+		syncCopied = document.execCommand("copy");
+	} catch {
+		syncCopied = false;
+	}
+	if (typeof navigator !== "undefined" && ((_navigator$clipboard = navigator.clipboard) === null || _navigator$clipboard === void 0 ? void 0 : _navigator$clipboard.writeText)) try {
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch {
+		return syncCopied;
+	}
+	return syncCopied;
+}
+// src/lib/mobileAppConfig.ts
+var INSTALLED_MOBILE_APP_VERSION = "1.0.5";
+function normalizeAppVersion(raw) {
+	const cleaned = String(raw || "").trim().replace(/^v/i, "").slice(0, 24);
+	return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleaned) ? cleaned : "";
+}
+function compareSemver(a, b) {
+	const normA = normalizeAppVersion(a);
+	const normB = normalizeAppVersion(b);
+	if (!normA && !normB) return 0;
+	if (!normA) return -1;
+	if (!normB) return 1;
+	const partsA = normA.split(".").map((n) => parseInt(n, 10) || 0);
+	const partsB = normB.split(".").map((n) => parseInt(n, 10) || 0);
+	const len = Math.max(partsA.length, partsB.length, 3);
+	for (let i = 0; i < len; i++) {
+		const va = partsA[i] || 0;
+		const vb = partsB[i] || 0;
+		if (va > vb) return 1;
+		if (va < vb) return -1;
+	}
+	return 0;
+}
+function resolveSafeUpdateUrl(customUrl, publicOrigin, fallbackPath = "/download?autodownload=1") {
+	const raw = String(customUrl || "").trim();
+	if (raw) {
+		if (raw.startsWith("/download") || raw.startsWith("/downloads/")) {
+			const origin = getPublicAppOrigin(true, publicOrigin);
+			try {
+				return new URL(raw, origin).toString();
+			} catch {
+				return raw;
+			}
+		}
+		try {
+			const parsed = new URL(raw);
+			if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
+		} catch {}
+	}
+	const origin = getPublicAppOrigin(true, publicOrigin);
+	try {
+		return new URL(fallbackPath, origin).toString();
+	} catch {
+		return "https://qismatdraw.app/download?autodownload=1";
+	}
+}
+function computeAndroidUpdateState(params) {
+	const fsVersion = normalizeAppVersion(params.androidLatestVersion);
+	const srvVersion = normalizeAppVersion(params.serverApkVersion);
+	let latestVersion = "";
+	if (fsVersion && srvVersion) latestVersion = compareSemver(fsVersion, srvVersion) >= 0 ? fsVersion : srvVersion;
+	else latestVersion = fsVersion || srvVersion;
+	const hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, "1.0.5") > 0);
+	const effectiveOrigin = params.publicShareOrigin || params.paymentSettingsOrigin || "";
+	const customTrimmed = (params.androidUpdateUrl || "").trim();
+	const hasCustomUpdateUrl = Boolean(customTrimmed);
+	const updateUrl = resolveSafeUpdateUrl(customTrimmed || "/download?autodownload=1", effectiveOrigin, "/download?autodownload=1");
+	const directApkUrl = resolveSafeUpdateUrl(customTrimmed || params.serverApkUrl || "/downloads/qismatdraw.apk", effectiveOrigin, "/downloads/qismatdraw.apk");
+	const releaseNotes = (params.androidUpdateNotes || "").trim() || "Includes the latest JazzCash & Easypaisa mobile payment improvements, performance upgrades, and security enhancements.";
+	return {
+		hasUpdate,
+		latestVersion: latestVersion || "1.0.5",
+		installedVersion: INSTALLED_MOBILE_APP_VERSION,
+		updateUrl,
+		directApkUrl,
+		hasCustomUpdateUrl,
+		releaseNotes,
+		isForced: Boolean(params.forceAndroidUpdate)
+	};
+}
+function isSameOriginCandidate(url) {
+	if (typeof window === "undefined") return true;
+	if (!url) return false;
+	if (url.startsWith("/")) return true;
+	try {
+		return new URL(url, window.location.origin).origin === window.location.origin;
+	} catch {
+		return false;
+	}
+}
+function triggerBlobApkSave(blobUrl, filename) {
+	const link = document.createElement("a");
+	link.href = blobUrl;
+	link.download = filename;
+	link.rel = "noopener noreferrer";
+	link.style.display = "none";
+	document.body.appendChild(link);
+	link.click();
+	document.body.removeChild(link);
+}
+/**
+* Downloads the APK binary through fetch() with credentials so embedded iframe
+* partitioned cookies are honored, verifies the PK ZIP/APK header + content type
+* so an AI Studio "Cookie check" HTML page can NEVER be saved as an .apk, and
+* triggers a local Blob download that requires zero extra network requests.
+*/
+async function downloadVerifiedApkFile(params) {
+	const { urls, filename, fallbackTotalBytes = 0, keepBlobUrl = false, onProgress } = params;
+	const uniqueUrls = Array.from(new Set(urls.map((u) => String(u || "").trim()).filter(Boolean)));
+	uniqueUrls.sort((a, b) => Number(isSameOriginCandidate(b)) - Number(isSameOriginCandidate(a)));
+	let sawCookieOrHtmlBlock = false;
+	for (const candidate of uniqueUrls) {
+		const sameOrigin = isSameOriginCandidate(candidate);
+		const controller = new AbortController();
+		const timeoutId = window.setTimeout(() => controller.abort(), 12e4);
+		try {
+			const resp = await fetch(candidate, {
+				method: "GET",
+				credentials: sameOrigin ? "include" : "omit",
+				cache: "no-store",
+				signal: controller.signal
+			});
+			if (!resp.ok) {
+				if (resp.status === 401 || resp.status === 403) sawCookieOrHtmlBlock = true;
+				continue;
+			}
+			const contentType = (resp.headers.get("content-type") || "").toLowerCase();
+			if (contentType.includes("text/html") || contentType.includes("application/json") || contentType.includes("text/plain")) {
+				sawCookieOrHtmlBlock = true;
+				controller.abort();
+				continue;
+			}
+			const headerLength = Number(resp.headers.get("content-length") || 0);
+			const totalBytes = Number.isFinite(headerLength) && headerLength > 0 ? headerLength : fallbackTotalBytes > 0 ? fallbackTotalBytes : 0;
+			const chunks = [];
+			let receivedBytes = 0;
+			const headerProbe = [];
+			let magicVerified = false;
+			let lastProgressEmit = 0;
+			if (resp.body && typeof resp.body.getReader === "function") {
+				const reader = resp.body.getReader();
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					if (!value || value.byteLength === 0) continue;
+					if (!magicVerified) {
+						for (let i = 0; i < value.byteLength && headerProbe.length < 4; i++) headerProbe.push(value[i]);
+						if (headerProbe.length >= 4) {
+							if (!(headerProbe[0] === 80 && headerProbe[1] === 75 && (headerProbe[2] === 3 || headerProbe[2] === 5 || headerProbe[2] === 7))) {
+								sawCookieOrHtmlBlock = true;
+								try {
+									await reader.cancel();
+								} catch {}
+								controller.abort();
+								chunks.length = 0;
+								break;
+							}
+							magicVerified = true;
+						}
+					}
+					chunks.push(value);
+					receivedBytes += value.byteLength;
+					const now = Date.now();
+					if (onProgress && (now - lastProgressEmit >= 120 || totalBytes > 0 && receivedBytes >= totalBytes)) {
+						lastProgressEmit = now;
+						const percent = totalBytes > 0 ? Math.min(99, Math.round(receivedBytes / totalBytes * 100)) : null;
+						onProgress({
+							receivedBytes,
+							totalBytes,
+							percent
+						});
+					}
+				}
+			} else {
+				const buf = new Uint8Array(await resp.arrayBuffer());
+				if (!(buf.byteLength >= 4 && buf[0] === 80 && buf[1] === 75 && (buf[2] === 3 || buf[2] === 5 || buf[2] === 7))) {
+					sawCookieOrHtmlBlock = true;
+					continue;
+				}
+				magicVerified = true;
+				chunks.push(buf);
+				receivedBytes = buf.byteLength;
+			}
+			if (!magicVerified || chunks.length === 0 || receivedBytes < 5e4) {
+				sawCookieOrHtmlBlock = true;
+				continue;
+			}
+			if (headerLength > 0 && receivedBytes < headerLength) continue;
+			onProgress === null || onProgress === void 0 || onProgress({
+				receivedBytes,
+				totalBytes: totalBytes || receivedBytes,
+				percent: 100
+			});
+			const apkBlob = new Blob(chunks, { type: "application/vnd.android.package-archive" });
+			const blobUrl = URL.createObjectURL(apkBlob);
+			triggerBlobApkSave(blobUrl, filename);
+			if (!keepBlobUrl) window.setTimeout(() => {
+				try {
+					URL.revokeObjectURL(blobUrl);
+				} catch {}
+			}, 9e4);
+			return {
+				ok: true,
+				blobUrl,
+				filename,
+				sizeBytes: receivedBytes,
+				mode: "blob_download"
+			};
+		} catch {
+			if (!sameOrigin && /^https?:\/\//i.test(candidate)) {
+				if (window.open(candidate, "_blank", "noopener,noreferrer")) return {
+					ok: true,
+					filename,
+					mode: "external_open"
+				};
+			}
+		} finally {
+			window.clearTimeout(timeoutId);
+		}
+	}
+	return {
+		ok: false,
+		filename,
+		reason: sawCookieOrHtmlBlock ? "cookie_blocked" : "network_error"
+	};
+}
+async function triggerAutomaticAppUpdate(params) {
+	const { updateInfo, isNative, openExternalUrl, fallbackTotalBytes, keepBlobUrl, onProgress } = params;
+	const filename = `QismatDraw-v${updateInfo.latestVersion || "1.0.5"}.apk`;
+	if (isNative) {
+		await openExternalUrl(updateInfo.hasCustomUpdateUrl ? updateInfo.updateUrl : updateInfo.updateUrl.includes("autodownload=1") ? updateInfo.updateUrl : `${updateInfo.updateUrl}${updateInfo.updateUrl.includes("?") ? "&" : "?"}autodownload=1`);
+		return {
+			started: true,
+			mode: "browser_autodownload",
+			filename
+		};
+	}
+	const dl = await downloadVerifiedApkFile({
+		urls: updateInfo.hasCustomUpdateUrl ? [updateInfo.directApkUrl, "/downloads/qismatdraw.apk"] : ["/downloads/qismatdraw.apk", updateInfo.directApkUrl],
+		filename,
+		fallbackTotalBytes,
+		keepBlobUrl,
+		onProgress
+	});
+	if (dl.ok) return {
+		started: true,
+		mode: dl.mode === "external_open" ? "browser_autodownload" : "direct_download",
+		blobUrl: dl.blobUrl,
+		filename,
+		sizeBytes: dl.sizeBytes
+	};
+	if ((() => {
+		try {
+			return window.self !== window.top;
+		} catch {
+			return true;
+		}
+	})()) {
+		if (window.open(updateInfo.updateUrl, "_blank", "noopener,noreferrer")) return {
+			started: true,
+			mode: "browser_autodownload",
+			filename
+		};
+		return {
+			started: false,
+			mode: "cookie_blocked",
+			filename
+		};
+	}
+	window.location.assign(updateInfo.updateUrl);
+	return {
+		started: true,
+		mode: "browser_autodownload",
+		filename
+	};
+}
+var DEFAULT_MOBILE_APP_CONFIG = {
+	appName: "QismatDraw",
+	androidPackageId: "app.qismatdraw.mobile",
+	iosBundleId: "app.qismatdraw.mobile",
+	androidApkUrl: "/downloads/qismatdraw.apk",
+	androidApkAvailable: true,
+	androidApkSizeBytes: 0,
+	androidApkVersion: INSTALLED_MOBILE_APP_VERSION,
+	iosIpaUrl: "",
+	iosIpaAvailable: false,
+	iosIpaSizeBytes: 0,
+	downloadPath: "/download"
+};
+var cachedConfig = null;
+var inflightPromise = null;
+async function fetchMobileAppConfig(force = false) {
+	if (cachedConfig && !force) return cachedConfig;
+	if (inflightPromise && !force) return inflightPromise;
+	inflightPromise = fetch("/api/mobile-app/config", {
+		credentials: "include",
+		cache: "no-store",
+		headers: { Accept: "application/json" }
+	}).then(async (resp) => {
+		if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+		if (!(resp.headers.get("content-type") || "").toLowerCase().includes("application/json")) throw new Error("Unexpected non-JSON config response");
+		const data = await resp.json();
+		const merged = {
+			...DEFAULT_MOBILE_APP_CONFIG,
+			...(data === null || data === void 0 ? void 0 : data.config) || {}
+		};
+		cachedConfig = merged;
+		return merged;
+	}).finally(() => {
+		inflightPromise = null;
+	});
+	return inflightPromise;
+}
+function buildAppDownloadShareUrl(customPublicOrigin) {
+	const origin = getPublicAppOrigin(true, customPublicOrigin);
+	try {
+		const url = new URL(origin);
+		url.pathname = "/download";
+		url.search = "";
+		url.hash = "";
+		return url.toString();
+	} catch {
+		return "https://qismatdraw.app/download";
+	}
+}
+function buildCurrentOriginDownloadUrl(autodownload = false) {
+	if (typeof window === "undefined") return buildAppDownloadShareUrl();
+	const rawOrigin = window.location.origin;
+	if (!rawOrigin || !/^https?:\/\//i.test(rawOrigin)) return buildAppDownloadShareUrl();
+	try {
+		const url = new URL(rawOrigin);
+		url.pathname = "/download";
+		url.search = autodownload ? "?autodownload=1" : "";
+		url.hash = "";
+		return url.toString();
+	} catch {
+		return buildAppDownloadShareUrl();
+	}
+}
+function resolvePublicMobilePackageUrl(relativeOrAbsoluteUrl, customPublicOrigin) {
+	const raw = String(relativeOrAbsoluteUrl || "").trim();
+	if (!raw) return "";
+	if (/^https?:\/\//i.test(raw)) return raw;
+	const origin = getPublicAppOrigin(true, customPublicOrigin);
+	try {
+		return new URL(raw, origin).toString();
+	} catch {
+		return raw;
+	}
+}
+// node_modules/firebase/app/dist/esm/index.esm.js
+/**
+* @license
+* Copyright 2020 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+registerVersion("firebase", "13.4.0", "app");
+// node_modules/@firebase/functions/dist/esm/index.esm.js
+/**
+* @license
+* Copyright 2017 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* @license
+* Copyright 2020 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* Type constant for Firebase Functions.
+*/
+var FUNCTIONS_TYPE = "functions";
+/**
+* @license
+* Copyright 2017 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* @license
+* Copyright 2017 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* Helper class to get metadata that should be included with a function call.
+* @internal
+*/
+var ContextProvider = class {
+	constructor(app, authProvider, messagingProvider, appCheckProvider) {
+		this.app = app;
+		this.auth = null;
+		this.messaging = null;
+		this.appCheck = null;
+		this.serverAppAppCheckToken = null;
+		if (_isFirebaseServerApp(app) && app.settings.appCheckToken) this.serverAppAppCheckToken = app.settings.appCheckToken;
+		this.auth = authProvider.getImmediate({ optional: true });
+		this.messaging = messagingProvider.getImmediate({ optional: true });
+		if (!this.auth) authProvider.get().then((auth) => this.auth = auth, () => {});
+		if (!this.messaging) messagingProvider.get().then((messaging) => this.messaging = messaging, () => {});
+		if (!this.appCheck) appCheckProvider === null || appCheckProvider === void 0 || appCheckProvider.get().then((appCheck) => this.appCheck = appCheck, () => {});
+	}
+	async getAuthToken() {
+		if (!this.auth) return;
+		try {
+			const token = await this.auth.getToken();
+			return token === null || token === void 0 ? void 0 : token.accessToken;
+		} catch (e) {
+			return;
+		}
+	}
+	async getMessagingToken() {
+		if (!this.messaging || !("Notification" in self) || Notification.permission !== "granted") return;
+		try {
+			return await this.messaging.getToken();
+		} catch (e) {
+			return;
+		}
+	}
+	async getAppCheckToken(limitedUseAppCheckTokens) {
+		if (this.serverAppAppCheckToken) return this.serverAppAppCheckToken;
+		if (this.appCheck) {
+			const result = limitedUseAppCheckTokens ? await this.appCheck.getLimitedUseToken() : await this.appCheck.getToken();
+			if (result.error) return null;
+			return result.token;
+		}
+		return null;
+	}
+	async getContext(limitedUseAppCheckTokens) {
+		return {
+			authToken: await this.getAuthToken(),
+			messagingToken: await this.getMessagingToken(),
+			appCheckToken: await this.getAppCheckToken(limitedUseAppCheckTokens)
+		};
+	}
+};
+/**
+* @license
+* Copyright 2017 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+var DEFAULT_REGION = "us-central1";
+/**
+* The main class for the Firebase Functions SDK.
+* @internal
+*/
+var FunctionsService = class {
+	/**
+	* Creates a new Functions service for the given app.
+	* @param app - The FirebaseApp to use.
+	*/
+	constructor(app, authProvider, messagingProvider, appCheckProvider, regionOrCustomDomain = DEFAULT_REGION, fetchImpl = (...args) => fetch(...args)) {
+		this.app = app;
+		this.fetchImpl = fetchImpl;
+		this.emulatorOrigin = null;
+		this.contextProvider = new ContextProvider(app, authProvider, messagingProvider, appCheckProvider);
+		this.cancelAllRequests = new Promise((resolve) => {
+			this.deleteService = () => {
+				return Promise.resolve(resolve());
+			};
+		});
+		try {
+			const url = new URL(regionOrCustomDomain);
+			this.customDomain = url.origin + (url.pathname === "/" ? "" : url.pathname);
+			this.region = DEFAULT_REGION;
+		} catch (e) {
+			this.customDomain = null;
+			this.region = regionOrCustomDomain;
+		}
+	}
+	_delete() {
+		return this.deleteService();
+	}
+	/**
+	* Returns the URL for a callable with the given name.
+	* @param name - The name of the callable.
+	* @internal
+	*/
+	_url(name) {
+		const projectId = this.app.options.projectId;
+		if (this.emulatorOrigin !== null) return `${this.emulatorOrigin}/${projectId}/${this.region}/${name}`;
+		if (this.customDomain !== null) return `${this.customDomain}/${name}`;
+		return `https://${this.region}-${projectId}.cloudfunctions.net/${name}`;
+	}
+};
+/**
+* Modify this instance to communicate with the Cloud Functions emulator.
+*
+* Note: this must be called before this instance has been used to do any operations.
+*
+* @param host The emulator host (ex: localhost)
+* @param port The emulator port (ex: 5001)
+* @public
+*/
+function connectFunctionsEmulator$1(functionsInstance, host, port) {
+	const useSsl = isCloudWorkstation(host);
+	functionsInstance.emulatorOrigin = `http${useSsl ? "s" : ""}://${host}:${port}`;
+	if (useSsl) pingServer(functionsInstance.emulatorOrigin + "/backends");
+}
+var name = "@firebase/functions";
+var version = "0.14.0";
+/**
+* @license
+* Copyright 2019 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+var AUTH_INTERNAL_NAME = "auth-internal";
+var APP_CHECK_INTERNAL_NAME = "app-check-internal";
+var MESSAGING_INTERNAL_NAME = "messaging-internal";
+function registerFunctions(variant) {
+	const factory = (container, { instanceIdentifier: regionOrCustomDomain }) => {
+		return new FunctionsService(container.getProvider("app").getImmediate(), container.getProvider(AUTH_INTERNAL_NAME), container.getProvider(MESSAGING_INTERNAL_NAME), container.getProvider(APP_CHECK_INTERNAL_NAME), regionOrCustomDomain);
+	};
+	_registerComponent(new Component$1(FUNCTIONS_TYPE, factory, "PUBLIC").setMultipleInstances(true));
+	registerVersion(name, version, variant);
+	registerVersion(name, version, "esm2020");
+}
+/**
+* @license
+* Copyright 2020 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* Returns a {@link Functions} instance for the given app.
+* @param app - The {@link @firebase/app#FirebaseApp} to use.
+* @param regionOrCustomDomain - one of:
+*   a) The region the callable functions are located in (ex: us-central1)
+*   b) A custom domain hosting the callable functions (ex: https://mydomain.com)
+* @public
+*/
+function getFunctions(app = getApp(), regionOrCustomDomain = DEFAULT_REGION) {
+	const functionsInstance = _getProvider(getModularInstance(app), FUNCTIONS_TYPE).getImmediate({ identifier: regionOrCustomDomain });
+	const emulator = getDefaultEmulatorHostnameAndPort("functions");
+	if (emulator) connectFunctionsEmulator(functionsInstance, ...emulator);
+	return functionsInstance;
+}
+/**
+* Modify this instance to communicate with the Cloud Functions emulator.
+*
+* Note: this must be called before this instance has been used to do any operations.
+*
+* @param host - The emulator host (ex: localhost)
+* @param port - The emulator port (ex: 5001)
+* @public
+*/
+function connectFunctionsEmulator(functionsInstance, host, port) {
+	connectFunctionsEmulator$1(getModularInstance(functionsInstance), host, port);
+}
+/**
+* Cloud Functions for Firebase
+*
+* @packageDocumentation
+*/
+/**
+* @license
+* Copyright 2017 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+registerFunctions();
+var firebase_applet_config_default = {
+	projectId: "gen-lang-client-0388443457",
+	appId: "1:496743786516:web:aaddf8939ec99ed8de1f01",
+	apiKey: "AIzaSyC0FwsGt0GmuXIiBqtXpHJm8RHAL6ej4ZY",
+	authDomain: "gen-lang-client-0388443457.firebaseapp.com",
+	firestoreDatabaseId: "ai-studio-qismatdraw-4c63c0f5-86d9-40af-80e9-db505a414aac",
+	storageBucket: "gen-lang-client-0388443457.firebasestorage.app",
+	messagingSenderId: "496743786516",
+	measurementId: "",
+	oAuthClientId: "496743786516-t7m5pbjcop3j63hpr3d51j3jjhhcbkm2.apps.googleusercontent.com",
+	recaptchaSiteKey: ""
+};
+// src/lib/firebase.ts
+var app = initializeApp(firebase_applet_config_default);
+var db = (() => {
+	try {
+		return initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, firebase_applet_config_default.firestoreDatabaseId);
+	} catch {
+		return getFirestore(app, firebase_applet_config_default.firestoreDatabaseId);
+	}
+})();
+var auth = (() => {
+	try {
+		return initializeAuth(app, {
+			persistence: [
+				indexedDBLocalPersistence,
+				browserLocalPersistence,
+				browserSessionPersistence,
+				inMemoryPersistence
+			],
+			popupRedirectResolver: browserPopupRedirectResolver
+		});
+	} catch {
+		return getAuth(app);
+	}
+})();
+async function applyAuthPersistence(rememberMe) {
+	try {
+		if (rememberMe) try {
+			await setPersistence(auth, indexedDBLocalPersistence);
+		} catch {
+			await setPersistence(auth, browserLocalPersistence);
+		}
+		else await setPersistence(auth, browserSessionPersistence);
+	} catch {}
+}
+getFunctions(app, "us-central1");
+var googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+var OperationType = /* @__PURE__ */ function(OperationType) {
+	OperationType["CREATE"] = "create";
+	OperationType["UPDATE"] = "update";
+	OperationType["DELETE"] = "delete";
+	OperationType["LIST"] = "list";
+	OperationType["GET"] = "get";
+	OperationType["WRITE"] = "write";
+	return OperationType;
+}({});
+function buildFirestoreError(error, operationType, path) {
+	var _auth$currentUser, _auth$currentUser2, _auth$currentUser3, _auth$currentUser4, _auth$currentUser5, _auth$currentUser6;
+	const errInfo = {
+		error: error instanceof Error ? error.message : String(error),
+		authInfo: {
+			userId: (_auth$currentUser = auth.currentUser) === null || _auth$currentUser === void 0 ? void 0 : _auth$currentUser.uid,
+			email: (_auth$currentUser2 = auth.currentUser) === null || _auth$currentUser2 === void 0 ? void 0 : _auth$currentUser2.email,
+			emailVerified: (_auth$currentUser3 = auth.currentUser) === null || _auth$currentUser3 === void 0 ? void 0 : _auth$currentUser3.emailVerified,
+			isAnonymous: (_auth$currentUser4 = auth.currentUser) === null || _auth$currentUser4 === void 0 ? void 0 : _auth$currentUser4.isAnonymous,
+			tenantId: (_auth$currentUser5 = auth.currentUser) === null || _auth$currentUser5 === void 0 ? void 0 : _auth$currentUser5.tenantId,
+			providerInfo: ((_auth$currentUser6 = auth.currentUser) === null || _auth$currentUser6 === void 0 || (_auth$currentUser6 = _auth$currentUser6.providerData) === null || _auth$currentUser6 === void 0 ? void 0 : _auth$currentUser6.map((provider) => ({
+				providerId: provider.providerId,
+				email: provider.email
+			}))) || []
+		},
+		operationType,
+		path
+	};
+	console.error("Firestore Error: ", JSON.stringify(errInfo));
+	return new Error(JSON.stringify(errInfo));
+}
+function handleFirestoreError(error, operationType, path) {
+	throw buildFirestoreError(error, operationType, path);
+}
+function formatUserFriendlyFirebaseError(error, fallback) {
+	const trimmed = (error instanceof Error ? error.message : String(error || "")).trim();
+	if (!trimmed) return fallback;
+	let extracted = trimmed;
+	if (trimmed.startsWith("{") && trimmed.endsWith("}")) try {
+		const parsed = JSON.parse(trimmed);
+		if (typeof parsed.error === "string" && parsed.error.trim()) extracted = parsed.error.trim();
+	} catch {}
+	const lower = extracted.toLowerCase();
+	if (lower.includes("missing or insufficient permissions") || lower.includes("permission-denied")) return "Permission check failed. Please ensure you are signed in with the authorized account and try again.";
+	if (lower.includes("resource-exhausted") || lower.includes("quota exceeded")) return "Daily database request limit reached temporarily. Please try again later.";
+	if (lower.includes("unavailable") || lower.includes("client is offline") || lower.includes("network-request-failed")) return "Unable to reach the server right now. Please check your internet connection and try again.";
+	if (lower.includes("unauthenticated")) return "Your sign-in session expired. Please sign in again and retry.";
+	if (lower.includes("deadline-exceeded")) return "The request timed out. Please try again in a moment.";
+	if (extracted.startsWith("Firebase: Error (")) return fallback;
+	return extracted;
+}
+async function testConnection() {
+	try {
+		await getDocFromServer(doc(db, "test", "connection"));
+	} catch (error) {
+		if (error instanceof Error && error.message.includes("the client is offline")) console.error("Please check your Firebase configuration.");
+	}
+}
+testConnection();
+// src/lib/mobileSessionBridge.ts
+var _undefined;
+var DEFAULT_FALLBACK_API_ORIGIN = ((_undefined = void 0) === null || _undefined === void 0 ? void 0 : _undefined.trim()) || "https://ais-pre-bzkt5hn5bllnv6w2g5hnkt-174750283133.europe-west2.run.app";
+var bridgeInitialized = false;
+function isRunningInsideNativeWrapper() {
+	if (typeof window === "undefined") return false;
+	try {
+		var _cap$isNativePlatform, _cap$getPlatform;
+		const cap = window.Capacitor;
+		if (cap === null || cap === void 0 || (_cap$isNativePlatform = cap.isNativePlatform) === null || _cap$isNativePlatform === void 0 ? void 0 : _cap$isNativePlatform.call(cap)) return true;
+		const plat = ((cap === null || cap === void 0 || (_cap$getPlatform = cap.getPlatform) === null || _cap$getPlatform === void 0 ? void 0 : _cap$getPlatform.call(cap)) || "").toLowerCase();
+		if (plat === "android" || plat === "ios") return true;
+		const proto = window.location.protocol;
+		if (proto === "capacitor:" || proto === "ionic:") return true;
+		return false;
+	} catch {
+		return false;
+	}
+}
+function resolveMobileBackendOrigin() {
+	if (typeof window === "undefined") return DEFAULT_FALLBACK_API_ORIGIN;
+	try {
+		const trimmed = (window.localStorage.getItem("qismatdraw_public_share_origin") || "").trim().replace(/\/+$/, "");
+		if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) return new URL(trimmed).origin;
+	} catch {}
+	return DEFAULT_FALLBACK_API_ORIGIN.replace(/\/+$/, "");
+}
+async function openExternalUrlInBrowser(targetUrl) {
+	if (typeof window === "undefined" || !targetUrl) return false;
+	try {
+		var _cap$Plugins;
+		const cap = window.Capacitor;
+		if (cap === null || cap === void 0 || (_cap$Plugins = cap.Plugins) === null || _cap$Plugins === void 0 || (_cap$Plugins = _cap$Plugins.Browser) === null || _cap$Plugins === void 0 ? void 0 : _cap$Plugins.open) {
+			await cap.Plugins.Browser.open({
+				url: targetUrl,
+				presentationStyle: "popover",
+				toolbarColor: "#04145E"
+			});
+			return true;
+		}
+	} catch {}
+	try {
+		if (typeof document !== "undefined" && document.body) {
+			const link = document.createElement("a");
+			link.href = targetUrl;
+			link.target = "_blank";
+			link.rel = "noopener noreferrer";
+			link.style.display = "none";
+			document.body.appendChild(link);
+			link.click();
+			document.body.removeChild(link);
+			return true;
+		}
+	} catch {}
+	try {
+		window.location.assign(targetUrl);
+		return true;
+	} catch {
+		return false;
+	}
+}
+function subscribeNativeBrowserReturn(onReturn) {
+	if (typeof window === "undefined") return () => {};
+	let disposed = false;
+	const cleanups = [];
+	const safeNotify = () => {
+		if (!disposed) onReturn();
+	};
+	const onVisibility = () => {
+		if (document.visibilityState === "visible") safeNotify();
+	};
+	document.addEventListener("visibilitychange", onVisibility);
+	window.addEventListener("focus", safeNotify);
+	cleanups.push(() => {
+		document.removeEventListener("visibilitychange", onVisibility);
+		window.removeEventListener("focus", safeNotify);
+	});
+	try {
+		var _cap$Plugins2, _cap$Plugins3;
+		const cap = window.Capacitor;
+		if (cap === null || cap === void 0 || (_cap$Plugins2 = cap.Plugins) === null || _cap$Plugins2 === void 0 || (_cap$Plugins2 = _cap$Plugins2.Browser) === null || _cap$Plugins2 === void 0 ? void 0 : _cap$Plugins2.addListener) cap.Plugins.Browser.addListener("browserFinished", safeNotify).then((handle) => {
+			if (disposed) handle.remove();
+			else cleanups.push(() => handle.remove());
+		}).catch(() => {});
+		if (cap === null || cap === void 0 || (_cap$Plugins3 = cap.Plugins) === null || _cap$Plugins3 === void 0 || (_cap$Plugins3 = _cap$Plugins3.App) === null || _cap$Plugins3 === void 0 ? void 0 : _cap$Plugins3.addListener) cap.Plugins.App.addListener("appStateChange", (state) => {
+			if (state === null || state === void 0 ? void 0 : state.isActive) safeNotify();
+		}).then((handle) => {
+			if (disposed) handle.remove();
+			else cleanups.push(() => handle.remove());
+		}).catch(() => {});
+	} catch {}
+	return () => {
+		disposed = true;
+		for (const fn of cleanups) try {
+			fn();
+		} catch {}
+	};
+}
+function rewriteRelativeApiUrl(rawUrl) {
+	if (!rawUrl.startsWith("/api/")) return rawUrl;
+	const origin = resolveMobileBackendOrigin();
+	return origin ? `${origin}${rawUrl}` : rawUrl;
+}
+function initMobileSessionAndApiBridge() {
+	if (bridgeInitialized || typeof window === "undefined") return;
+	bridgeInitialized = true;
+	try {
+		setPersistence(auth, indexedDBLocalPersistence).catch(() => setPersistence(auth, browserLocalPersistence).catch(() => {}));
+	} catch {}
+	const refreshSessionOnResume = () => {
+		try {
+			if (document.visibilityState === "hidden") return;
+			if (auth.currentUser) auth.currentUser.getIdToken(false).catch(() => {});
+		} catch {}
+	};
+	document.addEventListener("visibilitychange", refreshSessionOnResume);
+	window.addEventListener("focus", refreshSessionOnResume);
+	try {
+		var _cap$Plugins4;
+		const cap = window.Capacitor;
+		if (cap === null || cap === void 0 || (_cap$Plugins4 = cap.Plugins) === null || _cap$Plugins4 === void 0 || (_cap$Plugins4 = _cap$Plugins4.App) === null || _cap$Plugins4 === void 0 ? void 0 : _cap$Plugins4.addListener) {
+			cap.Plugins.App.addListener("appStateChange", (state) => {
+				if ((state === null || state === void 0 ? void 0 : state.isActive) && auth.currentUser) auth.currentUser.getIdToken(false).catch(() => {});
+			}).catch(() => {});
+			cap.Plugins.App.addListener("backButton", (state) => {
+				try {
+					var _cap$Plugins5, _cap$Plugins5$exitApp;
+					const dialogs = Array.from(document.querySelectorAll("[role=\"dialog\"]"));
+					const topDialog = dialogs[dialogs.length - 1];
+					if (topDialog) {
+						const closeBtn = topDialog.querySelector("button[aria-label*=\"Close\" i], button[aria-label*=\"Back\" i]");
+						if (closeBtn && !closeBtn.disabled) {
+							closeBtn.click();
+							return;
+						}
+					}
+					if ((state === null || state === void 0 ? void 0 : state.canGoBack) || window.history.length > 1) {
+						window.history.back();
+						return;
+					}
+					(_cap$Plugins5 = cap.Plugins) === null || _cap$Plugins5 === void 0 || (_cap$Plugins5 = _cap$Plugins5.App) === null || _cap$Plugins5 === void 0 || (_cap$Plugins5$exitApp = _cap$Plugins5.exitApp) === null || _cap$Plugins5$exitApp === void 0 || _cap$Plugins5$exitApp.call(_cap$Plugins5);
+				} catch {}
+			}).catch(() => {});
+		}
+	} catch {}
+	if (!isRunningInsideNativeWrapper()) return;
+	try {
+		if (typeof window.fetch === "function") {
+			const nativeFetch = window.fetch.bind(window);
+			window.fetch = (input, init) => {
+				if (typeof input === "string" && input.startsWith("/api/")) return nativeFetch(rewriteRelativeApiUrl(input), init);
+				if (typeof Request !== "undefined" && input instanceof Request) try {
+					const parsed = new URL(input.url);
+					if ((parsed.origin === window.location.origin || parsed.protocol === "capacitor:" || parsed.protocol === "ionic:") && parsed.pathname.startsWith("/api/")) {
+						const rewritten = `${resolveMobileBackendOrigin()}${parsed.pathname}${parsed.search}`;
+						return nativeFetch(new Request(rewritten, input), init);
+					}
+				} catch {}
+				return nativeFetch(input, init);
+			};
+		}
+	} catch {}
+	try {
+		if (typeof window.EventSource === "function") {
+			const NativeEventSource = window.EventSource;
+			const WrappedEventSource = function(url, eventSourceInitDict) {
+				const strUrl = typeof url === "string" ? rewriteRelativeApiUrl(url) : url;
+				return new NativeEventSource(strUrl, eventSourceInitDict);
+			};
+			WrappedEventSource.prototype = NativeEventSource.prototype;
+			Object.assign(WrappedEventSource, {
+				CONNECTING: NativeEventSource.CONNECTING,
+				OPEN: NativeEventSource.OPEN,
+				CLOSED: NativeEventSource.CLOSED
+			});
+			window.EventSource = WrappedEventSource;
+		}
+	} catch {}
+}
+// node_modules/react/cjs/react-jsx-runtime.production.js
+/**
+* @license React
+* react-jsx-runtime.production.js
+*
+* Copyright (c) Meta Platforms, Inc. and affiliates.
+*
+* This source code is licensed under the MIT license found in the
+* LICENSE file in the root directory of this source tree.
+*/
+var require_react_jsx_runtime_production = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element");
+	var REACT_FRAGMENT_TYPE = Symbol.for("react.fragment");
+	function jsxProd(type, config, maybeKey) {
+		var key = null;
+		void 0 !== maybeKey && (key = "" + maybeKey);
+		void 0 !== config.key && (key = "" + config.key);
+		if ("key" in config) {
+			maybeKey = {};
+			for (var propName in config) "key" !== propName && (maybeKey[propName] = config[propName]);
+		} else maybeKey = config;
+		config = maybeKey.ref;
+		return {
+			$$typeof: REACT_ELEMENT_TYPE,
+			type,
+			key,
+			ref: void 0 !== config ? config : null,
+			props: maybeKey
+		};
+	}
+	exports.Fragment = REACT_FRAGMENT_TYPE;
+	exports.jsx = jsxProd;
+	exports.jsxs = jsxProd;
+}));
+// src/contexts/LanguageContext.tsx
+var import_jsx_runtime = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_react_jsx_runtime_production();
+})))();
+var STORAGE_KEY = "qismatdraw_lang";
+var TRANSLATIONS = {
+	en: {
+		"nav.win": "Win",
+		"nav.draws": "Draws",
+		"nav.winners": "Winners",
+		"nav.entries": "Entries",
+		"nav.rules": "Rules",
+		"nav.admin": "Admin",
+		"nav.cart": "Cart",
+		"nav.home": "Home",
+		"nav.wallet": "Wallet",
+		"nav.myWallet": "My Wallet",
+		"nav.profile": "Profile",
+		"nav.language": "Language",
+		"nav.rulesLegal": "Rules & Legal",
+		"nav.supportFaq": "Support & FAQ",
+		"nav.about": "About",
+		"nav.signIn": "Sign In",
+		"nav.login": "Login",
+		"nav.register": "Register",
+		"nav.signOut": "Sign Out",
+		"nav.update": "Update",
+		"home.activeCampaigns": "Active Campaigns",
+		"home.ticketsStartingFrom": "Tickets starting from",
+		"home.drawAutoAnnounced": "When all tickets for a campaign finish, the draw is automatically announced for the next calendar day.",
+		"home.catalogSlow": "Campaign feed is taking longer than expected to load on this connection.",
+		"home.retryConnection": "Retry Connection",
+		"home.category.All": "All",
+		"home.category.Cash": "Cash",
+		"home.category.Cash Prize": "Cash Prize",
+		"home.category.Electronics": "Electronics",
+		"home.category.Vehicles": "Vehicles",
+		"home.category.Gold": "Gold",
+		"home.category.Lifestyle": "Lifestyle",
+		"prize.sold": "SOLD",
+		"prize.available": "AVAILABLE",
+		"prize.outOf": "Out of",
+		"prize.max": "Max",
+		"prize.perUser": "/user",
+		"prize.win": "WIN",
+		"prize.winner": "WINNER",
+		"prize.winnerAnnounced": "WINNER ANNOUNCED",
+		"prize.soldOutCountdown": "SOLD OUT · DRAW COUNTDOWN",
+		"prize.ticketsToBuy": "Tickets to Buy",
+		"prize.each": "each",
+		"prize.total": "Total",
+		"prize.buy": "BUY",
+		"prize.ticket": "TICKET",
+		"prize.tickets": "TICKETS",
+		"prize.officialWinner": "Official Prize Winner",
+		"prize.winnerName": "Winner Name",
+		"prize.ticketNo": "Ticket No.",
+		"prize.viewResult": "WINNER ANNOUNCED · VIEW RESULT",
+		"prize.viewNextDayDraw": "ALL TICKETS SOLD · VIEW NEXT-DAY DRAW",
+		"prize.announced": "Announced",
+		"prize.drawCompleted": "Draw Completed",
+		"prize.drawDate": "Draw Date",
+		"prize.nextCalendarDay": "Next Calendar Day on 100% Sellout",
+		"prize.campaignId": "Campaign ID",
+		"about.badge": "About Application",
+		"about.title": "QismatDraw Mobile App",
+		"about.installedVersion": "Installed App Version",
+		"about.latestRelease": "Latest Release",
+		"about.checking": "Checking...",
+		"about.new": "NEW",
+		"about.upToDate": "Up to date",
+		"about.platform": "Platform",
+		"about.androidNative": "Android Native App",
+		"about.mobileWebApk": "Mobile Web / Android APK",
+		"about.newVersionAvailable": "New Version Available",
+		"about.updateAppNow": "Update App Now",
+		"about.downloadingApk": "Downloading Verified APK...",
+		"about.downloadingCurrent": "Downloading Current Version...",
+		"about.downloadCurrentVersion": "Download Current Version",
+		"about.updateSafeNote": "Tap once to automatically start downloading the APK update. Your account, tickets, and wallet balance stay safe.",
+		"about.appUpToDateTitle": "Your QismatDraw app is up to date",
+		"about.runningVersion": "Running version",
+		"about.verifiedJustNow": "Verified just now",
+		"about.checkForUpdates": "Check for Updates",
+		"about.support": "Support",
+		"about.openDownloadNewTab": "Open Download Page in New Tab",
+		"checkout.title": "QismatDraw Checkout",
+		"checkout.orderConfirmed": "Order Confirmed",
+		"checkout.completePayment": "Complete Payment",
+		"checkout.verifiedReceipt": "Verified Receipt",
+		"checkout.secureCheckout": "Safepay Secure Checkout",
+		"checkout.paymentMethod": "Payment Method",
+		"checkout.autoVerify": "Auto-Verify",
+		"checkout.ticketSingular": "Ticket",
+		"checkout.ticketPlural": "Tickets",
+		"checkout.walletTitle": "QismatDraw Wallet Balance",
+		"checkout.walletSubtitle": "Instant ticket confirmation · Zero fees",
+		"checkout.availableWallet": "Available Wallet Balance",
+		"checkout.orderTotal": "Order Total",
+		"checkout.balanceAfter": "Balance After Payment",
+		"checkout.shortfallNeeded": "Shortfall Needed",
+		"checkout.confirmAndPay": "Confirm & Pay",
+		"checkout.payWallet": "Pay Wallet",
+		"checkout.payNow": "Pay Now",
+		"checkout.submit": "Submit",
+		"checkout.confirming": "Confirming...",
+		"checkout.opening": "Opening...",
+		"checkout.payWithWallet": "Pay with Wallet Balance",
+		"checkout.switchManual": "Switch to Manual Transfer",
+		"checkout.method.card": "Card Payment",
+		"checkout.method.google_pay": "Google Pay",
+		"checkout.method.jazzcash": "JazzCash",
+		"checkout.method.easypaisa": "Easypaisa",
+		"checkout.method.raast": "Raast",
+		"checkout.method.wallet": "Wallet Balance",
+		"checkout.method.bank_transfer": "Bank Transfer",
+		"checkout.methodSub.card": "Visa · Mastercard",
+		"checkout.methodSub.google_pay": "Fast Digital Pay",
+		"checkout.methodSub.jazzcash": "Mobile Wallet",
+		"checkout.methodSub.easypaisa": "Mobile Wallet",
+		"checkout.methodSub.raast": "Instant SBP Pay",
+		"checkout.methodSub.wallet": "QismatDraw PKR",
+		"checkout.methodSub.bank_transfer": "Pakistani Bank IBFT",
+		"dash.participantAccount": "Participant Account",
+		"dash.welcome": "Welcome",
+		"dash.entries": "Entries",
+		"dash.wallet": "Wallet",
+		"dash.payments": "Payments",
+		"dash.upcomingDraws": "Upcoming Draws",
+		"dash.winnings": "Winnings",
+		"dash.alerts": "Alerts",
+		"dash.profile": "Profile",
+		"dash.walletBalance": "Wallet Balance",
+		"dash.confirmedTickets": "Confirmed Tickets",
+		"dash.personalProfile": "Personal Profile & Delivery Information",
+		"dash.fullName": "Full Name",
+		"dash.callingNumber": "Calling Number — All Countries (For Winner Calls)",
+		"dash.city": "City",
+		"dash.verifiedEmail": "Verified Email",
+		"dash.accountLoginMethod": "Account Login Method",
+		"dash.deliveryAddress": "Prize Delivery Address",
+		"dash.saveProfile": "Save Profile",
+		"dash.saving": "Saving...",
+		"auth.rememberMe": "Remember me",
+		"footer.pricesIn": "Prices in",
+		"footer.globalCards": "Global Card Payments Accepted",
+		"footer.rulesRefund": "Rules & Refund Policy",
+		"footer.mobileAppDownload": "Mobile App Download",
+		"footer.customerSupport": "Customer Support:"
+	},
+	ur: {
+		"nav.win": "جیتیں",
+		"nav.draws": "قرعہ اندازی",
+		"nav.winners": "فاتحین",
+		"nav.entries": "ٹکٹس",
+		"nav.rules": "قوانین",
+		"nav.admin": "ایڈمن",
+		"nav.cart": "کارٹ",
+		"nav.home": "ہوم",
+		"nav.wallet": "والٹ",
+		"nav.myWallet": "میرا والٹ",
+		"nav.profile": "پروفائل",
+		"nav.language": "زبان",
+		"nav.rulesLegal": "قوانین اور شرائط",
+		"nav.supportFaq": "مدد اور سوالات",
+		"nav.about": "ایپ کے بارے میں",
+		"nav.signIn": "لاگ ان",
+		"nav.login": "لاگ ان",
+		"nav.register": "رجسٹر",
+		"nav.signOut": "لاگ آؤٹ",
+		"nav.update": "اپ ڈیٹ",
+		"home.activeCampaigns": "جاری مہمات",
+		"home.ticketsStartingFrom": "ٹکٹس کی شروعات",
+		"home.drawAutoAnnounced": "جب کسی مہم کے تمام ٹکٹس فروخت ہو جائیں تو قرعہ اندازی خودکار طور پر اگلے دن مقرر ہو جاتی ہے۔",
+		"home.catalogSlow": "اس کنکشن پر مہمات لوڈ ہونے میں معمول سے زیادہ وقت لگ رہا ہے۔",
+		"home.retryConnection": "دوبارہ کوشش کریں",
+		"home.category.All": "سب",
+		"home.category.Cash": "نقد انعام",
+		"home.category.Cash Prize": "نقد انعام",
+		"home.category.Electronics": "الیکٹرانکس",
+		"home.category.Vehicles": "گاڑیاں",
+		"home.category.Gold": "سونا",
+		"home.category.Lifestyle": "لائف اسٹائل",
+		"prize.sold": "فروخت",
+		"prize.available": "دستیاب",
+		"prize.outOf": "کل",
+		"prize.max": "حد",
+		"prize.perUser": "/صارف",
+		"prize.win": "جیتیں",
+		"prize.winner": "فاتح",
+		"prize.winnerAnnounced": "فاتح کا اعلان ہو گیا",
+		"prize.soldOutCountdown": "ٹکٹس ختم · قرعہ اندازی کاؤنٹ ڈاؤن",
+		"prize.ticketsToBuy": "ٹکٹ خریدیں",
+		"prize.each": "فی ٹکٹ",
+		"prize.total": "کل",
+		"prize.buy": "خریدیں",
+		"prize.ticket": "ٹکٹ",
+		"prize.tickets": "ٹکٹس",
+		"prize.officialWinner": "آفیشل انعام فاتح",
+		"prize.winnerName": "فاتح کا نام",
+		"prize.ticketNo": "ٹکٹ نمبر",
+		"prize.viewResult": "فاتح کا اعلان · نتیجہ دیکھیں",
+		"prize.viewNextDayDraw": "تمام ٹکٹس فروخت · قرعہ اندازی دیکھیں",
+		"prize.announced": "اعلان",
+		"prize.drawCompleted": "قرعہ اندازی مکمل",
+		"prize.drawDate": "قرعہ اندازی کی تاریخ",
+		"prize.nextCalendarDay": "100% فروخت پر اگلے دن",
+		"prize.campaignId": "مہم آئی ڈی",
+		"about.badge": "ایپلی کیشن کی تفصیل",
+		"about.title": "قسمت ڈرا موبائل ایپ",
+		"about.installedVersion": "انسٹال شدہ ورژن",
+		"about.latestRelease": "تازہ ترین ورژن",
+		"about.checking": "چیک ہو رہا ہے...",
+		"about.new": "نیا",
+		"about.upToDate": "اپ ٹو ڈیٹ",
+		"about.platform": "پلیٹ فارم",
+		"about.androidNative": "اینڈرائیڈ ایپ",
+		"about.mobileWebApk": "موبائل ویب / اینڈرائیڈ APK",
+		"about.newVersionAvailable": "نیا ورژن دستیاب ہے",
+		"about.updateAppNow": "ابھی اپ ڈیٹ کریں",
+		"about.downloadingApk": "APK ڈاؤن لوڈ ہو رہی ہے...",
+		"about.downloadingCurrent": "موجودہ ورژن ڈاؤن لوڈ ہو رہا ہے...",
+		"about.downloadCurrentVersion": "موجودہ ورژن ڈاؤن لوڈ کریں",
+		"about.updateSafeNote": "APK اپ ڈیٹ خودکار طور پر ڈاؤن لوڈ کرنے کے لیے ایک بار ٹیپ کریں۔ آپ کا اکاؤنٹ، ٹکٹس اور والٹ بیلنس محفوظ رہیں گے۔",
+		"about.appUpToDateTitle": "آپ کی قسمت ڈرا ایپ اپ ٹو ڈیٹ ہے",
+		"about.runningVersion": "موجودہ ورژن",
+		"about.verifiedJustNow": "ابھی تصدیق ہوئی",
+		"about.checkForUpdates": "اپ ڈیٹ چیک کریں",
+		"about.support": "مدد",
+		"about.openDownloadNewTab": "نئے ٹیب میں ڈاؤن لوڈ پیج کھولیں",
+		"checkout.title": "قسمت ڈرا چیک آؤٹ",
+		"checkout.orderConfirmed": "آرڈر کی تصدیق ہو گئی",
+		"checkout.completePayment": "ادائیگی مکمل کریں",
+		"checkout.verifiedReceipt": "تصدیق شدہ رسید",
+		"checkout.secureCheckout": "سیف پے محفوظ چیک آؤٹ",
+		"checkout.paymentMethod": "ادائیگی کا طریقہ",
+		"checkout.autoVerify": "خودکار تصدیق",
+		"checkout.ticketSingular": "ٹکٹ",
+		"checkout.ticketPlural": "ٹکٹس",
+		"checkout.walletTitle": "قسمت ڈرا والٹ بیلنس",
+		"checkout.walletSubtitle": "فوری ٹکٹ کی تصدیق · کوئی فیس نہیں",
+		"checkout.availableWallet": "دستیاب والٹ بیلنس",
+		"checkout.orderTotal": "کل رقم",
+		"checkout.balanceAfter": "ادائیگی کے بعد بیلنس",
+		"checkout.shortfallNeeded": "مزید درکار رقم",
+		"checkout.confirmAndPay": "تصدیق اور ادائیگی",
+		"checkout.payWallet": "والٹ سے ادائیگی",
+		"checkout.payNow": "ابھی ادائیگی کریں",
+		"checkout.submit": "جمع کروائیں",
+		"checkout.confirming": "تصدیق ہو رہی ہے...",
+		"checkout.opening": "کھل رہا ہے...",
+		"checkout.payWithWallet": "والٹ بیلنس سے ادائیگی کریں",
+		"checkout.switchManual": "مینوئل ٹرانسفر پر جائیں",
+		"checkout.method.card": "کارڈ ادائیگی",
+		"checkout.method.google_pay": "گوگل پے",
+		"checkout.method.jazzcash": "جیز کیش",
+		"checkout.method.easypaisa": "ایزی پیسہ",
+		"checkout.method.raast": "راست",
+		"checkout.method.wallet": "والٹ بیلنس",
+		"checkout.method.bank_transfer": "بینک ٹرانسفر",
+		"checkout.methodSub.card": "ویزا · ماسٹر کارڈ",
+		"checkout.methodSub.google_pay": "تیز ڈیجیٹل ادائیگی",
+		"checkout.methodSub.jazzcash": "موبائل والٹ",
+		"checkout.methodSub.easypaisa": "موبائل والٹ",
+		"checkout.methodSub.raast": "فوری SBP ادائیگی",
+		"checkout.methodSub.wallet": "قسمت ڈرا PKR",
+		"checkout.methodSub.bank_transfer": "پاکستانی بینک IBFT",
+		"dash.participantAccount": "صارف اکاؤنٹ",
+		"dash.welcome": "خوش آمدید",
+		"dash.entries": "ٹکٹس",
+		"dash.wallet": "والٹ",
+		"dash.payments": "ادائیگیاں",
+		"dash.upcomingDraws": "آنے والی قرعہ اندازی",
+		"dash.winnings": "انعامات",
+		"dash.alerts": "اطلاعات",
+		"dash.profile": "پروفائل",
+		"dash.walletBalance": "والٹ بیلنس",
+		"dash.confirmedTickets": "تصدیق شدہ ٹکٹس",
+		"dash.personalProfile": "ذاتی پروفائل اور ڈیلیوری معلومات",
+		"dash.fullName": "پورا نام",
+		"dash.callingNumber": "کالنگ نمبر — تمام ممالک (فاتح کال کے لیے)",
+		"dash.city": "شہر",
+		"dash.verifiedEmail": "تصدیق شدہ ای میل",
+		"dash.accountLoginMethod": "لاگ ان کا طریقہ",
+		"dash.deliveryAddress": "انعام کی ڈیلیوری کا پتہ",
+		"dash.saveProfile": "پروفائل محفوظ کریں",
+		"dash.saving": "محفوظ ہو رہا ہے...",
+		"auth.rememberMe": "مجھے یاد رکھیں",
+		"footer.pricesIn": "قیمتیں",
+		"footer.globalCards": "عالمی کارڈ ادائیگیاں قبول ہیں",
+		"footer.rulesRefund": "قوانین اور ریفنڈ پالیسی",
+		"footer.mobileAppDownload": "موبائل ایپ ڈاؤن لوڈ",
+		"footer.customerSupport": "کسٹمر سپورٹ:"
+	}
+};
+var LanguageContext = (0, import_react.createContext)(null);
+function readInitialLanguage() {
+	if (typeof window === "undefined") return "en";
+	try {
+		const saved = window.localStorage.getItem(STORAGE_KEY);
+		if (saved === "ur" || saved === "en") return saved;
+	} catch {}
+	return "en";
+}
+function LanguageProvider({ children }) {
+	const [lang, setLangState] = (0, import_react.useState)(readInitialLanguage);
+	(0, import_react.useEffect)(() => {
+		if (typeof document !== "undefined") document.documentElement.lang = lang;
+		try {
+			window.localStorage.setItem(STORAGE_KEY, lang);
+		} catch {}
+	}, [lang]);
+	const setLang = (0, import_react.useCallback)((next) => {
+		setLangState(next === "ur" ? "ur" : "en");
+	}, []);
+	const toggleLang = (0, import_react.useCallback)(() => {
+		setLangState((prev) => prev === "ur" ? "en" : "ur");
+	}, []);
+	const t = (0, import_react.useCallback)((key) => {
+		return TRANSLATIONS[lang][key] ?? TRANSLATIONS.en[key];
+	}, [lang]);
+	const translateCategory = (0, import_react.useCallback)((category) => {
+		const lookup = `home.category.${category}`;
+		if (lookup in TRANSLATIONS[lang]) return TRANSLATIONS[lang][lookup];
+		return category;
+	}, [lang]);
+	const value = (0, import_react.useMemo)(() => ({
+		lang,
+		isUrdu: lang === "ur",
+		setLang,
+		toggleLang,
+		t,
+		translateCategory
+	}), [
+		lang,
+		setLang,
+		toggleLang,
+		t,
+		translateCategory
+	]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LanguageContext.Provider, {
+		value,
+		children
+	});
+}
+function useLanguage() {
+	const ctx = (0, import_react.useContext)(LanguageContext);
+	if (!ctx) return {
+		lang: "en",
+		isUrdu: false,
+		setLang: () => {},
+		toggleLang: () => {},
+		t: (key) => TRANSLATIONS.en[key],
+		translateCategory: (category) => category
+	};
+	return ctx;
+}
+// src/components/BrandLogo.tsx
+var SIZE_MAP = {
+	sm: {
+		box: "w-7 h-7 sm:w-8 sm:h-8 rounded-lg",
+		text: "text-[15px] sm:text-base"
+	},
+	md: {
+		box: "w-9 h-9 rounded-xl",
+		text: "text-xl"
+	},
+	lg: {
+		box: "w-11 h-11 rounded-xl",
+		text: "text-2xl"
+	}
+};
+var QISMATDRAW_LOGO_SRC = "/pwa-192x192.png?v=2";
+function BrandLogo({ size = "md", showWordmark = true, className = "" }) {
+	const [imgError, setImgError] = (0, import_react.useState)(false);
+	const dims = SIZE_MAP[size];
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: `inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 ${className}`,
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+			className: `${dims.box} relative inline-flex items-center justify-center overflow-hidden bg-[#04114E] border border-indigo-400/30 shadow-xs shrink-0`,
+			children: !imgError ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+				src: QISMATDRAW_LOGO_SRC,
+				alt: "QismatDraw logo",
+				referrerPolicy: "no-referrer",
+				onError: () => setImgError(true),
+				className: "w-full h-full object-cover object-center"
+			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				className: "font-display font-extrabold text-amber-300 text-sm leading-none",
+				children: "Q"
+			})
+		}), showWordmark && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+			className: `${dims.text} font-extrabold tracking-tight text-zinc-900 font-display leading-none`,
+			children: ["Qismat", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				className: "text-[#312ECB]",
+				children: "Draw"
+			})]
+		})]
+	});
+}
+// src/components/AboutAppModal.tsx
+function AboutAppModal({ open, onClose, paymentSettings, publicShareOrigin = "", onOpenRules, onOpenFaq }) {
+	const { t } = useLanguage();
+	const [serverApkVersion, setServerApkVersion] = (0, import_react.useState)("");
+	const [serverApkUrl, setServerApkUrl] = (0, import_react.useState)("");
+	const [checking, setChecking] = (0, import_react.useState)(false);
+	const [checkedOnce, setCheckedOnce] = (0, import_react.useState)(false);
+	const [updating, setUpdating] = (0, import_react.useState)(false);
+	const [downloadingCurrent, setDownloadingCurrent] = (0, import_react.useState)(false);
+	const [downloadProgress, setDownloadProgress] = (0, import_react.useState)(null);
+	const [readyBlobUrl, setReadyBlobUrl] = (0, import_react.useState)("");
+	const [readyFilename, setReadyFilename] = (0, import_react.useState)("");
+	const [cookieBlocked, setCookieBlocked] = (0, import_react.useState)(false);
+	const [statusMessage, setStatusMessage] = (0, import_react.useState)("");
+	const isNative = isRunningInsideNativeWrapper();
+	(0, import_react.useEffect)(() => {
+		return () => {
+			if (readyBlobUrl) try {
+				URL.revokeObjectURL(readyBlobUrl);
+			} catch {}
+		};
+	}, [readyBlobUrl]);
+	const checkForUpdates = (0, import_react.useCallback)(async (showFeedback = false) => {
+		setChecking(true);
+		if (showFeedback) setStatusMessage("");
+		try {
+			const cfg = await fetchMobileAppConfig(true);
+			const v = normalizeAppVersion(cfg.androidApkVersion);
+			if (v) setServerApkVersion(v);
+			if (cfg.androidApkUrl) setServerApkUrl(cfg.androidApkUrl);
+			setCheckedOnce(true);
+			if (showFeedback) {
+				const nextState = computeAndroidUpdateState({
+					androidLatestVersion: paymentSettings.androidLatestVersion,
+					androidUpdateUrl: paymentSettings.androidUpdateUrl,
+					androidUpdateNotes: paymentSettings.androidUpdateNotes,
+					forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+					paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+					publicShareOrigin,
+					serverApkVersion: v,
+					serverApkUrl: cfg.androidApkUrl
+				});
+				setStatusMessage(nextState.hasUpdate ? `New version v${nextState.latestVersion} found! Tap "Update App Now" below to download and install.` : `You are running the latest version (v${INSTALLED_MOBILE_APP_VERSION}).`);
+			}
+		} catch {
+			setCheckedOnce(true);
+			if (showFeedback) {
+				const nextState = computeAndroidUpdateState({
+					androidLatestVersion: paymentSettings.androidLatestVersion,
+					androidUpdateUrl: paymentSettings.androidUpdateUrl,
+					androidUpdateNotes: paymentSettings.androidUpdateNotes,
+					forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+					paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+					publicShareOrigin
+				});
+				setStatusMessage(nextState.hasUpdate ? `New version v${nextState.latestVersion} is ready to install.` : `Checked live version — you are up to date (v${INSTALLED_MOBILE_APP_VERSION}).`);
+			}
+		} finally {
+			setChecking(false);
+		}
+	}, [
+		paymentSettings.androidLatestVersion,
+		paymentSettings.androidUpdateUrl,
+		paymentSettings.androidUpdateNotes,
+		paymentSettings.forceAndroidUpdate,
+		paymentSettings.publicShareOrigin,
+		publicShareOrigin
+	]);
+	(0, import_react.useEffect)(() => {
+		if (!open) return;
+		setStatusMessage("");
+		checkForUpdates(false);
+	}, [open, checkForUpdates]);
+	const updateInfo = (0, import_react.useMemo)(() => computeAndroidUpdateState({
+		androidLatestVersion: paymentSettings.androidLatestVersion,
+		androidUpdateUrl: paymentSettings.androidUpdateUrl,
+		androidUpdateNotes: paymentSettings.androidUpdateNotes,
+		forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+		paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+		publicShareOrigin,
+		serverApkVersion,
+		serverApkUrl
+	}), [
+		paymentSettings.androidLatestVersion,
+		paymentSettings.androidUpdateUrl,
+		paymentSettings.androidUpdateNotes,
+		paymentSettings.forceAndroidUpdate,
+		paymentSettings.publicShareOrigin,
+		publicShareOrigin,
+		serverApkVersion,
+		serverApkUrl
+	]);
+	if (!open) return null;
+	const handleStartUpdateDownload = async () => {
+		setUpdating(true);
+		setCookieBlocked(false);
+		setDownloadProgress({
+			receivedBytes: 0,
+			totalBytes: 0,
+			percent: 0
+		});
+		setStatusMessage("");
+		try {
+			const res = await triggerAutomaticAppUpdate({
+				updateInfo,
+				isNative,
+				openExternalUrl: openExternalUrlInBrowser,
+				keepBlobUrl: true,
+				onProgress: (progress) => setDownloadProgress(progress)
+			});
+			if (res.blobUrl) {
+				if (readyBlobUrl && readyBlobUrl !== res.blobUrl) try {
+					URL.revokeObjectURL(readyBlobUrl);
+				} catch {}
+				setReadyBlobUrl(res.blobUrl);
+				setReadyFilename(res.filename);
+			}
+			if (res.mode === "cookie_blocked") {
+				setCookieBlocked(true);
+				setStatusMessage("This embedded preview blocked file downloads. Tap \"Open Download Page in New Tab\" below to download and install the APK cleanly.");
+			} else setStatusMessage(res.mode === "direct_download" ? `Verified QismatDraw v${updateInfo.latestVersion} APK ready! Tap the file in Chrome Downloads to install, or tap "Save ${res.filename}" below.` : `Opening automatic installer for QismatDraw v${updateInfo.latestVersion}... Once the APK finishes downloading, tap Install.`);
+		} finally {
+			setUpdating(false);
+		}
+	};
+	const handleDownloadCurrentVersion = async () => {
+		if (updating || downloadingCurrent) return;
+		const currentFilename = `QismatDraw-v${INSTALLED_MOBILE_APP_VERSION}.apk`;
+		setDownloadingCurrent(true);
+		setCookieBlocked(false);
+		setDownloadProgress({
+			receivedBytes: 0,
+			totalBytes: 0,
+			percent: 0
+		});
+		setStatusMessage("");
+		try {
+			if (isNative) {
+				await openExternalUrlInBrowser(`${resolveMobileBackendOrigin()}/download?autodownload=1`);
+				setStatusMessage(`Opening Chrome to download current version (v${INSTALLED_MOBILE_APP_VERSION}) APK automatically. Tap the file once downloaded to install.`);
+				return;
+			}
+			const res = await downloadVerifiedApkFile({
+				urls: ["/downloads/qismatdraw.apk", serverApkUrl].filter(Boolean),
+				filename: currentFilename,
+				keepBlobUrl: true,
+				onProgress: (progress) => setDownloadProgress(progress)
+			});
+			if (res.ok) {
+				if (res.blobUrl) {
+					if (readyBlobUrl && readyBlobUrl !== res.blobUrl) try {
+						URL.revokeObjectURL(readyBlobUrl);
+					} catch {}
+					setReadyBlobUrl(res.blobUrl);
+					setReadyFilename(res.filename);
+				}
+				setStatusMessage(`Current version QismatDraw v${INSTALLED_MOBILE_APP_VERSION} APK verified & ready! Tap the file in Chrome Downloads to install, or tap "Save ${currentFilename}" below.`);
+			} else {
+				setCookieBlocked(true);
+				setStatusMessage("This embedded preview blocked file downloads. Tap \"Open Download Page in New Tab\" below to download the current APK cleanly.");
+			}
+		} finally {
+			setDownloadingCurrent(false);
+		}
+	};
+	const isBusyDownloading = updating || downloadingCurrent;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": "About QismatDraw",
+		className: "fixed inset-0 z-[70] bg-zinc-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4",
+		onClick: (e) => {
+			if (e.target === e.currentTarget) onClose();
+		},
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-zinc-200 max-h-[90vh] flex flex-col",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "bg-gradient-to-br from-[#04145E] via-[#0B227A] to-[#312ECB] px-5 pt-5 pb-5 text-white relative shrink-0",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: onClose,
+					"aria-label": "Close About dialog",
+					className: "absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-4 h-4" })
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-3",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "bg-white rounded-2xl p-1.5 shadow-sm shrink-0",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BrandLogo, {
+							size: "sm",
+							showWordmark: false
+						})
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-200",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Info, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("about.badge") })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							className: "text-lg font-extrabold font-display tracking-tight leading-snug",
+							children: t("about.title")
+						})]
+					})]
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "p-5 space-y-4 overflow-y-auto",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl border border-zinc-200 bg-zinc-50 p-4 space-y-3",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2 text-xs font-semibold text-zinc-600",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Smartphone, { className: "w-4 h-4 text-[#312ECB]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("about.installedVersion") })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "font-mono-tabular text-sm font-extrabold text-zinc-900",
+									children: ["v", INSTALLED_MOBILE_APP_VERSION]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/80",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-xs font-semibold text-zinc-600",
+									children: t("about.latestRelease")
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "font-mono-tabular text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5",
+									children: checking ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3 h-3 animate-spin text-[#312ECB]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("about.checking") })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["v", updateInfo.latestVersion] }), updateInfo.hasUpdate ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "px-2 py-0.5 rounded-full bg-[#FF2A6D] text-white text-[10px] font-extrabold",
+										children: t("about.new")
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold",
+										children: t("about.upToDate")
+									})] })
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/80 text-xs",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "font-semibold text-zinc-600",
+									children: t("about.platform")
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-zinc-800 font-medium",
+									children: isNative ? t("about.androidNative") : t("about.mobileWebApk")
+								})]
+							})
+						]
+					}),
+					updateInfo.hasUpdate ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 space-y-3",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-start gap-2.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "w-9 h-9 rounded-xl bg-[#312ECB] text-white flex items-center justify-center shrink-0",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-4 h-4 text-amber-300" })
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-sm font-extrabold text-zinc-900 leading-tight",
+										children: [
+											t("about.newVersionAvailable"),
+											" (v",
+											updateInfo.latestVersion,
+											")"
+										]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs text-zinc-600 mt-1 leading-relaxed",
+										children: updateInfo.releaseNotes
+									})]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								disabled: isBusyDownloading,
+								onClick: () => void handleStartUpdateDownload(),
+								className: "w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-65 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors shadow-md shadow-[#312ECB]/20 cursor-pointer",
+								children: updating ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: downloadProgress && downloadProgress.percent !== null ? `${t("about.downloadingApk")} ${downloadProgress.percent}%` : t("about.downloadingApk") })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									t("about.updateAppNow"),
+									" (v",
+									updateInfo.latestVersion,
+									")"
+								] })] })
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								disabled: isBusyDownloading,
+								onClick: () => void handleDownloadCurrentVersion(),
+								className: "w-full py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-50 border border-indigo-200 disabled:opacity-65 text-[#312ECB] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
+								children: downloadingCurrent ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: downloadProgress && downloadProgress.percent !== null ? `${t("about.downloadingCurrent")} ${downloadProgress.percent}%` : t("about.downloadingCurrent") })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									t("about.downloadCurrentVersion"),
+									" (v",
+									INSTALLED_MOBILE_APP_VERSION,
+									")"
+								] })] })
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-start gap-1.5 text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("about.updateSafeNote") })]
+							})
+						]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-5 h-5 text-emerald-700 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "text-xs font-extrabold text-emerald-950",
+								children: t("about.appUpToDateTitle")
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "text-[11px] text-emerald-800",
+								children: [
+									t("about.runningVersion"),
+									" v",
+									INSTALLED_MOBILE_APP_VERSION,
+									checkedOnce ? ` · ${t("about.verifiedJustNow")}` : ""
+								]
+							})] })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								disabled: isBusyDownloading,
+								onClick: () => void handleDownloadCurrentVersion(),
+								className: "w-full py-2.5 px-3.5 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer disabled:opacity-60",
+								children: downloadingCurrent ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: downloadProgress && downloadProgress.percent !== null ? `${t("about.downloadingCurrent")} ${downloadProgress.percent}%` : t("about.downloadingCurrent") })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									t("about.downloadCurrentVersion"),
+									" (v",
+									INSTALLED_MOBILE_APP_VERSION,
+									")"
+								] })] })
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								disabled: checking || isBusyDownloading,
+								onClick: () => void checkForUpdates(true),
+								className: "w-full py-2.5 px-3 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-900 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: `w-3.5 h-3.5 ${checking ? "animate-spin" : ""}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: checking ? t("about.checking") : t("about.checkForUpdates") })]
+							})]
+						})]
+					}),
+					isBusyDownloading && downloadProgress && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "space-y-1",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "w-full h-2 rounded-full bg-indigo-100 overflow-hidden",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "h-full bg-[#312ECB] transition-all duration-150",
+								style: { width: `${Math.max(4, downloadProgress.percent ?? 15)}%` }
+							})
+						})
+					}),
+					statusMessage && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs font-medium text-[#0B227A] leading-relaxed space-y-2",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: statusMessage }),
+							readyBlobUrl && readyFilename && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+								href: readyBlobUrl,
+								download: readyFilename,
+								className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }),
+									"Save ",
+									readyFilename,
+									" Now"
+								]
+							}),
+							cookieBlocked && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+								href: buildCurrentOriginDownloadUrl(true),
+								target: "_blank",
+								rel: "noopener noreferrer",
+								className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), t("about.openDownloadNewTab")]
+							})
+						]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "pt-2 pb-[env(safe-area-inset-bottom)] border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "font-mono-tabular",
+							children: "app.qismatdraw.mobile"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-3",
+							children: [onOpenRules && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => {
+									onClose();
+									onOpenRules();
+								},
+								className: "font-semibold text-zinc-700 hover:text-[#312ECB] cursor-pointer",
+								children: t("nav.rules")
+							}), onOpenFaq && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => {
+									onClose();
+									onOpenFaq();
+								},
+								className: "font-semibold text-zinc-700 hover:text-[#312ECB] cursor-pointer",
+								children: t("about.support")
+							})]
+						})]
+					})
+				]
+			})]
+		})
+	});
+}
 // src/lib/callingCodes.ts
 /**
 * Comprehensive global country calling codes (ITU-T E.164) covering all countries worldwide.
@@ -54555,812 +56780,6 @@ function formatMoneyFromPkr(amountPkr, currencyCode, paymentSettings) {
 	});
 	return `${option.code} ${formatted}`;
 }
-// node_modules/@firebase/functions/dist/esm/index.esm.js
-/**
-* @license
-* Copyright 2017 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-/**
-* @license
-* Copyright 2020 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-/**
-* Type constant for Firebase Functions.
-*/
-var FUNCTIONS_TYPE = "functions";
-/**
-* @license
-* Copyright 2017 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-/**
-* @license
-* Copyright 2017 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-/**
-* Helper class to get metadata that should be included with a function call.
-* @internal
-*/
-var ContextProvider = class {
-	constructor(app, authProvider, messagingProvider, appCheckProvider) {
-		this.app = app;
-		this.auth = null;
-		this.messaging = null;
-		this.appCheck = null;
-		this.serverAppAppCheckToken = null;
-		if (_isFirebaseServerApp(app) && app.settings.appCheckToken) this.serverAppAppCheckToken = app.settings.appCheckToken;
-		this.auth = authProvider.getImmediate({ optional: true });
-		this.messaging = messagingProvider.getImmediate({ optional: true });
-		if (!this.auth) authProvider.get().then((auth) => this.auth = auth, () => {});
-		if (!this.messaging) messagingProvider.get().then((messaging) => this.messaging = messaging, () => {});
-		if (!this.appCheck) appCheckProvider === null || appCheckProvider === void 0 || appCheckProvider.get().then((appCheck) => this.appCheck = appCheck, () => {});
-	}
-	async getAuthToken() {
-		if (!this.auth) return;
-		try {
-			const token = await this.auth.getToken();
-			return token === null || token === void 0 ? void 0 : token.accessToken;
-		} catch (e) {
-			return;
-		}
-	}
-	async getMessagingToken() {
-		if (!this.messaging || !("Notification" in self) || Notification.permission !== "granted") return;
-		try {
-			return await this.messaging.getToken();
-		} catch (e) {
-			return;
-		}
-	}
-	async getAppCheckToken(limitedUseAppCheckTokens) {
-		if (this.serverAppAppCheckToken) return this.serverAppAppCheckToken;
-		if (this.appCheck) {
-			const result = limitedUseAppCheckTokens ? await this.appCheck.getLimitedUseToken() : await this.appCheck.getToken();
-			if (result.error) return null;
-			return result.token;
-		}
-		return null;
-	}
-	async getContext(limitedUseAppCheckTokens) {
-		return {
-			authToken: await this.getAuthToken(),
-			messagingToken: await this.getMessagingToken(),
-			appCheckToken: await this.getAppCheckToken(limitedUseAppCheckTokens)
-		};
-	}
-};
-/**
-* @license
-* Copyright 2017 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-var DEFAULT_REGION = "us-central1";
-/**
-* The main class for the Firebase Functions SDK.
-* @internal
-*/
-var FunctionsService = class {
-	/**
-	* Creates a new Functions service for the given app.
-	* @param app - The FirebaseApp to use.
-	*/
-	constructor(app, authProvider, messagingProvider, appCheckProvider, regionOrCustomDomain = DEFAULT_REGION, fetchImpl = (...args) => fetch(...args)) {
-		this.app = app;
-		this.fetchImpl = fetchImpl;
-		this.emulatorOrigin = null;
-		this.contextProvider = new ContextProvider(app, authProvider, messagingProvider, appCheckProvider);
-		this.cancelAllRequests = new Promise((resolve) => {
-			this.deleteService = () => {
-				return Promise.resolve(resolve());
-			};
-		});
-		try {
-			const url = new URL(regionOrCustomDomain);
-			this.customDomain = url.origin + (url.pathname === "/" ? "" : url.pathname);
-			this.region = DEFAULT_REGION;
-		} catch (e) {
-			this.customDomain = null;
-			this.region = regionOrCustomDomain;
-		}
-	}
-	_delete() {
-		return this.deleteService();
-	}
-	/**
-	* Returns the URL for a callable with the given name.
-	* @param name - The name of the callable.
-	* @internal
-	*/
-	_url(name) {
-		const projectId = this.app.options.projectId;
-		if (this.emulatorOrigin !== null) return `${this.emulatorOrigin}/${projectId}/${this.region}/${name}`;
-		if (this.customDomain !== null) return `${this.customDomain}/${name}`;
-		return `https://${this.region}-${projectId}.cloudfunctions.net/${name}`;
-	}
-};
-/**
-* Modify this instance to communicate with the Cloud Functions emulator.
-*
-* Note: this must be called before this instance has been used to do any operations.
-*
-* @param host The emulator host (ex: localhost)
-* @param port The emulator port (ex: 5001)
-* @public
-*/
-function connectFunctionsEmulator$1(functionsInstance, host, port) {
-	const useSsl = isCloudWorkstation(host);
-	functionsInstance.emulatorOrigin = `http${useSsl ? "s" : ""}://${host}:${port}`;
-	if (useSsl) pingServer(functionsInstance.emulatorOrigin + "/backends");
-}
-var name = "@firebase/functions";
-var version = "0.14.0";
-/**
-* @license
-* Copyright 2019 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-var AUTH_INTERNAL_NAME = "auth-internal";
-var APP_CHECK_INTERNAL_NAME = "app-check-internal";
-var MESSAGING_INTERNAL_NAME = "messaging-internal";
-function registerFunctions(variant) {
-	const factory = (container, { instanceIdentifier: regionOrCustomDomain }) => {
-		return new FunctionsService(container.getProvider("app").getImmediate(), container.getProvider(AUTH_INTERNAL_NAME), container.getProvider(MESSAGING_INTERNAL_NAME), container.getProvider(APP_CHECK_INTERNAL_NAME), regionOrCustomDomain);
-	};
-	_registerComponent(new Component$1(FUNCTIONS_TYPE, factory, "PUBLIC").setMultipleInstances(true));
-	registerVersion(name, version, variant);
-	registerVersion(name, version, "esm2020");
-}
-/**
-* @license
-* Copyright 2020 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-/**
-* Returns a {@link Functions} instance for the given app.
-* @param app - The {@link @firebase/app#FirebaseApp} to use.
-* @param regionOrCustomDomain - one of:
-*   a) The region the callable functions are located in (ex: us-central1)
-*   b) A custom domain hosting the callable functions (ex: https://mydomain.com)
-* @public
-*/
-function getFunctions(app = getApp(), regionOrCustomDomain = DEFAULT_REGION) {
-	const functionsInstance = _getProvider(getModularInstance(app), FUNCTIONS_TYPE).getImmediate({ identifier: regionOrCustomDomain });
-	const emulator = getDefaultEmulatorHostnameAndPort("functions");
-	if (emulator) connectFunctionsEmulator(functionsInstance, ...emulator);
-	return functionsInstance;
-}
-/**
-* Modify this instance to communicate with the Cloud Functions emulator.
-*
-* Note: this must be called before this instance has been used to do any operations.
-*
-* @param host - The emulator host (ex: localhost)
-* @param port - The emulator port (ex: 5001)
-* @public
-*/
-function connectFunctionsEmulator(functionsInstance, host, port) {
-	connectFunctionsEmulator$1(getModularInstance(functionsInstance), host, port);
-}
-/**
-* Cloud Functions for Firebase
-*
-* @packageDocumentation
-*/
-/**
-* @license
-* Copyright 2017 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-registerFunctions();
-// node_modules/firebase/app/dist/esm/index.esm.js
-/**
-* @license
-* Copyright 2020 Google LLC
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
-registerVersion("firebase", "13.4.0", "app");
-var firebase_applet_config_default = {
-	projectId: "gen-lang-client-0388443457",
-	appId: "1:496743786516:web:aaddf8939ec99ed8de1f01",
-	apiKey: "AIzaSyC0FwsGt0GmuXIiBqtXpHJm8RHAL6ej4ZY",
-	authDomain: "gen-lang-client-0388443457.firebaseapp.com",
-	firestoreDatabaseId: "ai-studio-qismatdraw-4c63c0f5-86d9-40af-80e9-db505a414aac",
-	storageBucket: "gen-lang-client-0388443457.firebasestorage.app",
-	messagingSenderId: "496743786516",
-	measurementId: "",
-	oAuthClientId: "496743786516-t7m5pbjcop3j63hpr3d51j3jjhhcbkm2.apps.googleusercontent.com",
-	recaptchaSiteKey: ""
-};
-// src/lib/firebase.ts
-var app = initializeApp(firebase_applet_config_default);
-var db = (() => {
-	try {
-		return initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, firebase_applet_config_default.firestoreDatabaseId);
-	} catch {
-		return getFirestore(app, firebase_applet_config_default.firestoreDatabaseId);
-	}
-})();
-var auth = (() => {
-	try {
-		return initializeAuth(app, {
-			persistence: [
-				indexedDBLocalPersistence,
-				browserLocalPersistence,
-				browserSessionPersistence,
-				inMemoryPersistence
-			],
-			popupRedirectResolver: browserPopupRedirectResolver
-		});
-	} catch {
-		return getAuth(app);
-	}
-})();
-getFunctions(app, "us-central1");
-var googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
-var OperationType = /* @__PURE__ */ function(OperationType) {
-	OperationType["CREATE"] = "create";
-	OperationType["UPDATE"] = "update";
-	OperationType["DELETE"] = "delete";
-	OperationType["LIST"] = "list";
-	OperationType["GET"] = "get";
-	OperationType["WRITE"] = "write";
-	return OperationType;
-}({});
-function buildFirestoreError(error, operationType, path) {
-	var _auth$currentUser, _auth$currentUser2, _auth$currentUser3, _auth$currentUser4, _auth$currentUser5, _auth$currentUser6;
-	const errInfo = {
-		error: error instanceof Error ? error.message : String(error),
-		authInfo: {
-			userId: (_auth$currentUser = auth.currentUser) === null || _auth$currentUser === void 0 ? void 0 : _auth$currentUser.uid,
-			email: (_auth$currentUser2 = auth.currentUser) === null || _auth$currentUser2 === void 0 ? void 0 : _auth$currentUser2.email,
-			emailVerified: (_auth$currentUser3 = auth.currentUser) === null || _auth$currentUser3 === void 0 ? void 0 : _auth$currentUser3.emailVerified,
-			isAnonymous: (_auth$currentUser4 = auth.currentUser) === null || _auth$currentUser4 === void 0 ? void 0 : _auth$currentUser4.isAnonymous,
-			tenantId: (_auth$currentUser5 = auth.currentUser) === null || _auth$currentUser5 === void 0 ? void 0 : _auth$currentUser5.tenantId,
-			providerInfo: ((_auth$currentUser6 = auth.currentUser) === null || _auth$currentUser6 === void 0 || (_auth$currentUser6 = _auth$currentUser6.providerData) === null || _auth$currentUser6 === void 0 ? void 0 : _auth$currentUser6.map((provider) => ({
-				providerId: provider.providerId,
-				email: provider.email
-			}))) || []
-		},
-		operationType,
-		path
-	};
-	console.error("Firestore Error: ", JSON.stringify(errInfo));
-	return new Error(JSON.stringify(errInfo));
-}
-function handleFirestoreError(error, operationType, path) {
-	throw buildFirestoreError(error, operationType, path);
-}
-function formatUserFriendlyFirebaseError(error, fallback) {
-	const trimmed = (error instanceof Error ? error.message : String(error || "")).trim();
-	if (!trimmed) return fallback;
-	let extracted = trimmed;
-	if (trimmed.startsWith("{") && trimmed.endsWith("}")) try {
-		const parsed = JSON.parse(trimmed);
-		if (typeof parsed.error === "string" && parsed.error.trim()) extracted = parsed.error.trim();
-	} catch {}
-	const lower = extracted.toLowerCase();
-	if (lower.includes("missing or insufficient permissions") || lower.includes("permission-denied")) return "Permission check failed. Please ensure you are signed in with the authorized account and try again.";
-	if (lower.includes("resource-exhausted") || lower.includes("quota exceeded")) return "Daily database request limit reached temporarily. Please try again later.";
-	if (lower.includes("unavailable") || lower.includes("client is offline") || lower.includes("network-request-failed")) return "Unable to reach the server right now. Please check your internet connection and try again.";
-	if (lower.includes("unauthenticated")) return "Your sign-in session expired. Please sign in again and retry.";
-	if (lower.includes("deadline-exceeded")) return "The request timed out. Please try again in a moment.";
-	if (extracted.startsWith("Firebase: Error (")) return fallback;
-	return extracted;
-}
-async function testConnection() {
-	try {
-		await getDocFromServer(doc(db, "test", "connection"));
-	} catch (error) {
-		if (error instanceof Error && error.message.includes("the client is offline")) console.error("Please check your Firebase configuration.");
-	}
-}
-testConnection();
-// src/lib/formatters.ts
-function formatPkr(amount) {
-	return `PKR ${(Number.isFinite(amount) ? Math.round(amount) : 0).toLocaleString("en-PK")}`;
-}
-function formatPktDateTime(value) {
-	if (!value) return "Pending Schedule";
-	let date;
-	if (typeof value === "string") date = new Date(value);
-	else if (value instanceof Date) date = value;
-	else if (typeof value.toDate === "function") date = value.toDate();
-	else return "Pending Schedule";
-	if (Number.isNaN(date.getTime())) return "Pending Schedule";
-	return new Intl.DateTimeFormat("en-PK", {
-		dateStyle: "medium",
-		timeStyle: "short",
-		timeZone: "Asia/Karachi"
-	}).format(date) + " PKT";
-}
-function resolveDateValue(value) {
-	if (!value) return null;
-	let date;
-	if (typeof value === "string") date = new Date(value);
-	else if (value instanceof Date) date = value;
-	else if (typeof value.toDate === "function") date = value.toDate();
-	else return null;
-	return Number.isNaN(date.getTime()) ? null : date;
-}
-var PKT_OFFSET_MS = 18e6;
-function isoToPktDateAndTime(iso) {
-	const base = resolveDateValue(iso) || new Date(Date.now() + 864e5);
-	const pkt = new Date(base.getTime() + PKT_OFFSET_MS);
-	const pad = (n) => String(n).padStart(2, "0");
-	return {
-		date: `${pkt.getUTCFullYear()}-${pad(pkt.getUTCMonth() + 1)}-${pad(pkt.getUTCDate())}`,
-		time: `${pad(pkt.getUTCHours())}:${pad(pkt.getUTCMinutes())}`
-	};
-}
-function pktDateAndTimeToIso(dateStr, timeStr) {
-	const dateMatch = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-	const timeMatch = timeStr.trim().match(/^(\d{2}):(\d{2})$/);
-	if (!dateMatch || !timeMatch) return null;
-	const year = Number(dateMatch[1]);
-	const month = Number(dateMatch[2]);
-	const day = Number(dateMatch[3]);
-	const hour = Number(timeMatch[1]);
-	const minute = Number(timeMatch[2]);
-	if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-	const utcMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0) - PKT_OFFSET_MS;
-	const result = new Date(utcMs);
-	if (Number.isNaN(result.getTime())) return null;
-	return result.toISOString();
-}
-/**
-* Automatically schedules a lucky draw for the following calendar day at 8:00 PM PKT (15:00 UTC)
-* when all tickets for a prize are sold out.
-*/
-function computeNextCalendarDayDrawIso(fromDate = /* @__PURE__ */ new Date()) {
-	const pktNow = new Date(fromDate.getTime() + PKT_OFFSET_MS);
-	const nextPktDay = new Date(Date.UTC(pktNow.getUTCFullYear(), pktNow.getUTCMonth(), pktNow.getUTCDate() + 1, 20, 0, 0, 0));
-	return (/* @__PURE__ */ new Date(nextPktDay.getTime() - PKT_OFFSET_MS)).toISOString();
-}
-function formatTicketNumber(code, seq) {
-	return `QD-${code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "DRAW"}-${String(seq).padStart(4, "0")}`;
-}
-function generateId(prefix) {
-	const rand = Math.random().toString(36).slice(2, 8);
-	return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, "_");
-}
-function downloadCsvReport(filename, headers, rows) {
-	const escapeCell = (cell) => {
-		const str = String(cell ?? "");
-		if (str.includes(",") || str.includes("\"") || str.includes("\n")) return `"${str.replace(/"/g, "\"\"")}"`;
-		return str;
-	};
-	const csv = [headers.map(escapeCell).join(","), ...rows.map((r) => r.map(escapeCell).join(","))].join("\n");
-	const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement("a");
-	a.href = url;
-	a.download = filename;
-	document.body.appendChild(a);
-	a.click();
-	document.body.removeChild(a);
-	URL.revokeObjectURL(url);
-}
-function normalizeCallingNumberDigits(raw) {
-	let digits = raw.replace(/\D/g, "");
-	if (digits.startsWith("00")) digits = digits.slice(2);
-	if (digits.length === 11 && digits.startsWith("03")) digits = `92${digits.slice(1)}`;
-	return digits;
-}
-function phoneToAuthEmail(rawPhone) {
-	return `phone.${normalizeCallingNumberDigits(rawPhone)}@phone.qismatdraw.app`;
-}
-function isSyntheticPhoneAuthEmail(email) {
-	return Boolean(email && email.toLowerCase().endsWith("@phone.qismatdraw.app"));
-}
-function isDevPreviewOrigin() {
-	if (typeof window === "undefined") return false;
-	return window.location.hostname.startsWith("ais-dev-");
-}
-function isAiStudioPreviewOrigin() {
-	if (typeof window === "undefined") return false;
-	const host = window.location.hostname.toLowerCase();
-	return host.startsWith("ais-dev-") || host.startsWith("ais-pre-");
-}
-var PUBLIC_SHARE_ORIGIN_STORAGE_KEY = "qismatdraw_public_share_origin";
-function normalizeCustomPublicOrigin(raw) {
-	if (!raw) return "";
-	const trimmed = raw.trim();
-	if (!trimmed) return "";
-	const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-	try {
-		const parsed = new URL(withProto);
-		if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
-		if (!parsed.hostname || !parsed.hostname.includes(".")) return "";
-		return parsed.origin;
-	} catch {
-		return "";
-	}
-}
-function getSavedPublicShareOrigin() {
-	if (typeof window === "undefined") return "";
-	try {
-		return normalizeCustomPublicOrigin(window.localStorage.getItem(PUBLIC_SHARE_ORIGIN_STORAGE_KEY));
-	} catch {
-		return "";
-	}
-}
-function setSavedPublicShareOrigin(origin) {
-	const normalized = normalizeCustomPublicOrigin(origin);
-	if (typeof window !== "undefined") try {
-		if (normalized) window.localStorage.setItem(PUBLIC_SHARE_ORIGIN_STORAGE_KEY, normalized);
-		else window.localStorage.removeItem(PUBLIC_SHARE_ORIGIN_STORAGE_KEY);
-	} catch {}
-	return normalized;
-}
-function sanitizeSharedPrizeId(raw) {
-	if (!raw) return "";
-	let decoded = raw.trim();
-	if (/%[0-9a-fA-F]{2}/.test(decoded)) try {
-		decoded = decodeURIComponent(decoded);
-	} catch {}
-	return (decoded.replace(/&amp;/gi, "&").split(/[\s/?#&=]/)[0] || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
-}
-function getPublicAppOrigin(useSharedPreviewOrigin = false, customPublicOrigin) {
-	const cleanCustom = normalizeCustomPublicOrigin(customPublicOrigin);
-	if (cleanCustom) return cleanCustom;
-	if (typeof window === "undefined") return "https://qismatdraw.app";
-	const rawOrigin = window.location.origin;
-	if (!(typeof rawOrigin === "string" && rawOrigin !== "null" && (rawOrigin.startsWith("https://") || rawOrigin.startsWith("http://")))) return getSavedPublicShareOrigin() || "https://qismatdraw.app";
-	const host = window.location.hostname.toLowerCase();
-	if (host.startsWith("ais-dev-") || host.startsWith("ais-pre-") || host === "localhost" || host === "127.0.0.1") {
-		const saved = getSavedPublicShareOrigin();
-		if (saved) try {
-			const savedHost = new URL(saved).hostname.toLowerCase();
-			if (!savedHost.startsWith("ais-dev-") && !savedHost.startsWith("ais-pre-")) return saved;
-		} catch {}
-	}
-	if (useSharedPreviewOrigin && host.startsWith("ais-dev-")) return rawOrigin.replace("://ais-dev-", "://ais-pre-");
-	return rawOrigin;
-}
-function buildCampaignShareUrl(prizeId, useSharedPreviewOrigin = false, customPublicOrigin) {
-	const base = getPublicAppOrigin(useSharedPreviewOrigin, customPublicOrigin);
-	const cleanPrizeId = sanitizeSharedPrizeId(prizeId);
-	try {
-		const url = new URL(base);
-		url.pathname = "/";
-		url.search = "";
-		url.hash = "";
-		if (cleanPrizeId) url.searchParams.set("prize", cleanPrizeId);
-		return url.toString();
-	} catch {
-		return cleanPrizeId ? `https://qismatdraw.app/?prize=${encodeURIComponent(cleanPrizeId)}` : "https://qismatdraw.app/";
-	}
-}
-function buildWinnerShareUrl(drawId, useSharedPreviewOrigin = false, customPublicOrigin) {
-	const base = getPublicAppOrigin(useSharedPreviewOrigin, customPublicOrigin);
-	const cleanDrawId = sanitizeSharedPrizeId(drawId);
-	try {
-		const url = new URL(base);
-		url.pathname = "/";
-		url.search = "";
-		url.hash = "";
-		url.searchParams.set("section", "winners");
-		if (cleanDrawId) url.searchParams.set("draw", cleanDrawId);
-		return url.toString();
-	} catch {
-		return cleanDrawId ? `https://qismatdraw.app/?section=winners&draw=${encodeURIComponent(cleanDrawId)}` : "https://qismatdraw.app/?section=winners";
-	}
-}
-function extractDeepLinkParams(search, hash, pathname = "") {
-	const normalizeQuery = (raw) => {
-		let cleaned = raw.replace(/^\?/, "").replace(/&amp;/gi, "&");
-		if (cleaned && /%(?:26|3[dD]|3[fF])/.test(cleaned)) try {
-			const decoded = decodeURIComponent(cleaned).replace(/&amp;/gi, "&");
-			if (decoded.includes("=")) cleaned = decoded;
-		} catch {
-			cleaned = cleaned.replace(/%26/gi, "&").replace(/%3D/gi, "=");
-		}
-		return cleaned;
-	};
-	const extractPathPrize = (rawPath) => {
-		const prizePathMatch = rawPath.split("?")[0].replace(/\/+$/, "").match(/^\/(?:p|prize|campaign|share)\/([^/?#]+)$/i);
-		if (prizePathMatch === null || prizePathMatch === void 0 ? void 0 : prizePathMatch[1]) try {
-			return decodeURIComponent(prizePathMatch[1]);
-		} catch {
-			return prizePathMatch[1];
-		}
-	};
-	const extractPathDraw = (rawPath) => {
-		const drawPathMatch = rawPath.split("?")[0].replace(/\/+$/, "").match(/^\/(?:w|winner|draw)\/([^/?#]+)$/i);
-		if (drawPathMatch === null || drawPathMatch === void 0 ? void 0 : drawPathMatch[1]) try {
-			return decodeURIComponent(drawPathMatch[1]);
-		} catch {
-			return drawPathMatch[1];
-		}
-	};
-	const searchParams = new URLSearchParams(normalizeQuery(search));
-	let prizeParam = searchParams.get("prize") || searchParams.get("campaign");
-	let drawParam = searchParams.get("draw") || searchParams.get("winner");
-	let sectionParam = searchParams.get("section");
-	const downloadParam = searchParams.get("download");
-	if (!sectionParam && (downloadParam === "app" || downloadParam === "1" || downloadParam === "true" || downloadParam === "android" || downloadParam === "ios")) sectionParam = "download";
-	let authModeParam = searchParams.get("mode");
-	let oobCodeParam = searchParams.get("oobCode");
-	let safepayStatusParam = searchParams.get("safepay_status");
-	let safepayOrderIdParam = searchParams.get("order_id");
-	let safepayTrackerParam = searchParams.get("tracker") || searchParams.get("beacon");
-	if (pathname && !sectionParam) {
-		const cleanPath = pathname.split("?")[0].replace(/\/+$/, "").toLowerCase();
-		if (cleanPath === "/download" || cleanPath === "/download-app" || cleanPath === "/app") sectionParam = "download";
-	}
-	const nestedReturnUrl = searchParams.get("return_url");
-	if (nestedReturnUrl && (!prizeParam || !drawParam || !sectionParam)) try {
-		const parsedReturn = new URL(nestedReturnUrl);
-		if (!prizeParam) prizeParam = parsedReturn.searchParams.get("prize") || parsedReturn.searchParams.get("campaign") || extractPathPrize(parsedReturn.pathname) || null;
-		if (!drawParam) drawParam = parsedReturn.searchParams.get("draw") || parsedReturn.searchParams.get("winner") || extractPathDraw(parsedReturn.pathname) || null;
-		if (!sectionParam) sectionParam = parsedReturn.searchParams.get("section");
-	} catch {}
-	if (pathname && !prizeParam) {
-		const pathPrize = extractPathPrize(pathname);
-		if (pathPrize) prizeParam = pathPrize;
-	}
-	if (pathname && !drawParam) {
-		const pathDraw = extractPathDraw(pathname);
-		if (pathDraw) drawParam = pathDraw;
-	}
-	if (hash && (!prizeParam || !drawParam || !sectionParam || !authModeParam || !oobCodeParam || !safepayStatusParam || !safepayOrderIdParam || !safepayTrackerParam)) {
-		const rawHash = hash.startsWith("#") ? hash.slice(1) : hash;
-		const queryIdx = rawHash.indexOf("?");
-		const hashPathPart = queryIdx >= 0 ? rawHash.slice(0, queryIdx) : rawHash;
-		if (hashPathPart.startsWith("/")) {
-			const cleanHashPath = hashPathPart.replace(/\/+$/, "").toLowerCase();
-			if (!sectionParam && (cleanHashPath === "/download" || cleanHashPath === "/download-app" || cleanHashPath === "/app")) sectionParam = "download";
-			if (!prizeParam) {
-				const hashPrize = extractPathPrize(hashPathPart);
-				if (hashPrize) prizeParam = hashPrize;
-			}
-			if (!drawParam) {
-				const hashDraw = extractPathDraw(hashPathPart);
-				if (hashDraw) drawParam = hashDraw;
-			}
-		}
-		const hashQuery = normalizeQuery(queryIdx >= 0 ? rawHash.slice(queryIdx + 1) : rawHash);
-		if (hashQuery.includes("=")) {
-			const hashParams = new URLSearchParams(hashQuery);
-			if (!prizeParam) prizeParam = hashParams.get("prize") || hashParams.get("campaign");
-			if (!drawParam) drawParam = hashParams.get("draw") || hashParams.get("winner");
-			if (!sectionParam) sectionParam = hashParams.get("section");
-			if (!sectionParam && hashParams.get("download")) sectionParam = "download";
-			if (!authModeParam) authModeParam = hashParams.get("mode");
-			if (!oobCodeParam) oobCodeParam = hashParams.get("oobCode");
-			if (!safepayStatusParam) safepayStatusParam = hashParams.get("safepay_status");
-			if (!safepayOrderIdParam) safepayOrderIdParam = hashParams.get("order_id");
-			if (!safepayTrackerParam) safepayTrackerParam = hashParams.get("tracker") || hashParams.get("beacon");
-		}
-	}
-	searchParams.delete("ref");
-	searchParams.delete("invite");
-	if (prizeParam) {
-		prizeParam = sanitizeSharedPrizeId(prizeParam) || null;
-		searchParams.delete("prize");
-		searchParams.delete("campaign");
-	}
-	if (drawParam) {
-		drawParam = sanitizeSharedPrizeId(drawParam) || null;
-		searchParams.delete("draw");
-		searchParams.delete("winner");
-	}
-	if (sectionParam) {
-		sectionParam = sectionParam.trim().toLowerCase() || null;
-		searchParams.delete("section");
-	}
-	if (authModeParam) searchParams.delete("mode");
-	if (oobCodeParam) searchParams.delete("oobCode");
-	if (safepayStatusParam) {
-		safepayStatusParam = safepayStatusParam.trim().toLowerCase();
-		searchParams.delete("safepay_status");
-	}
-	if (safepayOrderIdParam) {
-		safepayOrderIdParam = safepayOrderIdParam.trim();
-		searchParams.delete("order_id");
-	}
-	if (safepayTrackerParam) {
-		safepayTrackerParam = safepayTrackerParam.trim();
-		searchParams.delete("tracker");
-		searchParams.delete("beacon");
-	}
-	return {
-		prizeParam,
-		drawParam,
-		sectionParam,
-		authModeParam,
-		oobCodeParam,
-		safepayStatusParam,
-		safepayOrderIdParam,
-		safepayTrackerParam,
-		cleanedSearch: searchParams.toString()
-	};
-}
-function extractPasswordResetCode(rawInput) {
-	const trimmed = rawInput.trim();
-	if (!trimmed) return "";
-	if (trimmed.includes("oobCode=")) try {
-		const fromUrl = new URL(trimmed).searchParams.get("oobCode");
-		if (fromUrl) return fromUrl.trim();
-	} catch {
-		const match = trimmed.match(/[?&]oobCode=([^&#\s]+)/);
-		if (match === null || match === void 0 ? void 0 : match[1]) return decodeURIComponent(match[1]).trim();
-	}
-	return trimmed;
-}
-function trySyncExecCommandCopy(text) {
-	if (typeof document === "undefined") return false;
-	const activeBefore = document.activeElement;
-	const textarea = document.createElement("textarea");
-	textarea.value = text;
-	textarea.readOnly = true;
-	textarea.setAttribute("readonly", "");
-	textarea.setAttribute("aria-hidden", "true");
-	textarea.style.position = "fixed";
-	textarea.style.top = "0";
-	textarea.style.left = "0";
-	textarea.style.width = "2px";
-	textarea.style.height = "2px";
-	textarea.style.padding = "0";
-	textarea.style.border = "0";
-	textarea.style.outline = "none";
-	textarea.style.boxShadow = "none";
-	textarea.style.background = "transparent";
-	textarea.style.opacity = "0.01";
-	textarea.style.fontSize = "16px";
-	textarea.style.pointerEvents = "none";
-	document.body.appendChild(textarea);
-	let copied = false;
-	try {
-		textarea.focus({ preventScroll: true });
-		textarea.select();
-		textarea.setSelectionRange(0, text.length);
-		copied = document.execCommand("copy");
-		if (!copied && typeof window !== "undefined" && window.getSelection) {
-			const range = document.createRange();
-			range.selectNodeContents(textarea);
-			const selection = window.getSelection();
-			if (selection) {
-				selection.removeAllRanges();
-				selection.addRange(range);
-				textarea.setSelectionRange(0, text.length);
-				copied = document.execCommand("copy");
-				selection.removeAllRanges();
-			}
-		}
-	} catch {
-		copied = false;
-	} finally {
-		document.body.removeChild(textarea);
-		if (activeBefore && typeof activeBefore.focus === "function") try {
-			activeBefore.focus({ preventScroll: true });
-		} catch {}
-	}
-	return copied;
-}
-async function copyTextToClipboard(text, fallbackInput) {
-	var _navigator$clipboard;
-	if (!text) return false;
-	let syncCopied = trySyncExecCommandCopy(text);
-	if (!syncCopied && fallbackInput && typeof document !== "undefined") try {
-		fallbackInput.focus({ preventScroll: true });
-		fallbackInput.select();
-		fallbackInput.setSelectionRange(0, fallbackInput.value.length);
-		syncCopied = document.execCommand("copy");
-	} catch {
-		syncCopied = false;
-	}
-	if (typeof navigator !== "undefined" && ((_navigator$clipboard = navigator.clipboard) === null || _navigator$clipboard === void 0 ? void 0 : _navigator$clipboard.writeText)) try {
-		await navigator.clipboard.writeText(text);
-		return true;
-	} catch {
-		return syncCopied;
-	}
-	return syncCopied;
-}
 // src/lib/supportConfig.ts
 var SUPPORT_EMAIL = "QismatDraw@gmail.com";
 var SUPPORT_EMAIL_HREF = `mailto:${SUPPORT_EMAIL}`;
@@ -55605,185 +57024,6 @@ async function sendDrawWinnerNotificationEmail(input) {
 			executedAt: input.draw.executedAt
 		}
 	});
-}
-// src/lib/mobileSessionBridge.ts
-var _undefined;
-var DEFAULT_FALLBACK_API_ORIGIN = ((_undefined = void 0) === null || _undefined === void 0 ? void 0 : _undefined.trim()) || "https://ais-pre-bzkt5hn5bllnv6w2g5hnkt-174750283133.europe-west2.run.app";
-var bridgeInitialized = false;
-function isRunningInsideNativeWrapper() {
-	if (typeof window === "undefined") return false;
-	try {
-		var _cap$isNativePlatform, _cap$getPlatform;
-		const cap = window.Capacitor;
-		if (cap === null || cap === void 0 || (_cap$isNativePlatform = cap.isNativePlatform) === null || _cap$isNativePlatform === void 0 ? void 0 : _cap$isNativePlatform.call(cap)) return true;
-		const plat = ((cap === null || cap === void 0 || (_cap$getPlatform = cap.getPlatform) === null || _cap$getPlatform === void 0 ? void 0 : _cap$getPlatform.call(cap)) || "").toLowerCase();
-		if (plat === "android" || plat === "ios") return true;
-		const proto = window.location.protocol;
-		if (proto === "capacitor:" || proto === "ionic:") return true;
-		return false;
-	} catch {
-		return false;
-	}
-}
-function resolveMobileBackendOrigin() {
-	if (typeof window === "undefined") return DEFAULT_FALLBACK_API_ORIGIN;
-	try {
-		const trimmed = (window.localStorage.getItem("qismatdraw_public_share_origin") || "").trim().replace(/\/+$/, "");
-		if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) return new URL(trimmed).origin;
-	} catch {}
-	return DEFAULT_FALLBACK_API_ORIGIN.replace(/\/+$/, "");
-}
-async function openExternalUrlInBrowser(targetUrl) {
-	if (typeof window === "undefined" || !targetUrl) return false;
-	try {
-		var _cap$Plugins;
-		const cap = window.Capacitor;
-		if (cap === null || cap === void 0 || (_cap$Plugins = cap.Plugins) === null || _cap$Plugins === void 0 || (_cap$Plugins = _cap$Plugins.Browser) === null || _cap$Plugins === void 0 ? void 0 : _cap$Plugins.open) {
-			await cap.Plugins.Browser.open({
-				url: targetUrl,
-				presentationStyle: "popover",
-				toolbarColor: "#04145E"
-			});
-			return true;
-		}
-	} catch {}
-	try {
-		if (typeof document !== "undefined" && document.body) {
-			const link = document.createElement("a");
-			link.href = targetUrl;
-			link.target = "_blank";
-			link.rel = "noopener noreferrer";
-			link.style.display = "none";
-			document.body.appendChild(link);
-			link.click();
-			document.body.removeChild(link);
-			return true;
-		}
-	} catch {}
-	try {
-		window.location.assign(targetUrl);
-		return true;
-	} catch {
-		return false;
-	}
-}
-function subscribeNativeBrowserReturn(onReturn) {
-	if (typeof window === "undefined") return () => {};
-	let disposed = false;
-	const cleanups = [];
-	const safeNotify = () => {
-		if (!disposed) onReturn();
-	};
-	const onVisibility = () => {
-		if (document.visibilityState === "visible") safeNotify();
-	};
-	document.addEventListener("visibilitychange", onVisibility);
-	window.addEventListener("focus", safeNotify);
-	cleanups.push(() => {
-		document.removeEventListener("visibilitychange", onVisibility);
-		window.removeEventListener("focus", safeNotify);
-	});
-	try {
-		var _cap$Plugins2, _cap$Plugins3;
-		const cap = window.Capacitor;
-		if (cap === null || cap === void 0 || (_cap$Plugins2 = cap.Plugins) === null || _cap$Plugins2 === void 0 || (_cap$Plugins2 = _cap$Plugins2.Browser) === null || _cap$Plugins2 === void 0 ? void 0 : _cap$Plugins2.addListener) cap.Plugins.Browser.addListener("browserFinished", safeNotify).then((handle) => {
-			if (disposed) handle.remove();
-			else cleanups.push(() => handle.remove());
-		}).catch(() => {});
-		if (cap === null || cap === void 0 || (_cap$Plugins3 = cap.Plugins) === null || _cap$Plugins3 === void 0 || (_cap$Plugins3 = _cap$Plugins3.App) === null || _cap$Plugins3 === void 0 ? void 0 : _cap$Plugins3.addListener) cap.Plugins.App.addListener("appStateChange", (state) => {
-			if (state === null || state === void 0 ? void 0 : state.isActive) safeNotify();
-		}).then((handle) => {
-			if (disposed) handle.remove();
-			else cleanups.push(() => handle.remove());
-		}).catch(() => {});
-	} catch {}
-	return () => {
-		disposed = true;
-		for (const fn of cleanups) try {
-			fn();
-		} catch {}
-	};
-}
-function rewriteRelativeApiUrl(rawUrl) {
-	if (!rawUrl.startsWith("/api/")) return rawUrl;
-	const origin = resolveMobileBackendOrigin();
-	return origin ? `${origin}${rawUrl}` : rawUrl;
-}
-function initMobileSessionAndApiBridge() {
-	if (bridgeInitialized || typeof window === "undefined") return;
-	bridgeInitialized = true;
-	try {
-		setPersistence(auth, indexedDBLocalPersistence).catch(() => setPersistence(auth, browserLocalPersistence).catch(() => {}));
-	} catch {}
-	const refreshSessionOnResume = () => {
-		try {
-			if (document.visibilityState === "hidden") return;
-			if (auth.currentUser) auth.currentUser.getIdToken(false).catch(() => {});
-		} catch {}
-	};
-	document.addEventListener("visibilitychange", refreshSessionOnResume);
-	window.addEventListener("focus", refreshSessionOnResume);
-	try {
-		var _cap$Plugins4;
-		const cap = window.Capacitor;
-		if (cap === null || cap === void 0 || (_cap$Plugins4 = cap.Plugins) === null || _cap$Plugins4 === void 0 || (_cap$Plugins4 = _cap$Plugins4.App) === null || _cap$Plugins4 === void 0 ? void 0 : _cap$Plugins4.addListener) {
-			cap.Plugins.App.addListener("appStateChange", (state) => {
-				if ((state === null || state === void 0 ? void 0 : state.isActive) && auth.currentUser) auth.currentUser.getIdToken(false).catch(() => {});
-			}).catch(() => {});
-			cap.Plugins.App.addListener("backButton", (state) => {
-				try {
-					var _cap$Plugins5, _cap$Plugins5$exitApp;
-					const dialogs = Array.from(document.querySelectorAll("[role=\"dialog\"]"));
-					const topDialog = dialogs[dialogs.length - 1];
-					if (topDialog) {
-						const closeBtn = topDialog.querySelector("button[aria-label*=\"Close\" i], button[aria-label*=\"Back\" i]");
-						if (closeBtn && !closeBtn.disabled) {
-							closeBtn.click();
-							return;
-						}
-					}
-					if ((state === null || state === void 0 ? void 0 : state.canGoBack) || window.history.length > 1) {
-						window.history.back();
-						return;
-					}
-					(_cap$Plugins5 = cap.Plugins) === null || _cap$Plugins5 === void 0 || (_cap$Plugins5 = _cap$Plugins5.App) === null || _cap$Plugins5 === void 0 || (_cap$Plugins5$exitApp = _cap$Plugins5.exitApp) === null || _cap$Plugins5$exitApp === void 0 || _cap$Plugins5$exitApp.call(_cap$Plugins5);
-				} catch {}
-			}).catch(() => {});
-		}
-	} catch {}
-	if (!isRunningInsideNativeWrapper()) return;
-	try {
-		if (typeof window.fetch === "function") {
-			const nativeFetch = window.fetch.bind(window);
-			window.fetch = (input, init) => {
-				if (typeof input === "string" && input.startsWith("/api/")) return nativeFetch(rewriteRelativeApiUrl(input), init);
-				if (typeof Request !== "undefined" && input instanceof Request) try {
-					const parsed = new URL(input.url);
-					if ((parsed.origin === window.location.origin || parsed.protocol === "capacitor:" || parsed.protocol === "ionic:") && parsed.pathname.startsWith("/api/")) {
-						const rewritten = `${resolveMobileBackendOrigin()}${parsed.pathname}${parsed.search}`;
-						return nativeFetch(new Request(rewritten, input), init);
-					}
-				} catch {}
-				return nativeFetch(input, init);
-			};
-		}
-	} catch {}
-	try {
-		if (typeof window.EventSource === "function") {
-			const NativeEventSource = window.EventSource;
-			const WrappedEventSource = function(url, eventSourceInitDict) {
-				const strUrl = typeof url === "string" ? rewriteRelativeApiUrl(url) : url;
-				return new NativeEventSource(strUrl, eventSourceInitDict);
-			};
-			WrappedEventSource.prototype = NativeEventSource.prototype;
-			Object.assign(WrappedEventSource, {
-				CONNECTING: NativeEventSource.CONNECTING,
-				OPEN: NativeEventSource.OPEN,
-				CLOSED: NativeEventSource.CLOSED
-			});
-			window.EventSource = WrappedEventSource;
-		}
-	} catch {}
 }
 // src/lib/winnerNotificationHelper.ts
 function escapeHtml(value) {
@@ -58869,6 +60109,15 @@ async function sendCustomBroadcastNotification(userIds, title, message, type, pr
 		handleFirestoreError(err, OperationType.WRITE, "notifications");
 	}
 }
+async function sendAppUpdateNotificationToUsers(params) {
+	const cleanVersion = (params.latestVersion || "").trim().replace(/^v/i, "").slice(0, 24);
+	if (!/^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleanVersion)) throw new Error("Please enter a valid version number (for example 1.0.6) before notifying users.");
+	const uniqueUserIds = Array.from(new Set(params.userIds.filter(Boolean)));
+	if (uniqueUserIds.length === 0) return 0;
+	const notes = (params.releaseNotes || "").trim();
+	await sendCustomBroadcastNotification(uniqueUserIds, (params.forceUpdate ? `Important App Update Required (v${cleanVersion})` : `New QismatDraw App Version v${cleanVersion} Available`).slice(0, 140), (notes ? `Version ${cleanVersion} is now ready to install. ${notes} Tap "Update Application" to install the latest version.` : `Version ${cleanVersion} of the QismatDraw mobile app is now available with the latest improvements. Tap "Update Application" to install.`).slice(0, 500), "app_update", `app_update_${cleanVersion.replace(/\./g, "_")}`.slice(0, 128), params.adminUid, params.adminEmail);
+	return uniqueUserIds.length;
+}
 async function seedStarterCatalogIfEmpty(adminUid, adminEmail) {
 	try {
 		const prizesSnap = await getDocs(collection(db, "prizes"));
@@ -60321,44 +61570,7 @@ function redirectToSafepayCheckout(checkoutUrl) {
 		return false;
 	}
 }
-// node_modules/react/cjs/react-jsx-runtime.production.js
-/**
-* @license React
-* react-jsx-runtime.production.js
-*
-* Copyright (c) Meta Platforms, Inc. and affiliates.
-*
-* This source code is licensed under the MIT license found in the
-* LICENSE file in the root directory of this source tree.
-*/
-var require_react_jsx_runtime_production = /* @__PURE__ */ __commonJSMin(((exports) => {
-	var REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element");
-	var REACT_FRAGMENT_TYPE = Symbol.for("react.fragment");
-	function jsxProd(type, config, maybeKey) {
-		var key = null;
-		void 0 !== maybeKey && (key = "" + maybeKey);
-		void 0 !== config.key && (key = "" + config.key);
-		if ("key" in config) {
-			maybeKey = {};
-			for (var propName in config) "key" !== propName && (maybeKey[propName] = config[propName]);
-		} else maybeKey = config;
-		config = maybeKey.ref;
-		return {
-			$$typeof: REACT_ELEMENT_TYPE,
-			type,
-			key,
-			ref: void 0 !== config ? config : null,
-			props: maybeKey
-		};
-	}
-	exports.Fragment = REACT_FRAGMENT_TYPE;
-	exports.jsx = jsxProd;
-	exports.jsxs = jsxProd;
-}));
 // src/components/AdminWinnerDetailsPanel.tsx
-var import_jsx_runtime = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports = require_react_jsx_runtime_production();
-})))();
 function AdminWinnerDetailsPanel({ draw, prize = null, winner = null, formatMoney = formatPkr, variant = "light", autoDispatchedHint = false }) {
 	const [sending, setSending] = (0, import_react.useState)(false);
 	const [dispatchResult, setDispatchResult] = (0, import_react.useState)(null);
@@ -61660,9 +62872,9 @@ function SafepayMobileWalletPanel({ order, defaultPhone = "", onPaymentCaptured,
 		}
 	};
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-		className: "flex-1 min-h-0 overflow-y-auto bg-[#F7F7FA] p-4 sm:p-5",
+		className: "flex-1 min-h-0 overflow-y-auto bg-[#F7F7FA] p-3.5 sm:p-4",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "max-w-md mx-auto space-y-3.5",
+			className: "max-w-md mx-auto space-y-3",
 			children: [
 				isSandbox && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 flex items-start justify-between gap-3",
@@ -62166,6 +63378,8 @@ function AdminDashboard({ admin, authProvider = "password", prizes, payments, ti
 	const [notifTitle, setNotifTitle] = (0, import_react.useState)("");
 	const [notifMsg, setNotifMsg] = (0, import_react.useState)("");
 	const [notifPrizeId, setNotifPrizeId] = (0, import_react.useState)("");
+	const [notifType, setNotifType] = (0, import_react.useState)("draw_live");
+	const [notifyUsersOnUpdateSave, setNotifyUsersOnUpdateSave] = (0, import_react.useState)(true);
 	const pendingPayments = payments.filter((p) => p.status === "pending");
 	const paidPayments = payments.filter((p) => p.status === "paid" || p.status === "verified");
 	const pendingWalletTopups = walletTopups.filter((w) => w.status === "pending");
@@ -62811,10 +64025,10 @@ function AdminDashboard({ admin, authProvider = "password", prizes, payments, ti
 				setFeedback("No eligible recipients found for that selection.");
 				return;
 			}
-			await sendCustomBroadcastNotification(targetUserIds, notifTitle.trim(), notifMsg.trim(), "draw_live", notifPrizeId, admin.uid, admin.email);
+			await sendCustomBroadcastNotification(targetUserIds, notifTitle.trim(), notifMsg.trim(), notifType, notifType === "app_update" ? "app_update" : notifPrizeId, admin.uid, admin.email);
 			setNotifTitle("");
 			setNotifMsg("");
-			setFeedback(`Sent announcement to ${targetUserIds.length} recipient(s).`);
+			setFeedback(notifType === "app_update" ? `Sent app update notification to ${targetUserIds.length} user(s).` : `Sent announcement to ${targetUserIds.length} recipient(s).`);
 		} catch (err) {
 			setFeedback(err instanceof Error ? err.message : "Unable to send announcement.");
 		} finally {
@@ -62838,10 +64052,52 @@ function AdminDashboard({ admin, authProvider = "password", prizes, payments, ti
 		setBusyId("gateways");
 		setFeedback("");
 		try {
+			const prevVersion = normalizeAppVersion(paymentSettings.androidLatestVersion) || "1.0.5";
+			const nextVersion = normalizeAppVersion(gwForm.androidLatestVersion);
 			await savePaymentSettings(gwForm, admin.uid, admin.email);
-			setFeedback("Payment receiving account details and visibility saved.");
+			let notifiedCount = 0;
+			if (Boolean(nextVersion && compareSemver(nextVersion, prevVersion) > 0) && notifyUsersOnUpdateSave && customers.length > 0) try {
+				notifiedCount = await sendAppUpdateNotificationToUsers({
+					userIds: customers.map((c) => c.uid),
+					latestVersion: nextVersion,
+					releaseNotes: gwForm.androidUpdateNotes,
+					forceUpdate: Boolean(gwForm.forceAndroidUpdate),
+					adminUid: admin.uid,
+					adminEmail: admin.email
+				});
+			} catch {}
+			setFeedback(notifiedCount > 0 ? `Settings saved & app update v${nextVersion} notification sent to ${notifiedCount} user(s).` : "Payment receiving account details and app update settings saved.");
 		} catch (err) {
 			setFeedback(err instanceof Error ? err.message : "Unable to save payment account settings.");
+		} finally {
+			setBusyId("");
+		}
+	};
+	const handleSendAppUpdateNotification = async () => {
+		const version = normalizeAppVersion(gwForm.androidLatestVersion);
+		if (!version) {
+			setFeedback("Enter a Latest Android Version (for example 1.0.6) above before sending an update notification.");
+			return;
+		}
+		if (customers.length === 0) {
+			setFeedback("No registered users found to notify yet.");
+			return;
+		}
+		setBusyId("notify_app_update");
+		setFeedback("");
+		try {
+			await savePaymentSettings(gwForm, admin.uid, admin.email);
+			const count = await sendAppUpdateNotificationToUsers({
+				userIds: customers.map((c) => c.uid),
+				latestVersion: version,
+				releaseNotes: gwForm.androidUpdateNotes,
+				forceUpdate: Boolean(gwForm.forceAndroidUpdate),
+				adminUid: admin.uid,
+				adminEmail: admin.email
+			});
+			setFeedback(`App update notification (v${version}) sent to ${count} registered user(s).`);
+		} catch (err) {
+			setFeedback(err instanceof Error ? err.message : "Unable to send app update notification.");
 		} finally {
 			setBusyId("");
 		}
@@ -65534,6 +66790,21 @@ function AdminDashboard({ admin, authProvider = "password", prizes, payments, ti
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 							className: "block text-xs font-semibold text-zinc-700 mb-1",
+							children: "Notification Type"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+							value: notifType,
+							onChange: (e) => setNotifType(e.target.value === "app_update" ? "app_update" : "draw_live"),
+							className: "w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg bg-white",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+								value: "draw_live",
+								children: "Live Draw / General Announcement"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+								value: "app_update",
+								children: "New App Version Update Notification"
+							})]
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+							className: "block text-xs font-semibold text-zinc-700 mb-1",
 							children: "Audience"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
 							value: notifPrizeId,
@@ -66116,14 +67387,32 @@ function AdminDashboard({ admin, authProvider = "password", prizes, payments, ti
 									}),
 									className: "rounded border-zinc-300 text-[#312ECB]"
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Require immediate update" }), " (hides “Remind Me Later” until the user updates)"] })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "checkbox",
+									checked: notifyUsersOnUpdateSave,
+									onChange: (e) => setNotifyUsersOnUpdateSave(e.target.checked),
+									className: "rounded border-zinc-300 text-[#312ECB]"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Automatically send update notification" }), " to all registered users when saving a newer version"] })]
 							})
 						]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "submit",
-						disabled: busyId === "gateways",
-						className: "px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer",
-						children: busyId === "gateways" ? "Saving..." : "Save Settings & App Update Config"
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center gap-3",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "submit",
+							disabled: busyId === "gateways" || busyId === "notify_app_update",
+							className: "px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer",
+							children: busyId === "gateways" ? "Saving..." : "Save Settings & App Update Config"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							disabled: busyId === "gateways" || busyId === "notify_app_update",
+							onClick: () => void handleSendAppUpdateNotification(),
+							className: "inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Send, { className: "w-3.5 h-3.5" }), busyId === "notify_app_update" ? "Sending Update Alert..." : `Send Update Notification to All Users (${customers.length})`]
+						})]
 					})
 				]
 			}),
@@ -67572,126 +68861,6 @@ function detectDeviceInfo() {
 		isStandalone
 	};
 }
-// src/lib/mobileAppConfig.ts
-var INSTALLED_MOBILE_APP_VERSION = "1.0.5";
-function normalizeAppVersion(raw) {
-	const cleaned = String(raw || "").trim().replace(/^v/i, "").slice(0, 24);
-	return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleaned) ? cleaned : "";
-}
-function compareSemver(a, b) {
-	const normA = normalizeAppVersion(a);
-	const normB = normalizeAppVersion(b);
-	if (!normA && !normB) return 0;
-	if (!normA) return -1;
-	if (!normB) return 1;
-	const partsA = normA.split(".").map((n) => parseInt(n, 10) || 0);
-	const partsB = normB.split(".").map((n) => parseInt(n, 10) || 0);
-	const len = Math.max(partsA.length, partsB.length, 3);
-	for (let i = 0; i < len; i++) {
-		const va = partsA[i] || 0;
-		const vb = partsB[i] || 0;
-		if (va > vb) return 1;
-		if (va < vb) return -1;
-	}
-	return 0;
-}
-function resolveSafeUpdateUrl(customUrl, publicOrigin, fallbackPath = "/download?autodownload=1") {
-	const raw = String(customUrl || "").trim();
-	if (raw) {
-		if (raw.startsWith("/download") || raw.startsWith("/downloads/")) {
-			const origin = getPublicAppOrigin(true, publicOrigin);
-			try {
-				return new URL(raw, origin).toString();
-			} catch {
-				return raw;
-			}
-		}
-		try {
-			const parsed = new URL(raw);
-			if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
-		} catch {}
-	}
-	const origin = getPublicAppOrigin(true, publicOrigin);
-	try {
-		return new URL(fallbackPath, origin).toString();
-	} catch {
-		return "https://qismatdraw.app/download?autodownload=1";
-	}
-}
-var DEFAULT_MOBILE_APP_CONFIG = {
-	appName: "QismatDraw",
-	androidPackageId: "app.qismatdraw.mobile",
-	iosBundleId: "app.qismatdraw.mobile",
-	androidApkUrl: "/downloads/qismatdraw.apk",
-	androidApkAvailable: true,
-	androidApkSizeBytes: 0,
-	androidApkVersion: INSTALLED_MOBILE_APP_VERSION,
-	iosIpaUrl: "",
-	iosIpaAvailable: false,
-	iosIpaSizeBytes: 0,
-	downloadPath: "/download"
-};
-var cachedConfig = null;
-var inflightPromise = null;
-async function fetchMobileAppConfig(force = false) {
-	if (cachedConfig && !force) return cachedConfig;
-	if (inflightPromise && !force) return inflightPromise;
-	inflightPromise = fetch("/api/mobile-app/config", {
-		credentials: "include",
-		cache: "no-store",
-		headers: { Accept: "application/json" }
-	}).then(async (resp) => {
-		if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-		if (!(resp.headers.get("content-type") || "").toLowerCase().includes("application/json")) throw new Error("Unexpected non-JSON config response");
-		const data = await resp.json();
-		const merged = {
-			...DEFAULT_MOBILE_APP_CONFIG,
-			...(data === null || data === void 0 ? void 0 : data.config) || {}
-		};
-		cachedConfig = merged;
-		return merged;
-	}).finally(() => {
-		inflightPromise = null;
-	});
-	return inflightPromise;
-}
-function buildAppDownloadShareUrl(customPublicOrigin) {
-	const origin = getPublicAppOrigin(true, customPublicOrigin);
-	try {
-		const url = new URL(origin);
-		url.pathname = "/download";
-		url.search = "";
-		url.hash = "";
-		return url.toString();
-	} catch {
-		return "https://qismatdraw.app/download";
-	}
-}
-function buildCurrentOriginDownloadUrl(autodownload = false) {
-	if (typeof window === "undefined") return buildAppDownloadShareUrl();
-	const rawOrigin = window.location.origin;
-	if (!rawOrigin || !/^https?:\/\//i.test(rawOrigin)) return buildAppDownloadShareUrl();
-	try {
-		const url = new URL(rawOrigin);
-		url.pathname = "/download";
-		url.search = autodownload ? "?autodownload=1" : "";
-		url.hash = "";
-		return url.toString();
-	} catch {
-		return buildAppDownloadShareUrl();
-	}
-}
-function resolvePublicMobilePackageUrl(relativeOrAbsoluteUrl, customPublicOrigin) {
-	const raw = String(relativeOrAbsoluteUrl || "").trim();
-	if (!raw) return "";
-	if (/^https?:\/\//i.test(raw)) return raw;
-	const origin = getPublicAppOrigin(true, customPublicOrigin);
-	try {
-		return new URL(raw, origin).toString();
-	} catch {
-		return raw;
-	}
-}
 // src/lib/pushNotificationService.ts
 var PUSH_OPT_IN_STORAGE_KEY = "qismatdraw_push_enabled";
 var SEEN_PUSH_NOTIF_STORAGE_KEY = "qismatdraw_seen_push_ids";
@@ -67887,48 +69056,6 @@ function rememberSeenPushIds(ids) {
 		window.localStorage.setItem(SEEN_PUSH_NOTIF_STORAGE_KEY, JSON.stringify(trimmed));
 	} catch {}
 }
-// src/components/BrandLogo.tsx
-var SIZE_MAP = {
-	sm: {
-		box: "w-7 h-7 sm:w-8 sm:h-8 rounded-lg",
-		text: "text-[15px] sm:text-base"
-	},
-	md: {
-		box: "w-9 h-9 rounded-xl",
-		text: "text-xl"
-	},
-	lg: {
-		box: "w-11 h-11 rounded-xl",
-		text: "text-2xl"
-	}
-};
-var QISMATDRAW_LOGO_SRC = "/pwa-192x192.png?v=2";
-function BrandLogo({ size = "md", showWordmark = true, className = "" }) {
-	const [imgError, setImgError] = (0, import_react.useState)(false);
-	const dims = SIZE_MAP[size];
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-		className: `inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 ${className}`,
-		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-			className: `${dims.box} relative inline-flex items-center justify-center overflow-hidden bg-[#04114E] border border-indigo-400/30 shadow-xs shrink-0`,
-			children: !imgError ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
-				src: QISMATDRAW_LOGO_SRC,
-				alt: "QismatDraw logo",
-				referrerPolicy: "no-referrer",
-				onError: () => setImgError(true),
-				className: "w-full h-full object-cover object-center"
-			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-				className: "font-display font-extrabold text-amber-300 text-sm leading-none",
-				children: "Q"
-			})
-		}), showWordmark && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-			className: `${dims.text} font-extrabold tracking-tight text-zinc-900 font-display leading-none`,
-			children: ["Qismat", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-				className: "text-[#312ECB]",
-				children: "Draw"
-			})]
-		})]
-	});
-}
 // src/components/AppDownloadView.tsx
 function formatPackageSize(bytes) {
 	if (!bytes || bytes <= 0) return "";
@@ -67970,11 +69097,24 @@ function AppDownloadOptions({ compact = false, publicShareOrigin, onSuccessClose
 	const [pushFeedback, setPushFeedback] = (0, import_react.useState)("");
 	const [pushBusy, setPushBusy] = (0, import_react.useState)(false);
 	const [apkDownloading, setApkDownloading] = (0, import_react.useState)(false);
+	const [downloadProgress, setDownloadProgress] = (0, import_react.useState)(null);
+	const [readyBlobUrl, setReadyBlobUrl] = (0, import_react.useState)("");
 	const [apkStatus, setApkStatus] = (0, import_react.useState)({
 		kind: "idle",
 		message: ""
 	});
 	const autoDownloadTriggeredRef = (0, import_react.useRef)(false);
+	const readyBlobUrlRef = (0, import_react.useRef)("");
+	(0, import_react.useEffect)(() => {
+		return () => {
+			if (readyBlobUrlRef.current) {
+				try {
+					URL.revokeObjectURL(readyBlobUrlRef.current);
+				} catch {}
+				readyBlobUrlRef.current = "";
+			}
+		};
+	}, []);
 	const loadConfig = (0, import_react.useCallback)(async (force = false) => {
 		setConfigLoading(true);
 		setConfigError(false);
@@ -68037,49 +69177,6 @@ function AppDownloadOptions({ compact = false, publicShareOrigin, onSuccessClose
 	};
 	const publicApkUrl = resolvePublicMobilePackageUrl(config.androidApkUrl, publicShareOrigin);
 	const apkFilename = `QismatDraw-v${config.androidApkVersion}.apk`;
-	const triggerNativeApkDownload = (targetUrl, filename) => {
-		const link = document.createElement("a");
-		link.href = targetUrl;
-		link.download = filename;
-		link.rel = "noopener noreferrer";
-		link.style.display = "none";
-		document.body.appendChild(link);
-		link.click();
-		document.body.removeChild(link);
-	};
-	const verifyApkStreamUrl = (0, import_react.useCallback)(async (targetUrl) => {
-		const controller = new AbortController();
-		const timer = window.setTimeout(() => controller.abort(), 8e3);
-		try {
-			const resp = await fetch(targetUrl, {
-				method: "GET",
-				headers: { Range: "bytes=0-15" },
-				credentials: "include",
-				cache: "no-store",
-				signal: controller.signal
-			});
-			if (!resp.ok) return false;
-			const contentType = (resp.headers.get("content-type") || "").toLowerCase();
-			if (contentType.includes("text/html") || contentType.includes("application/json")) return false;
-			if (resp.body && typeof resp.body.getReader === "function") {
-				const reader = resp.body.getReader();
-				const collected = [];
-				while (collected.length < 4) {
-					const { done, value } = await reader.read();
-					if (done || !value) break;
-					for (let i = 0; i < value.byteLength && collected.length < 4; i++) collected.push(value[i]);
-				}
-				try {
-					controller.abort();
-				} catch {}
-				return collected.length >= 2 && collected[0] === 80 && collected[1] === 75;
-			}
-			const buf = new Uint8Array(await resp.arrayBuffer());
-			return buf.byteLength >= 2 && buf[0] === 80 && buf[1] === 75;
-		} finally {
-			window.clearTimeout(timer);
-		}
-	}, []);
 	const handleDownloadAndroidApk = (0, import_react.useCallback)(async () => {
 		if (!config.androidApkUrl || apkDownloading) return;
 		if (isInsideNativeApp) {
@@ -68091,22 +69188,38 @@ function AppDownloadOptions({ compact = false, publicShareOrigin, onSuccessClose
 			return;
 		}
 		setApkDownloading(true);
+		setDownloadProgress({
+			receivedBytes: 0,
+			totalBytes: config.androidApkSizeBytes || 0,
+			percent: 0
+		});
 		setApkStatus({
 			kind: "idle",
 			message: ""
 		});
 		try {
-			const candidates = Array.from(new Set([config.androidApkUrl, publicApkUrl].filter(Boolean)));
-			for (const candidate of candidates) try {
-				if (await verifyApkStreamUrl(candidate)) {
-					triggerNativeApkDownload(candidate, apkFilename);
-					setApkStatus({
-						kind: "ok",
-						message: `${apkFilename} download started! Check your browser's Downloads bar/notification, then tap to install.`
-					});
-					return;
+			const result = await downloadVerifiedApkFile({
+				urls: Array.from(new Set([config.androidApkUrl, publicApkUrl].filter(Boolean))),
+				filename: apkFilename,
+				fallbackTotalBytes: config.androidApkSizeBytes,
+				keepBlobUrl: true,
+				onProgress: (progress) => setDownloadProgress(progress)
+			});
+			if (result.ok) {
+				if (result.blobUrl) {
+					if (readyBlobUrlRef.current && readyBlobUrlRef.current !== result.blobUrl) try {
+						URL.revokeObjectURL(readyBlobUrlRef.current);
+					} catch {}
+					readyBlobUrlRef.current = result.blobUrl;
+					setReadyBlobUrl(result.blobUrl);
 				}
-			} catch {}
+				const verifiedSizeLabel = result.sizeBytes ? ` (${formatPackageSize(result.sizeBytes)})` : "";
+				setApkStatus({
+					kind: "ok",
+					message: `${apkFilename}${verifiedSizeLabel} verified & ready! Check Chrome Downloads to install, or tap "Save ${apkFilename}" below if saving did not start automatically.`
+				});
+				return;
+			}
 			setApkStatus({
 				kind: "warn",
 				message: isRunningInIframe ? "This embedded preview window blocked the security cookie needed for file downloads. Tap \"Open Download Page in New Tab\" below to download the APK directly." : device.isInAppBrowser ? "Your in-app browser blocked direct APK saving. Tap \"Open in Chrome\" below to download and install cleanly." : "Security cookie check intercepted the download in this browser window. Tap \"Open Download Page in New Tab\" below to authenticate and start the download."
@@ -68117,12 +69230,12 @@ function AppDownloadOptions({ compact = false, publicShareOrigin, onSuccessClose
 	}, [
 		apkDownloading,
 		apkFilename,
+		config.androidApkSizeBytes,
 		config.androidApkUrl,
 		device.isInAppBrowser,
 		isInsideNativeApp,
 		isRunningInIframe,
-		publicApkUrl,
-		verifyApkStreamUrl
+		publicApkUrl
 	]);
 	(0, import_react.useEffect)(() => {
 		if (autoDownloadTriggeredRef.current || configLoading || !config.androidApkAvailable || !config.androidApkUrl || isInsideNativeApp || isRunningInIframe || device.isInAppBrowser || typeof window === "undefined") return;
@@ -68234,34 +69347,61 @@ function AppDownloadOptions({ compact = false, publicShareOrigin, onSuccessClose
 							disabled: apkDownloading,
 							onClick: handleDownloadAndroidApk,
 							className: "w-full py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer",
-							children: [apkDownloading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-4 h-4 shrink-0 animate-spin" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isInsideNativeApp ? "App Already Installed · Download APK in Chrome" : apkDownloading ? "Verifying & Starting APK Download..." : `Download Android APK (v${config.androidApkVersion}${apkSizeLabel ? ` · ${apkSizeLabel}` : ""})` })]
+							children: [apkDownloading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-4 h-4 shrink-0 animate-spin" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isInsideNativeApp ? "App Already Installed · Download APK in Chrome" : apkDownloading ? downloadProgress && downloadProgress.percent !== null ? `Downloading Verified APK... ${downloadProgress.percent}%` : "Downloading Verified APK..." : `Download Android APK (v${config.androidApkVersion}${apkSizeLabel ? ` · ${apkSizeLabel}` : ""})` })]
+						}),
+						apkDownloading && downloadProgress && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-1",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "w-full h-2 rounded-full bg-emerald-100 overflow-hidden",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "h-full bg-emerald-600 transition-all duration-150",
+									style: { width: `${Math.max(4, downloadProgress.percent ?? 15)}%` }
+								})
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between text-[10px] font-semibold text-emerald-900 font-mono-tabular",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Verifying signed Android package..." }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [formatPackageSize(downloadProgress.receivedBytes) || "0 MB", downloadProgress.totalBytes > 0 ? ` / ${formatPackageSize(downloadProgress.totalBytes)}` : ""] })]
+							})]
 						}),
 						apkStatus.kind !== "idle" && apkStatus.message && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: `text-[11px] leading-relaxed rounded-xl p-3 border space-y-2 ${apkStatus.kind === "ok" ? "bg-emerald-50 border-emerald-200 text-emerald-900" : "bg-amber-50 border-amber-200 text-amber-900"}`,
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: apkStatus.message }), apkStatus.kind === "warn" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap gap-2",
-								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
-										href: currentTabDownloadUrl,
-										target: "_blank",
-										rel: "noopener noreferrer",
-										className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold hover:bg-amber-950 transition-colors",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), "Open Download Page in New Tab"]
-									}),
-									device.platform === "android" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
-										href: buildChromeIntentUrl(currentTabDownloadUrl),
-										className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), "Open in Chrome"]
-									}),
-									downloadShareUrl !== currentOriginViewUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
-										href: downloadShareUrl,
-										target: "_blank",
-										rel: "noopener noreferrer",
-										className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), "Open Public Link"]
-									})
-								]
-							})]
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: apkStatus.message }),
+								apkStatus.kind === "ok" && readyBlobUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+									href: readyBlobUrl,
+									download: apkFilename,
+									className: "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }),
+										"Save ",
+										apkFilename,
+										" Now"
+									]
+								}),
+								apkStatus.kind === "warn" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+											href: currentTabDownloadUrl,
+											target: "_blank",
+											rel: "noopener noreferrer",
+											className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold hover:bg-amber-950 transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), "Open Download Page in New Tab"]
+										}),
+										device.platform === "android" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+											href: buildChromeIntentUrl(currentTabDownloadUrl),
+											className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), "Open in Chrome"]
+										}),
+										downloadShareUrl !== currentOriginViewUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+											href: downloadShareUrl,
+											target: "_blank",
+											rel: "noopener noreferrer",
+											className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), "Open Public Link"]
+										})
+									]
+								})
+							]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "text-[11px] text-zinc-600 leading-relaxed bg-zinc-50 border border-zinc-200 rounded-xl p-3 space-y-1",
@@ -68603,6 +69743,7 @@ function AppDownloadView({ publicShareOrigin, onBackHome }) {
 }
 // src/components/AppUpdatePrompt.tsx
 var DISMISS_STORAGE_KEY = "qismatdraw_dismissed_update_version";
+var NOTIFIED_VERSION_STORAGE_KEY = "qismatdraw_notified_update_version";
 function isAndroidDevice() {
 	if (typeof navigator === "undefined") return false;
 	return /android/i.test(navigator.userAgent || "");
@@ -68618,6 +69759,8 @@ function AppUpdatePrompt({ paymentSettings, publicShareOrigin = "" }) {
 		}
 	});
 	const [openingUpdate, setOpeningUpdate] = (0, import_react.useState)(false);
+	const [pushState, setPushState] = (0, import_react.useState)(() => getPushPermissionState());
+	const [enablingPush, setEnablingPush] = (0, import_react.useState)(false);
 	const isNative = isRunningInsideNativeWrapper();
 	const isMobileAndroid = isNative || isAndroidDevice();
 	(0, import_react.useEffect)(() => {
@@ -68640,25 +69783,16 @@ function AppUpdatePrompt({ paymentSettings, publicShareOrigin = "" }) {
 			document.removeEventListener("visibilitychange", onResume);
 		};
 	}, []);
-	const updateInfo = (0, import_react.useMemo)(() => {
-		const fsVersion = normalizeAppVersion(paymentSettings.androidLatestVersion);
-		const srvVersion = normalizeAppVersion(serverApkVersion);
-		let latestVersion = "";
-		if (fsVersion && srvVersion) latestVersion = compareSemver(fsVersion, srvVersion) >= 0 ? fsVersion : srvVersion;
-		else latestVersion = fsVersion || srvVersion;
-		const hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, "1.0.5") > 0);
-		const effectiveOrigin = publicShareOrigin || paymentSettings.publicShareOrigin || "";
-		const updateUrl = resolveSafeUpdateUrl(paymentSettings.androidUpdateUrl || serverApkUrl, effectiveOrigin, "/download?autodownload=1");
-		const releaseNotes = (paymentSettings.androidUpdateNotes || "").trim() || "Includes the latest JazzCash & Easypaisa mobile payment improvements, performance upgrades, and security enhancements.";
-		const isForced = Boolean(paymentSettings.forceAndroidUpdate);
-		return {
-			hasUpdate,
-			latestVersion,
-			updateUrl,
-			releaseNotes,
-			isForced
-		};
-	}, [
+	const updateInfo = (0, import_react.useMemo)(() => computeAndroidUpdateState({
+		androidLatestVersion: paymentSettings.androidLatestVersion,
+		androidUpdateUrl: paymentSettings.androidUpdateUrl,
+		androidUpdateNotes: paymentSettings.androidUpdateNotes,
+		forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+		paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+		publicShareOrigin,
+		serverApkVersion,
+		serverApkUrl
+	}), [
 		paymentSettings.androidLatestVersion,
 		paymentSettings.androidUpdateUrl,
 		paymentSettings.androidUpdateNotes,
@@ -68668,13 +69802,37 @@ function AppUpdatePrompt({ paymentSettings, publicShareOrigin = "" }) {
 		serverApkVersion,
 		serverApkUrl
 	]);
+	(0, import_react.useEffect)(() => {
+		if (!updateInfo.hasUpdate || !updateInfo.latestVersion) return;
+		try {
+			if ((window.localStorage.getItem(NOTIFIED_VERSION_STORAGE_KEY) || "") === updateInfo.latestVersion) return;
+			if (getPushPermissionState() === "granted") {
+				window.localStorage.setItem(NOTIFIED_VERSION_STORAGE_KEY, updateInfo.latestVersion);
+				dispatchLocalAppNotification({
+					title: updateInfo.isForced ? `Important QismatDraw Update (v${updateInfo.latestVersion})` : `QismatDraw v${updateInfo.latestVersion} Update Available`,
+					body: `${updateInfo.releaseNotes} Tap to download and install the latest version.`,
+					tag: `qismatdraw-app-update-${updateInfo.latestVersion}`,
+					url: updateInfo.updateUrl
+				});
+			}
+		} catch {}
+	}, [
+		updateInfo.hasUpdate,
+		updateInfo.latestVersion,
+		updateInfo.isForced,
+		updateInfo.releaseNotes,
+		updateInfo.updateUrl
+	]);
 	if (!updateInfo.hasUpdate || !isMobileAndroid) return null;
 	const isModalDismissed = !updateInfo.isForced && dismissedVersion === updateInfo.latestVersion;
 	const handleTriggerUpdate = async () => {
 		setOpeningUpdate(true);
 		try {
-			if (isNative) await openExternalUrlInBrowser(updateInfo.updateUrl);
-			else window.location.assign(updateInfo.updateUrl);
+			await triggerAutomaticAppUpdate({
+				updateInfo,
+				isNative,
+				openExternalUrl: openExternalUrlInBrowser
+			});
 		} finally {
 			window.setTimeout(() => setOpeningUpdate(false), 1200);
 		}
@@ -68685,6 +69843,18 @@ function AppUpdatePrompt({ paymentSettings, publicShareOrigin = "" }) {
 		try {
 			window.sessionStorage.setItem(DISMISS_STORAGE_KEY, updateInfo.latestVersion);
 		} catch {}
+	};
+	const handleEnableUpdateNotifications = async () => {
+		setEnablingPush(true);
+		try {
+			const res = await requestAppPushPermission();
+			setPushState(res.state);
+			if (res.ok) try {
+				window.localStorage.setItem(NOTIFIED_VERSION_STORAGE_KEY, updateInfo.latestVersion);
+			} catch {}
+		} finally {
+			setEnablingPush(false);
+		}
 	};
 	if (isModalDismissed) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-50",
@@ -68773,22 +69943,32 @@ function AppUpdatePrompt({ paymentSettings, publicShareOrigin = "" }) {
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "space-y-2 pt-1",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							disabled: openingUpdate,
-							onClick: () => void handleTriggerUpdate(),
-							className: "w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 shadow-md shadow-[#312ECB]/20",
-							children: openingUpdate ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Starting Update Download..." })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-								"Update Application (v",
-								updateInfo.latestVersion,
-								")"
-							] })] })
-						}), !updateInfo.isForced && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							onClick: handleDismiss,
-							className: "w-full py-2.5 px-4 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-bold transition-colors cursor-pointer",
-							children: "Remind Me Later"
-						})]
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								disabled: openingUpdate,
+								onClick: () => void handleTriggerUpdate(),
+								className: "w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 shadow-md shadow-[#312ECB]/20",
+								children: openingUpdate ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Starting Update Download..." })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									"Update Application (v",
+									updateInfo.latestVersion,
+									")"
+								] })] })
+							}),
+							!updateInfo.isForced && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: handleDismiss,
+								className: "w-full py-2.5 px-4 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-bold transition-colors cursor-pointer",
+								children: "Remind Me Later"
+							}),
+							pushState === "default" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								disabled: enablingPush,
+								onClick: () => void handleEnableUpdateNotifications(),
+								className: "w-full py-2 px-3 rounded-xl text-[11px] font-semibold text-[#312ECB] hover:bg-indigo-50 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bell, { className: "w-3.5 h-3.5" }), enablingPush ? "Enabling..." : "Turn on push alerts for future updates"]
+							})
+						]
 					})
 				]
 			})]
@@ -68915,6 +70095,38 @@ function PWAInstallButton({ variant = "header", onAfterClick }) {
 	] });
 }
 // src/components/AuthModal.tsx
+var REMEMBER_ME_STORAGE_KEY = "qismatdraw_remember_me";
+var REMEMBERED_LOGIN_STORAGE_KEY = "qismatdraw_remembered_login";
+function readRememberMePreference() {
+	if (typeof window === "undefined") return true;
+	try {
+		if (window.localStorage.getItem(REMEMBER_ME_STORAGE_KEY) === "false") return false;
+	} catch {}
+	return true;
+}
+function readRememberedLoginInfo() {
+	if (typeof window === "undefined") return null;
+	try {
+		const raw = window.localStorage.getItem(REMEMBERED_LOGIN_STORAGE_KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw);
+		if (parsed && (parsed.authMethod === "email" || parsed.authMethod === "phone")) return {
+			authMethod: parsed.authMethod,
+			email: typeof parsed.email === "string" ? parsed.email : void 0,
+			countryIso: typeof parsed.countryIso === "string" ? parsed.countryIso : void 0,
+			callingNumber: typeof parsed.callingNumber === "string" ? parsed.callingNumber : void 0
+		};
+	} catch {}
+	return null;
+}
+function persistRememberedLogin(remember, info) {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(REMEMBER_ME_STORAGE_KEY, remember ? "true" : "false");
+		if (remember && info) window.localStorage.setItem(REMEMBERED_LOGIN_STORAGE_KEY, JSON.stringify(info));
+		else if (!remember) window.localStorage.removeItem(REMEMBERED_LOGIN_STORAGE_KEY);
+	} catch {}
+}
 function formatAuthError(err, authMethod, isOtpFlow = false) {
 	const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
 	if (code === "auth/expired-action-code") return "This reset link or code has expired (some email scanners pre-open reset links automatically). Request a fresh reset email and open only the newest one, or reset using 6-digit SMS OTP.";
@@ -68954,6 +70166,7 @@ function formatAuthError(err, authMethod, isOtpFlow = false) {
 	return "Authentication failed. Please try again.";
 }
 function AuthModal({ isOpen, inline = false, initialMode, initialAuthMethod = "email", initialEmail = "", initialCountryIso = "", initialCallingNumber = "", initialResetOobCode = "", promoContext = null, onClose, onSignOut, onGoogleSignIn, onEmailSignIn, onPhoneSignIn, onEmailRegister, onPhoneRegister, onSendRegisterPhoneOtp, onCompletePhoneOtpRegister, onSaveCallingNumber, onPasswordReset, onConfirmEmailResetCode, onPhonePasswordReset, onSendPhoneResetOtp, onConfirmPhoneResetOtp }) {
+	const { t } = useLanguage();
 	const [mode, setMode] = (0, import_react.useState)(initialMode);
 	const [authMethod, setAuthMethod] = (0, import_react.useState)("email");
 	const [fullName, setFullName] = (0, import_react.useState)("");
@@ -68965,6 +70178,7 @@ function AuthModal({ isOpen, inline = false, initialMode, initialAuthMethod = "e
 	const [newPassword, setNewPassword] = (0, import_react.useState)("");
 	const [confirmNewPassword, setConfirmNewPassword] = (0, import_react.useState)("");
 	const [showPassword, setShowPassword] = (0, import_react.useState)(false);
+	const [rememberMe, setRememberMe] = (0, import_react.useState)(readRememberMePreference);
 	const [otpProviders, setOtpProviders] = (0, import_react.useState)({
 		email: false,
 		sms: false,
@@ -69066,13 +70280,21 @@ function AuthModal({ isOpen, inline = false, initialMode, initialAuthMethod = "e
 				setNotice("Reset code detected from your link. Enter your new password below to complete the reset.");
 			} else {
 				setMode(initialMode);
-				setAuthMethod(initialAuthMethod);
+				const savedRemember = readRememberMePreference();
+				setRememberMe(savedRemember);
+				const savedLogin = savedRemember ? readRememberedLoginInfo() : null;
+				const hasExplicitPrefill = Boolean(initialEmail || initialCallingNumber);
+				const resolvedAuthMethod = !hasExplicitPrefill && initialMode === "login" && savedLogin ? savedLogin.authMethod : initialAuthMethod;
+				setAuthMethod(resolvedAuthMethod);
 				const smsActive = otpProviders.sms || fbProviders.phoneAuthEnabled;
-				setRegisterVerifyChannel(initialAuthMethod === "phone" ? smsActive ? "mobile" : "direct" : "email");
+				setRegisterVerifyChannel(resolvedAuthMethod === "phone" ? smsActive ? "mobile" : "direct" : "email");
 				setPhoneResetFlow(fbProviders.phoneAuthEnabled ? "otp" : "password");
 				if (initialCountryIso) setCountryIso(initialCountryIso);
+				else if (!hasExplicitPrefill && (savedLogin === null || savedLogin === void 0 ? void 0 : savedLogin.countryIso)) setCountryIso(savedLogin.countryIso);
 				if (initialCallingNumber) setCallingNumber(initialCallingNumber);
+				else if (!hasExplicitPrefill && (savedLogin === null || savedLogin === void 0 ? void 0 : savedLogin.callingNumber)) setCallingNumber(savedLogin.callingNumber);
 				if (initialEmail) setEmail(initialEmail);
+				else if (!hasExplicitPrefill && (savedLogin === null || savedLogin === void 0 ? void 0 : savedLogin.email)) setEmail(savedLogin.email);
 				setEmailResetStep("request");
 				setEmailResetCodeInput("");
 				setNotice("");
@@ -69299,8 +70521,14 @@ function AuthModal({ isOpen, inline = false, initialMode, initialAuthMethod = "e
 				resetRegisterOtpState();
 			} else {
 				if (!fbProviders.emailPasswordEnabled) throw Object.assign(/* @__PURE__ */ new Error("Email/Password sign-in is currently disabled."), { code: "auth/password-login-disabled" });
+				await applyAuthPersistence(rememberMe);
 				if (authMethod === "email") {
-					if ((await onEmailSignIn(email, password)).needsCallingNumber) {
+					const result = await onEmailSignIn(email, password);
+					persistRememberedLogin(rememberMe, {
+						authMethod: "email",
+						email: email.trim()
+					});
+					if (result.needsCallingNumber) {
 						setPassword("");
 						setMode("calling-number");
 						setNotice("Signed in! Please add your calling number below so we can call you with winning prize details.");
@@ -69309,6 +70537,11 @@ function AuthModal({ isOpen, inline = false, initialMode, initialAuthMethod = "e
 				} else {
 					const { e164: validPhone } = validateInternationalCallingNumber(countryIso, callingNumber);
 					await onPhoneSignIn(validPhone, password);
+					persistRememberedLogin(rememberMe, {
+						authMethod: "phone",
+						countryIso,
+						callingNumber: callingNumber.trim()
+					});
 				}
 			}
 			setPassword("");
@@ -69420,6 +70653,8 @@ function AuthModal({ isOpen, inline = false, initialMode, initialAuthMethod = "e
 		setNotice("");
 		setLoadingMethod("google");
 		try {
+			await applyAuthPersistence(mode === "login" ? rememberMe : true);
+			if (mode === "login") persistRememberedLogin(rememberMe);
 			if ((await onGoogleSignIn()).needsCallingNumber) {
 				setMode("calling-number");
 				setNotice("Signed in with Google! Please add your calling number below so we can contact you with winning prize details.");
@@ -70282,6 +71517,30 @@ function AuthModal({ isOpen, inline = false, initialMode, initialAuthMethod = "e
 										onClick: handleFallbackFirebaseEmailLinkRegister,
 										className: "py-2 px-3 bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer",
 										children: loadingMethod === "fallback_link" ? "Creating Account..." : "Verify via Email Link"
+									})]
+								})]
+							}),
+							mode === "login" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+								className: "flex items-center justify-between gap-3 py-1.5 px-0.5 cursor-pointer select-none",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-sm font-medium text-zinc-700",
+									children: t("auth.rememberMe")
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "relative inline-flex items-center justify-center shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "checkbox",
+										checked: rememberMe,
+										disabled: busy,
+										onChange: (e) => {
+											const next = e.target.checked;
+											setRememberMe(next);
+											persistRememberedLogin(next);
+										},
+										className: "sr-only"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										"aria-hidden": "true",
+										className: `w-5 h-5 rounded-[5px] flex items-center justify-center border transition-colors ${rememberMe ? "bg-[#00A88F] border-[#00A88F] text-white" : "bg-white border-zinc-300 text-transparent"}`,
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-3.5 h-3.5 stroke-[3]" })
 									})]
 								})]
 							}),
@@ -84981,6 +86240,35 @@ function MaintenanceScreen({ settings, user, onRefresh, onOpenAdminLogin, onSign
 }
 // src/components/MobileBottomNav.tsx
 function MobileBottomNav({ currentView, cartCount, onNavigate }) {
+	const { t } = useLanguage();
+	const tabs = [
+		{
+			id: "home",
+			label: t("nav.home"),
+			icon: House
+		},
+		{
+			id: "live-draws",
+			label: t("nav.draws"),
+			icon: Trophy
+		},
+		{
+			id: "dashboard",
+			label: t("nav.entries"),
+			icon: Ticket
+		},
+		{
+			id: "winners",
+			label: t("nav.winners"),
+			icon: Wallet
+		},
+		{
+			id: "cart",
+			label: t("nav.cart"),
+			icon: ShoppingBag,
+			badge: cartCount
+		}
+	];
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("nav", {
 		"aria-label": "Mobile navigation",
 		className: "md:hidden fixed left-3 right-3 z-40 bottom-[max(0.75rem,env(safe-area-inset-bottom))]",
@@ -84988,34 +86276,7 @@ function MobileBottomNav({ currentView, cartCount, onNavigate }) {
 			className: "max-w-md mx-auto bg-white/95 backdrop-blur-md rounded-full shadow-[0_8px_28px_rgba(15,23,42,0.12)] border border-zinc-200/70 px-1.5 py-1.5",
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "grid grid-cols-5 items-center gap-0.5",
-				children: [
-					{
-						id: "home",
-						label: "Home",
-						icon: House
-					},
-					{
-						id: "live-draws",
-						label: "Draws",
-						icon: Trophy
-					},
-					{
-						id: "dashboard",
-						label: "Entries",
-						icon: Ticket
-					},
-					{
-						id: "winners",
-						label: "Winners",
-						icon: Wallet
-					},
-					{
-						id: "cart",
-						label: "Cart",
-						icon: ShoppingBag,
-						badge: cartCount
-					}
-				].map((tab) => {
+				children: tabs.map((tab) => {
 					const Icon = tab.icon;
 					const active = currentView === tab.id;
 					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -85117,6 +86378,7 @@ function OfflineIndicator() {
 }
 // src/components/PrizeCard.tsx
 function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, onAddToCart, onInspectDraw, onSharePrize }) {
+	const { isUrdu, t, translateCategory } = useLanguage();
 	const isCompleted = prize.status === "completed" || prize.drawStatus === "completed";
 	const isActuallySoldOut = !isCompleted && (prize.status === "sold_out" || prize.status === "draw_scheduled" || prize.drawStatus === "scheduled" || prize.drawStatus === "live" || prize.totalTickets > 0 && prize.soldTickets >= prize.totalTickets);
 	const remainingTickets = isCompleted || isActuallySoldOut ? 0 : Math.max(0, prize.totalTickets - prize.soldTickets);
@@ -85140,7 +86402,7 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 	const isSalesClosed = isCompleted || isActuallySoldOut || remainingTickets === 0;
 	const fallbackDrawIso = (0, import_react.useMemo)(() => computeNextCalendarDayDrawIso(), []);
 	const soldCountdownIso = prize.drawScheduledAt || fallbackDrawIso;
-	const drawDateText = isCompleted ? winnerDraw ? `Announced: ${formatPktDateTime(winnerDraw.executedAt)}` : "Draw Completed" : prize.drawScheduledAt ? `Draw Date: ${formatPktDateTime(prize.drawScheduledAt)}` : "Draw Date: Next Calendar Day on 100% Sellout";
+	const drawDateText = isCompleted ? winnerDraw ? `${t("prize.announced")}: ${formatPktDateTime(winnerDraw.executedAt)}` : t("prize.drawCompleted") : prize.drawScheduledAt ? `${t("prize.drawDate")}: ${formatPktDateTime(prize.drawScheduledAt)}` : `${t("prize.drawDate")}: ${t("prize.nextCalendarDay")}`;
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("article", {
 		className: "bg-white border border-zinc-200/90 rounded-3xl shadow-xs overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5",
 		children: [
@@ -85148,14 +86410,14 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 				className: "bg-zinc-900 text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 					className: "inline-flex items-center gap-1.5",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-3.5 h-3.5 text-amber-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "WINNER ANNOUNCED" })]
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-3.5 h-3.5 text-amber-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("prize.winnerAnnounced") })]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					className: "font-mono-tabular text-amber-300 truncate",
 					children: winnerDraw ? winnerDraw.winningTicketNumber : `${prize.soldTickets.toLocaleString("en-PK")}/${prize.totalTickets.toLocaleString("en-PK")}`
 				})]
 			}) : isActuallySoldOut ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "bg-[#F43F5E] text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "SOLD OUT · DRAW COUNTDOWN" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("prize.soldOutCountdown") }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					className: "font-mono-tabular",
 					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CountdownTimer, {
 						targetIso: soldCountdownIso,
@@ -85197,7 +86459,7 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 									children: prize.soldTickets.toLocaleString("en-PK")
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 									className: "text-[9px] font-bold tracking-wider uppercase text-zinc-500 mt-0.5",
-									children: "SOLD"
+									children: t("prize.sold")
 								})]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "w-px h-7 bg-zinc-200 shrink-0" }),
@@ -85208,7 +86470,7 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 									children: remainingTickets.toLocaleString("en-PK")
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 									className: "text-[9px] font-bold tracking-wider uppercase text-zinc-500 mt-0.5",
-									children: "AVAILABLE"
+									children: t("prize.available")
 								})]
 							})
 						]
@@ -85217,13 +86479,18 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 					className: "text-right text-[11px] leading-tight text-zinc-500 font-mono-tabular min-w-0",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "font-bold text-zinc-800",
-						children: ["Out of ", prize.totalTickets.toLocaleString("en-PK")]
+						children: [
+							t("prize.outOf"),
+							" ",
+							prize.totalTickets.toLocaleString("en-PK")
+						]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "mt-0.5",
 						children: [
-							"Max ",
+							t("prize.max"),
+							" ",
 							prize.maxTicketsPerUser,
-							"/user"
+							t("prize.perUser")
 						]
 					})]
 				})]
@@ -85240,7 +86507,7 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 					onClick: () => !isSalesClosed ? onBuyTicket(prize, selectedQty) : onInspectDraw(prize),
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: "absolute top-3 left-3 z-10 bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-md text-[11px] font-semibold text-zinc-800 border border-zinc-200/70",
-						children: prize.category
+						children: translateCategory(prize.category)
 					}), onSharePrize && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 						type: "button",
 						onClick: (e) => {
@@ -85256,10 +86523,10 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 					className: "flex justify-center -mt-3.5 relative z-10",
 					children: prize.status === "completed" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "bg-emerald-700 text-white font-display font-extrabold text-xs tracking-wider px-6 py-1.5 rounded-full shadow-md inline-flex items-center gap-1.5",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-3.5 h-3.5 text-amber-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "WINNER" })]
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-3.5 h-3.5 text-amber-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("prize.winner") })]
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: "bg-[#F43F5E] text-white font-display font-extrabold text-sm tracking-wider px-7 py-1.5 rounded-full shadow-md",
-						children: "WIN"
+						children: t("prize.win")
 					})
 				})]
 			}),
@@ -85277,12 +86544,15 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 						className: "bg-zinc-50 border border-zinc-200/90 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "text-[11px] font-bold text-zinc-700",
-							children: "Tickets to Buy"
+							children: t("prize.ticketsToBuy")
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "text-[11px] font-mono-tabular text-zinc-500",
 							children: [
 								formatMoney(prize.ticketPricePkr),
-								" each · Total",
+								" ",
+								t("prize.each"),
+								" · ",
+								t("prize.total"),
 								" ",
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", {
 									className: "text-[#312ECB]",
@@ -85334,16 +86604,7 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 							type: "button",
 							onClick: () => onBuyTicket(prize, selectedQty),
 							className: "flex-1 min-h-[48px] px-4 py-3 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.99] text-white text-xs sm:text-sm font-extrabold tracking-wide rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-sm",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Ticket, { className: "w-4 h-4 shrink-0" }),
-								"BUY ",
-								selectedQty,
-								" TICKET",
-								selectedQty === 1 ? "" : "S",
-								" ·",
-								" ",
-								formatMoney(selectedQty * prize.ticketPricePkr)
-							]
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Ticket, { className: "w-4 h-4 shrink-0" }), isUrdu ? `${selectedQty} ${selectedQty === 1 ? t("prize.ticket") : t("prize.tickets")} ${t("prize.buy")} · ${formatMoney(selectedQty * prize.ticketPricePkr)}` : `${t("prize.buy")} ${selectedQty} ${selectedQty === 1 ? t("prize.ticket") : t("prize.tickets")} · ${formatMoney(selectedQty * prize.ticketPricePkr)}`]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							onClick: () => onAddToCart(prize, selectedQty),
@@ -85359,13 +86620,13 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-3.5 h-3.5 text-amber-500 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Official Prize Winner" })]
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-3.5 h-3.5 text-amber-500 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("prize.officialWinner") })]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "flex items-center justify-between gap-2 text-xs",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-zinc-600 font-medium",
-										children: "Winner Name"
+										children: t("prize.winnerName")
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "font-bold text-zinc-900 truncate",
 										children: winnerDraw.winnerDisplayName
@@ -85375,7 +86636,7 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 									className: "flex items-center justify-between gap-2 text-xs",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-zinc-600 font-medium",
-										children: "Ticket No."
+										children: t("prize.ticketNo")
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "font-mono-tabular font-extrabold text-emerald-800 truncate",
 										children: winnerDraw.winningTicketNumber
@@ -85386,7 +86647,7 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 							type: "button",
 							onClick: () => onInspectDraw(prize),
 							className: "w-full min-h-[48px] px-5 py-3 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-bold tracking-wide rounded-full transition-colors cursor-pointer whitespace-nowrap",
-							children: isCompleted ? "WINNER ANNOUNCED · VIEW RESULT" : "ALL TICKETS SOLD · VIEW NEXT-DAY DRAW"
+							children: isCompleted ? t("prize.viewResult") : t("prize.viewNextDayDraw")
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "text-[11px] text-zinc-500 leading-relaxed",
@@ -85398,7 +86659,11 @@ function PrizeCard({ prize, winnerDraw, formatMoney = formatPkr, onBuyTicket, on
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 								className: "font-mono-tabular",
-								children: ["Campaign ID: ", prize.code]
+								children: [
+									t("prize.campaignId"),
+									": ",
+									prize.code
+								]
 							})
 						]
 					})]
@@ -85604,6 +86869,7 @@ function detectBrandLabel(digits) {
 }
 function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, initialMethod, autoStartSafepay = false, onAutoStartConsumed, user, isAdmin, userCurrentTicketCount, userTicketCountByPrize = {}, paymentSettings, displayCurrencyCode, formatMoney, onChangeDisplayCurrency, onClose, onRequireAuth, onOpenWallet, onPaymentFailed, onSuccess }) {
 	var _activeItems$;
+	const { t } = useLanguage();
 	const isCartBundle = Boolean(cartItems && cartItems.length > 0);
 	const showAllCountriesSelector = paymentSettings.showAllCountryCurrencies !== false;
 	const activeCurrencyCode = isValidCurrencyCode(displayCurrencyCode) ? displayCurrencyCode.toUpperCase() : resolveActiveCurrencyCode(paymentSettings, null);
@@ -85626,6 +86892,8 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 	const [receiptNote, setReceiptNote] = (0, import_react.useState)("");
 	const [copiedField, setCopiedField] = (0, import_react.useState)("");
 	const [submitting, setSubmitting] = (0, import_react.useState)(false);
+	const [openingMethodId, setOpeningMethodId] = (0, import_react.useState)(null);
+	const [inlineMethodStep, setInlineMethodStep] = (0, import_react.useState)(null);
 	const submittingLockRef = (0, import_react.useRef)(false);
 	const [manualFallback, setManualFallback] = (0, import_react.useState)(false);
 	const [error, setError] = (0, import_react.useState)("");
@@ -85738,6 +87006,8 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 			lastSessionKeyRef.current = "";
 			setReceipt(null);
 			setSafepayRedirectSession(null);
+			setInlineMethodStep(null);
+			setOpeningMethodId(null);
 			setNativeWalletCheckoutOpenedUrl("");
 			autoStartedRef.current = false;
 			setError("");
@@ -85772,6 +87042,8 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 			} else setBundleQuantities({});
 			setReceipt(null);
 			setSafepayRedirectSession(null);
+			setInlineMethodStep(null);
+			setOpeningMethodId(null);
 			setNativeWalletCheckoutOpenedUrl("");
 			autoStartedRef.current = false;
 			setCheckoutIframeLoaded(false);
@@ -86649,7 +87921,9 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 					autoRedirected: true
 				};
 				activeSessionRef.current = initialSession;
+				setInlineMethodStep(null);
 				setSafepayRedirectSession(initialSession);
+				setOpeningMethodId(null);
 				setSubmitting(false);
 				return;
 			}
@@ -86692,6 +87966,7 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 				setExpiryYear("");
 				setCvc("");
 			}
+			setInlineMethodStep(null);
 			setReceipt({
 				paymentIds: res.paymentIds,
 				normalizedTransactionId: res.normalizedTransactionId,
@@ -86735,6 +88010,7 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 			setError(errMsg);
 		} finally {
 			submittingLockRef.current = false;
+			setOpeningMethodId(null);
 			setSubmitting(false);
 		}
 	};
@@ -86751,9 +88027,52 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 		5,
 		10
 	].filter((n) => n <= ((singleItem === null || singleItem === void 0 ? void 0 : singleItem.maxAllowedNow) ?? 1));
-	const headerTitle = safepayRedirectSession ? getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod) : receipt ? "Order Confirmed" : "QismatDraw Checkout";
-	const headerSubtitle = safepayRedirectSession ? "Safepay Secure Checkout" : receipt ? "Verified Receipt" : `${totalTickets} ${totalTickets === 1 ? "Ticket" : "Tickets"} · ${formatPrice(totalPkr)}`;
+	const activeInlineMeta = inlineMethodStep ? METHODS.find((m) => m.id === inlineMethodStep) || null : null;
+	const isOnNextPaymentStep = Boolean(safepayRedirectSession || inlineMethodStep);
+	const getLocalizedMethodLabel = (id, fallback) => {
+		const key = `checkout.method.${id}`;
+		return t(key) || fallback;
+	};
+	const getLocalizedMethodSub = (id, fallback) => {
+		const key = `checkout.methodSub.${id}`;
+		return t(key) || fallback;
+	};
+	const headerTitle = safepayRedirectSession ? getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod) : inlineMethodStep ? activeInlineMeta ? getLocalizedMethodLabel(activeInlineMeta.id, activeInlineMeta.label) : t("checkout.completePayment") : receipt ? t("checkout.orderConfirmed") : t("checkout.title");
+	const ticketUnitLabel = totalTickets === 1 ? t("checkout.ticketSingular") : t("checkout.ticketPlural");
+	const headerSubtitle = safepayRedirectSession ? t("checkout.secureCheckout") : inlineMethodStep ? `${totalTickets} ${ticketUnitLabel} · ${formatPrice(totalPkr)}` : receipt ? t("checkout.verifiedReceipt") : `${totalTickets} ${ticketUnitLabel} · ${formatPrice(totalPkr)}`;
 	const isDirectMobileWalletSession = Boolean(safepayRedirectSession && (safepayRedirectSession.order.checkoutFlow === "direct_wallet" || safepayRedirectSession.order.paymentMethod === "easypaisa" || safepayRedirectSession.order.paymentMethod === "jazzcash"));
+	const canMethodAutoLaunchOnline = (targetMethod) => {
+		if (manualFallback) return false;
+		if (!mapToSafepayMethodId(targetMethod)) return false;
+		const gatewayReady = !safepayConfigUnreachable && paymentSettings.showSafepay !== false && (safepayConfig === null || safepayConfig.configured && isSafepayMethodEnabledOnMerchant(targetMethod));
+		const nativeDirectReady = isRunningInsideNativeWrapper() && safepayConfigUnreachable && paymentSettings.showSafepay !== false && (targetMethod === "jazzcash" || targetMethod === "easypaisa" || targetMethod === "google_pay" || targetMethod === "raast");
+		return gatewayReady || nativeDirectReady;
+	};
+	const handleSelectPaymentMethod = (targetMethod) => {
+		if (submitting || submittingLockRef.current) return;
+		setMethod(targetMethod);
+		setManualFallback(false);
+		setNativeWalletCheckoutOpenedUrl("");
+		setError("");
+		if (!user) {
+			onRequireAuth();
+			return;
+		}
+		if (blockedItem || totalTickets < 1) return;
+		if (canMethodAutoLaunchOnline(targetMethod)) {
+			setInlineMethodStep(null);
+			setOpeningMethodId(targetMethod);
+			submitCheckout(targetMethod);
+			return;
+		}
+		setInlineMethodStep(targetMethod);
+		window.setTimeout(() => {
+			if (scrollBodyRef.current) scrollBodyRef.current.scrollTo({
+				top: 0,
+				behavior: "smooth"
+			});
+		}, 20);
+	};
 	const releaseActiveHoldIfOpen = () => {
 		var _activeSessionRef$cur;
 		const activeOrder = (_activeSessionRef$cur = activeSessionRef.current) === null || _activeSessionRef$cur === void 0 ? void 0 : _activeSessionRef$cur.order;
@@ -86773,10 +88092,18 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 			checkoutAttemptNonceRef.current += 1;
 			releaseActiveHoldIfOpen();
 			setSafepayRedirectSession(null);
+			setInlineMethodStep(null);
+			setOpeningMethodId(null);
 			setCheckoutIframeLoaded(false);
 			setCheckoutIframeSettling(false);
 			setPaymentConfirmedOnServer(false);
 			setCheckoutProcessing3ds(false);
+			setError("");
+			return;
+		}
+		if (inlineMethodStep) {
+			setInlineMethodStep(null);
+			setManualFallback(false);
 			setError("");
 			return;
 		}
@@ -86803,17 +88130,17 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 		onClick: (e) => {
 			if (e.target === e.currentTarget) handleCloseModal();
 		},
-		className: `fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center ${safepayRedirectSession ? "p-0 sm:p-4" : "p-2.5 sm:p-4"}`,
+		className: "fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			role: "dialog",
 			"aria-modal": "true",
 			"aria-label": isCartBundle ? "Ticket Cart Checkout" : `Buy Tickets — ${primaryPrize.title}`,
-			className: `bg-white border border-zinc-200 w-full flex flex-col overflow-hidden shadow-2xl ${safepayRedirectSession ? "h-[100dvh] sm:h-[min(90dvh,740px)] sm:max-w-[540px] rounded-none sm:rounded-2xl border-0 sm:border" : "max-w-[480px] max-h-[92dvh] rounded-2xl"}`,
+			className: `bg-white border border-zinc-200 w-full max-w-[480px] sm:max-w-[500px] rounded-2xl flex flex-col overflow-hidden shadow-2xl ${safepayRedirectSession && !isDirectMobileWalletSession ? "h-[min(86dvh,700px)]" : "max-h-[88dvh]"}`,
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "shrink-0 flex items-center justify-between gap-2 px-3.5 sm:px-4 min-h-14 py-2 bg-white border-b border-zinc-200/80",
 					children: [
-						safepayRedirectSession ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						isOnNextPaymentStep ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							onClick: handleBackAction,
 							"aria-label": "Back to payment methods",
@@ -86833,9 +88160,9 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 								children: headerSubtitle
 							})]
 						}),
-						safepayRedirectSession && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						isOnNextPaymentStep && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "shrink-0 px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 text-xs font-extrabold text-zinc-950 font-mono-tabular whitespace-nowrap",
-							children: formatPkr(safepayRedirectSession.order.amountPkr)
+							children: formatPkr(safepayRedirectSession ? safepayRedirectSession.order.amountPkr : totalPkr)
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
@@ -87110,7 +88437,7 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 						id: "qismat-payment-form",
 						onSubmit: handleSubmit,
 						className: "space-y-3.5",
-						children: [isCartBundle ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						children: [!inlineMethodStep && (isCartBundle ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "bg-white border border-zinc-200/90 rounded-2xl p-3.5 space-y-2.5",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "flex items-center justify-between gap-2",
@@ -87289,7 +88616,7 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 									]
 								})]
 							})]
-						}), !user ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						})), !user ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "p-4 bg-white border border-zinc-200 rounded-2xl text-center space-y-3",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 								className: "text-xs text-zinc-600",
@@ -87306,14 +88633,14 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "space-y-3",
 							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								!inlineMethodStep && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "bg-white border border-zinc-200/90 rounded-2xl p-3.5 space-y-2.5",
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "flex items-center justify-between gap-2",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 												className: "text-xs font-extrabold text-zinc-900 uppercase tracking-wide",
-												children: "Payment Method"
+												children: t("checkout.paymentMethod")
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 												className: "flex items-center gap-2",
 												children: [isAdmin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -87323,7 +88650,7 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SlidersHorizontal, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: manageOptionsOpen ? "Done" : "Enable / Disable" })]
 												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 													className: "inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3.5 h-3.5" }), "Auto-Verify"]
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3.5 h-3.5" }), t("checkout.autoVerify")]
 												})]
 											})]
 										}),
@@ -87389,34 +88716,31 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 											className: "grid grid-cols-2 gap-2",
 											children: visibleMethods.map((m) => {
 												const selected = method === m.id;
+												const isOpeningThis = submitting && openingMethodId === m.id;
 												const badgeClass = m.id === "wallet" ? "bg-emerald-600 text-white" : m.id === "google_pay" ? "bg-zinc-950 text-white" : m.id === "card" || m.id === "safepay" ? "bg-[#1434CB] text-white" : m.id === "easypaisa" ? "bg-[#00A859] text-white" : m.id === "jazzcash" ? "bg-[#D71920] text-white" : m.id === "raast" ? "bg-[#0F766E] text-white" : "bg-zinc-900 text-white";
 												const badgeText = m.id === "wallet" ? "Wallet" : m.id === "google_pay" ? "GPay" : m.id === "card" || m.id === "safepay" ? "CARD" : m.id === "easypaisa" ? "EP" : m.id === "jazzcash" ? "JC" : m.id === "raast" ? "Raast" : "IBFT";
 												return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 													type: "button",
-													onClick: () => {
-														setMethod(m.id);
-														setManualFallback(false);
-														setNativeWalletCheckoutOpenedUrl("");
-														setError("");
-													},
-													className: `p-2.5 text-left rounded-xl transition-all cursor-pointer flex flex-col gap-1.5 touch-manipulation ${selected ? "border-2 border-[#312ECB] bg-indigo-50/60" : "border border-zinc-200 bg-white hover:border-zinc-300"}`,
+													disabled: submitting,
+													onClick: () => handleSelectPaymentMethod(m.id),
+													className: `p-2.5 text-left rounded-xl transition-all cursor-pointer flex flex-col gap-1.5 touch-manipulation disabled:opacity-65 ${selected ? "border-2 border-[#312ECB] bg-indigo-50/60" : "border border-zinc-200 bg-white hover:border-zinc-300"}`,
 													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 														className: "flex items-center justify-between gap-2 w-full",
 														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 															className: `inline-flex items-center justify-center h-6 px-2 rounded-md text-[10px] font-black tracking-tight shrink-0 ${badgeClass}`,
 															children: badgeText
-														}), selected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														}), isOpeningThis ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 text-[#312ECB] animate-spin shrink-0" }) : selected ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 															className: "inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#312ECB] text-white shrink-0",
 															children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-2.5 h-2.5" })
-														})]
+														}) : null]
 													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 														className: "w-full min-w-0",
 														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 															className: "text-xs font-bold text-zinc-950 leading-snug break-words",
-															children: m.label
+															children: isOpeningThis ? `${t("checkout.opening")} ${getLocalizedMethodLabel(m.id, m.label)}` : getLocalizedMethodLabel(m.id, m.label)
 														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 															className: "text-[10.5px] text-zinc-500 mt-0.5 font-mono-tabular leading-tight break-words",
-															children: m.id === "wallet" ? formatPrice(availableWalletPkr) : m.subtitle
+															children: m.id === "wallet" ? formatPrice(availableWalletPkr) : getLocalizedMethodSub(m.id, m.subtitle)
 														})]
 													})]
 												}, m.id);
@@ -87428,7 +88752,96 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 										})
 									]
 								}),
-								visibleMethods.length === 0 ? null : method === "wallet" ? !walletHasEnough ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								visibleMethods.length === 0 ? null : method === "wallet" ? inlineMethodStep === "wallet" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "bg-white border border-zinc-200 rounded-2xl p-4 space-y-3.5 shadow-xs",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "flex items-center justify-between gap-3",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center gap-2.5 min-w-0",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-600 text-white shrink-0",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-5 h-5" })
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "min-w-0",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+														className: "text-sm font-extrabold text-zinc-950 leading-tight",
+														children: t("checkout.walletTitle")
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+														className: "text-xs text-zinc-500 leading-tight mt-0.5",
+														children: t("checkout.walletSubtitle")
+													})]
+												})]
+											})
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "rounded-xl bg-zinc-50 border border-zinc-200 p-3 space-y-2 text-xs",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-between",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-zinc-600",
+														children: t("checkout.availableWallet")
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "font-mono-tabular font-bold text-zinc-900",
+														children: formatPrice(availableWalletPkr)
+													})]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-between",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "text-zinc-600",
+														children: [
+															t("checkout.orderTotal"),
+															" (",
+															totalTickets,
+															" ",
+															ticketUnitLabel,
+															")"
+														]
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "font-mono-tabular font-bold text-[#312ECB]",
+														children: ["- ", formatPrice(totalPkr)]
+													})]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "pt-2 border-t border-zinc-200 flex items-center justify-between",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "font-bold text-zinc-900",
+														children: walletHasEnough ? t("checkout.balanceAfter") : t("checkout.shortfallNeeded")
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: `font-mono-tabular font-extrabold ${walletHasEnough ? "text-emerald-700" : "text-amber-700"}`,
+														children: walletHasEnough ? formatPrice(Math.max(0, availableWalletPkr - totalPkr)) : formatPrice(walletShortfallPkr)
+													})]
+												})
+											]
+										}),
+										!walletHasEnough && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2.5",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "text-[11px] text-amber-900 leading-snug",
+												children: [
+													"Add",
+													" ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", {
+														className: "font-mono-tabular",
+														children: formatPrice(walletShortfallPkr)
+													}),
+													" ",
+													"to pay from your wallet, or tap Back to pick JazzCash / Easypaisa."
+												]
+											}), onOpenWallet && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => {
+													onClose();
+													onOpenWallet();
+												},
+												className: "px-3 py-1.5 bg-zinc-950 hover:bg-zinc-800 text-white text-[11px] font-bold rounded-full shrink-0 cursor-pointer",
+												children: "Recharge"
+											})]
+										})
+									]
+								}) : !walletHasEnough ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "p-3 bg-white border border-amber-200 rounded-xl flex items-center justify-between gap-2.5",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "text-[11px] text-amber-900 leading-snug",
@@ -87927,10 +89340,11 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "text-[11px] font-semibold text-zinc-500 leading-tight",
 									children: [
-										"Total · ",
+										t("prize.total"),
+										" · ",
 										totalTickets,
 										" ",
-										totalTickets === 1 ? "Ticket" : "Tickets"
+										ticketUnitLabel
 									]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -87947,7 +89361,7 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 							form: "qismat-payment-form",
 							disabled: submitting || totalTickets < 1 || visibleMethods.length === 0 || method === "wallet" && !walletHasEnough || method === "safepay" && (safepayConfigUnreachable || safepayConfig !== null && !safepayConfig.configured),
 							className: "min-h-[46px] px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.98] disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold rounded-full transition-all cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 shadow-md shadow-[#312ECB]/20 touch-manipulation",
-							children: submitting ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 animate-spin shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: method === "wallet" ? "Confirming..." : "Opening..." })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [method === "wallet" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4 shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CreditCard, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: method === "wallet" ? `Pay Wallet · ${formatPrice(totalPkr)}` : method === "bank_transfer" ? `Submit · ${formatPkr(totalPkr)}` : `Pay Now · ${formatPkr(totalPkr)}` })] })
+							children: submitting ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 animate-spin shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: method === "wallet" ? t("checkout.confirming") : t("checkout.opening") })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [method === "wallet" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4 shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CreditCard, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: method === "wallet" ? inlineMethodStep === "wallet" ? `${t("checkout.confirmAndPay")} · ${formatPrice(totalPkr)}` : `${t("checkout.payWallet")} · ${formatPrice(totalPkr)}` : method === "bank_transfer" ? `${t("checkout.submit")} · ${formatPkr(totalPkr)}` : `${t("checkout.payNow")} · ${formatPkr(totalPkr)}` })] })
 						})]
 					})
 				})
@@ -87956,31 +89370,32 @@ function TicketPurchaseModal({ prize, cartItems = null, initialQuantity = 1, ini
 	});
 }
 // src/components/TopNav.tsx
-function TopNav({ currentView, onNavigate, user, isAdmin, unreadNotifications, cartCount, walletBalanceLabel, onOpenWallet, onOpenAuth, onSignOut }) {
+function TopNav({ currentView, onNavigate, user, isAdmin, unreadNotifications, cartCount, walletBalanceLabel, onOpenWallet, onOpenProfile, onOpenAbout, hasAppUpdate = false, latestAppVersion, onOpenAuth, onSignOut }) {
 	const [mobileMenuOpen, setMobileMenuOpen] = (0, import_react.useState)(false);
+	const { lang, setLang, toggleLang, t } = useLanguage();
 	const navItems = [
 		{
 			id: "home",
-			label: "Win"
+			label: t("nav.win")
 		},
 		{
 			id: "live-draws",
-			label: "Draws"
+			label: t("nav.draws")
 		},
 		{
 			id: "winners",
-			label: "Winners"
+			label: t("nav.winners")
 		},
 		...user ? [{
 			id: "dashboard",
-			label: unreadNotifications > 0 ? `Entries (${unreadNotifications})` : "Entries"
+			label: unreadNotifications > 0 ? `${t("nav.entries")} (${unreadNotifications})` : t("nav.entries")
 		}] : [],
 		...isAdmin ? [{
 			id: "admin",
-			label: "Admin"
+			label: t("nav.admin")
 		}] : [{
 			id: "rules",
-			label: "Rules"
+			label: t("nav.rules")
 		}]
 	];
 	const handleNavClick = (view) => {
@@ -87990,10 +89405,10 @@ function TopNav({ currentView, onNavigate, user, isAdmin, unreadNotifications, c
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", {
 		className: "sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-zinc-200 pt-[env(safe-area-inset-top)]",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-4 md:gap-8",
+			className: "max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-1.5 sm:gap-4 md:gap-8",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-center gap-2 sm:gap-3 min-w-0",
+					className: "flex items-center gap-1.5 sm:gap-3 min-w-0",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
@@ -88019,84 +89434,122 @@ function TopNav({ currentView, onNavigate, user, isAdmin, unreadNotifications, c
 							className: "md:hidden flex items-center p-0.5 sm:p-1 bg-zinc-100 rounded-full shrink-0",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								onClick: () => handleNavClick("home"),
-								className: `px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${currentView === "home" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-500 hover:text-zinc-900"}`,
-								children: "Win"
+								className: `px-2 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${currentView === "home" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-500 hover:text-zinc-900"}`,
+								children: t("nav.win")
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								onClick: () => handleNavClick("live-draws"),
-								className: `px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${currentView === "live-draws" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-500 hover:text-zinc-900"}`,
-								children: "Draws"
+								className: `px-2 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${currentView === "live-draws" ? "bg-white text-zinc-900 shadow-xs" : "text-zinc-500 hover:text-zinc-900"}`,
+								children: t("nav.draws")
 							})]
 						})
 					]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", {
 					className: "hidden md:flex items-center gap-7 text-sm font-medium text-zinc-600",
-					children: [
-						navItems.map((item) => {
-							const active = currentView === item.id;
-							return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								onClick: () => handleNavClick(item.id),
-								className: `whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${active ? "text-zinc-900 border-[#312ECB] font-semibold" : "border-transparent hover:text-zinc-900 hover:border-zinc-300"}`,
-								children: item.label
-							}, item.id);
-						}),
-						user && onOpenWallet && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: () => {
-								setMobileMenuOpen(false);
-								onOpenWallet();
-							},
-							title: "Open QismatDraw Wallet",
-							className: "whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent hover:text-zinc-900 hover:border-zinc-300 transition-colors inline-flex items-center gap-1.5 cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4 text-[#312ECB]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "font-mono-tabular",
-								children: walletBalanceLabel || "Wallet"
-							})]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							onClick: () => handleNavClick("cart"),
-							className: `whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${currentView === "cart" ? "text-zinc-900 border-[#312ECB] font-semibold" : "border-transparent hover:text-zinc-900 hover:border-zinc-300"}`,
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShoppingBag, { className: "w-4 h-4" }),
-								"Cart",
-								cartCount > 0 ? ` (${cartCount})` : ""
-							]
-						})
-					]
+					children: [navItems.map((item) => {
+						const active = currentView === item.id;
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							onClick: () => handleNavClick(item.id),
+							className: `whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${active ? "text-zinc-900 border-[#312ECB] font-semibold" : "border-transparent hover:text-zinc-900 hover:border-zinc-300"}`,
+							children: item.label
+						}, item.id);
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						onClick: () => handleNavClick("cart"),
+						className: `whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${currentView === "cart" ? "text-zinc-900 border-[#312ECB] font-semibold" : "border-transparent hover:text-zinc-900 hover:border-zinc-300"}`,
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShoppingBag, { className: "w-4 h-4" }),
+							t("nav.cart"),
+							cartCount > 0 ? ` (${cartCount})` : ""
+						]
+					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-center gap-1.5 sm:gap-2.5 shrink-0",
+					className: "flex items-center gap-1 sm:gap-2.5 shrink-0",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "hidden md:flex items-center gap-2.5",
-						children: [user ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							onClick: onSignOut,
-							className: "inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-zinc-900 bg-white border border-zinc-300 rounded-full hover:bg-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-							children: "Sign Out"
-						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								onClick: () => onOpenAuth("login"),
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: toggleLang,
+								title: "Switch Language (English / اردو)",
+								"aria-label": "Switch Language (English / Urdu)",
+								className: "inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-700 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Languages, { className: "w-3.5 h-3.5 text-[#312ECB] shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: lang === "ur" ? "اردو" : "EN" })]
+							}),
+							user && onOpenWallet && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => {
+									setMobileMenuOpen(false);
+									onOpenWallet();
+								},
+								title: "Open QismatDraw Wallet",
+								className: "inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "font-mono-tabular",
+									children: walletBalanceLabel || t("nav.wallet")
+								})]
+							}),
+							user ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								onClick: onSignOut,
 								className: "inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-zinc-900 bg-white border border-zinc-300 rounded-full hover:bg-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-								children: "Sign In"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								onClick: () => onOpenAuth("register"),
-								className: "inline-flex items-center justify-center px-5 py-2 text-xs font-bold text-white bg-[#312ECB] rounded-full hover:bg-[#2522B4] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
-								children: "Register"
-							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PWAInstallButton, { variant: "header" })]
+								children: t("nav.signOut")
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									onClick: () => onOpenAuth("login"),
+									className: "inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-zinc-900 bg-white border border-zinc-300 rounded-full hover:bg-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+									children: t("nav.signIn")
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									onClick: () => onOpenAuth("register"),
+									className: "inline-flex items-center justify-center px-5 py-2 text-xs font-bold text-white bg-[#312ECB] rounded-full hover:bg-[#2522B4] transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+									children: t("nav.register")
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PWAInstallButton, { variant: "header" })
+						]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "md:hidden flex items-center gap-1 shrink-0",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PWAInstallButton, { variant: "header-mobile" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							onClick: () => setMobileMenuOpen((prev) => !prev),
-							"aria-label": "Toggle navigation menu",
-							className: "min-h-[38px] min-w-[38px] flex items-center justify-center text-zinc-800 hover:text-zinc-900 rounded-lg cursor-pointer",
-							children: mobileMenuOpen ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-6 h-6" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, { className: "w-6 h-6" })
-						})]
+						children: [
+							user && onOpenWallet ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => {
+									setMobileMenuOpen(false);
+									onOpenWallet();
+								},
+								"aria-label": `Open My Wallet (${walletBalanceLabel || "Wallet"})`,
+								title: "Open My Wallet",
+								className: "inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 max-w-[126px] cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "font-mono-tabular truncate",
+									children: walletBalanceLabel || t("nav.wallet")
+								})]
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => {
+									setMobileMenuOpen(false);
+									onOpenAuth("login");
+								},
+								"aria-label": "Sign in to open Wallet",
+								title: "Wallet",
+								className: "inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("nav.wallet") })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "hidden sm:inline-flex",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PWAInstallButton, { variant: "header-mobile" })
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								onClick: () => setMobileMenuOpen((prev) => !prev),
+								"aria-label": "Toggle navigation menu",
+								className: "min-h-[36px] min-w-[36px] flex items-center justify-center text-zinc-800 hover:text-zinc-900 rounded-lg cursor-pointer",
+								children: mobileMenuOpen ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-6 h-6" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, { className: "w-6 h-6" })
+							})
+						]
 					})]
 				})
 			]
 		}), mobileMenuOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "md:hidden border-t border-zinc-200 bg-white px-4 py-4 space-y-2",
+			className: "md:hidden border-t border-zinc-200 bg-white px-4 py-4 space-y-2 max-h-[calc(100vh-4rem)] overflow-y-auto",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 					className: "px-3 pb-2",
@@ -88116,24 +89569,83 @@ function TopNav({ currentView, onNavigate, user, isAdmin, unreadNotifications, c
 						setMobileMenuOpen(false);
 						onOpenWallet();
 					},
-					className: "flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#312ECB] bg-indigo-50/70 hover:bg-indigo-100/70",
+					className: "flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#312ECB] bg-indigo-50/70 hover:bg-indigo-100/70 cursor-pointer",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 						className: "inline-flex items-center gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4" }), "My Wallet"]
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4" }), t("nav.myWallet")]
 					}), walletBalanceLabel && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 						className: "font-mono-tabular text-xs font-bold",
 						children: walletBalanceLabel
 					})]
 				}),
+				onOpenProfile && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => {
+						setMobileMenuOpen(false);
+						onOpenProfile();
+					},
+					className: "flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "inline-flex items-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(User, { className: "w-4 h-4 text-zinc-600" }), t("nav.profile")]
+					}), (user === null || user === void 0 ? void 0 : user.displayName) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-xs text-zinc-500 truncate max-w-[140px]",
+						children: user.displayName
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-between gap-2 w-full px-3 py-2 rounded-lg text-sm font-medium text-zinc-700",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "inline-flex items-center gap-2 shrink-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Languages, { className: "w-4 h-4 text-zinc-600" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("nav.language") })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						role: "group",
+						"aria-label": "Select Language",
+						className: "inline-flex items-center p-0.5 bg-zinc-100 border border-zinc-200/80 rounded-full shrink-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: () => setLang("en"),
+							className: `px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${lang === "en" ? "bg-[#312ECB] text-white shadow-xs" : "text-zinc-600 hover:text-zinc-900"}`,
+							children: "English"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: () => setLang("ur"),
+							className: `px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${lang === "ur" ? "bg-[#312ECB] text-white shadow-xs" : "text-zinc-600 hover:text-zinc-900"}`,
+							children: "اردو"
+						})]
+					})]
+				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					onClick: () => handleNavClick("rules"),
 					className: `block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${currentView === "rules" ? "bg-indigo-50 text-[#312ECB] font-semibold" : "text-zinc-700 hover:bg-zinc-50"}`,
-					children: "Rules & Legal"
+					children: t("nav.rulesLegal")
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					onClick: () => handleNavClick("faq"),
 					className: `block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${currentView === "faq" ? "bg-indigo-50 text-[#312ECB] font-semibold" : "text-zinc-700 hover:bg-zinc-50"}`,
-					children: "Support & FAQ"
+					children: t("nav.supportFaq")
+				}),
+				onOpenAbout && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => {
+						setMobileMenuOpen(false);
+						onOpenAbout();
+					},
+					className: "flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "inline-flex items-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Info, { className: "w-4 h-4 text-zinc-600" }), t("nav.about")]
+					}), hasAppUpdate && latestAppVersion ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "px-2 py-0.5 rounded-full bg-[#FF2A6D] text-white text-[11px] font-bold",
+						children: [
+							t("nav.update"),
+							" v",
+							latestAppVersion
+						]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "font-mono-tabular text-xs text-zinc-400",
+						children: ["v", "1.0.5"]
+					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 					className: "pt-1",
@@ -88151,7 +89663,8 @@ function TopNav({ currentView, onNavigate, user, isAdmin, unreadNotifications, c
 						},
 						className: "w-full py-2.5 text-sm font-semibold text-zinc-900 bg-zinc-100 rounded-full",
 						children: [
-							"Sign Out (",
+							t("nav.signOut"),
+							" (",
 							user.displayName,
 							")"
 						]
@@ -88163,14 +89676,14 @@ function TopNav({ currentView, onNavigate, user, isAdmin, unreadNotifications, c
 								onOpenAuth("login");
 							},
 							className: "py-2.5 text-sm font-semibold text-zinc-900 border border-zinc-300 rounded-full",
-							children: "Login"
+							children: t("nav.login")
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							onClick: () => {
 								setMobileMenuOpen(false);
 								onOpenAuth("register");
 							},
 							className: "py-2.5 text-sm font-bold text-white bg-[#312ECB] rounded-full",
-							children: "Register"
+							children: t("nav.register")
 						})]
 					})
 				})
@@ -90302,6 +91815,7 @@ function WinnerVideoCard({ item, draw = null, prize = null, posterUrl = "", canS
 // src/components/UserDashboard.tsx
 function UserDashboard({ user, isAdmin = false, authProvider = "password", prizes, tickets, payments, draws, winnerMedia = [], notifications, walletTopups = [], walletTransactions = [], paymentSettings = DEFAULT_PAYMENT_SETTINGS, requestedTab = null, onRequestedTabConsumed, requestedTopup = null, onRequestedTopupConsumed, formatMoney = formatPkr, onOpenWinnersWindow, onOpenCustomerSupport, onBrowsePrizes, onBuyMorePrize, onResetPassword, onSendOwnPhoneOtp, onConfirmOwnPhoneOtp, onRemoveAccount, publicShareOrigin = "" }) {
 	var _winnerMedia$find;
+	const { t } = useLanguage();
 	const [tab, setTab] = (0, import_react.useState)(requestedTab || "tickets");
 	const [replayWinDraw, setReplayWinDraw] = (0, import_react.useState)(null);
 	const tabScrollContainerRef = (0, import_react.useRef)(null);
@@ -90382,6 +91896,38 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 	const [pushState, setPushState] = (0, import_react.useState)(() => getPushPermissionState());
 	const [pushBusy, setPushBusy] = (0, import_react.useState)(false);
 	const [pushNotice, setPushNotice] = (0, import_react.useState)("");
+	const [dashServerApkVersion, setDashServerApkVersion] = (0, import_react.useState)("");
+	const [dashServerApkUrl, setDashServerApkUrl] = (0, import_react.useState)("");
+	(0, import_react.useEffect)(() => {
+		if (tab !== "notifications") return;
+		let active = true;
+		fetchMobileAppConfig(true).then((cfg) => {
+			if (!active) return;
+			const v = normalizeAppVersion(cfg.androidApkVersion);
+			if (v) setDashServerApkVersion(v);
+			if (cfg.androidApkUrl) setDashServerApkUrl(cfg.androidApkUrl);
+		}).catch(() => {});
+		return () => {
+			active = false;
+		};
+	}, [tab]);
+	const appUpdateInfo = computeAndroidUpdateState({
+		androidLatestVersion: paymentSettings.androidLatestVersion,
+		androidUpdateUrl: paymentSettings.androidUpdateUrl,
+		androidUpdateNotes: paymentSettings.androidUpdateNotes,
+		forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+		paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+		publicShareOrigin,
+		serverApkVersion: dashServerApkVersion,
+		serverApkUrl: dashServerApkUrl
+	});
+	const handleOpenAppUpdate = async () => {
+		await triggerAutomaticAppUpdate({
+			updateInfo: appUpdateInfo,
+			isNative: isRunningInsideNativeWrapper(),
+			openExternalUrl: openExternalUrlInBrowser
+		});
+	};
 	const handleEnablePushAlerts = async () => {
 		setPushBusy(true);
 		setPushNotice("");
@@ -91524,31 +93070,31 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 	const tabs = [
 		{
 			id: "tickets",
-			label: `Entries (${visibleTickets.length})`
+			label: `${t("dash.entries")} (${visibleTickets.length})`
 		},
 		{
 			id: "wallet",
-			label: `Wallet (${formatMoney(walletBalancePkr)})`
+			label: `${t("dash.wallet")} (${formatMoney(walletBalancePkr)})`
 		},
 		{
 			id: "payments",
-			label: `Payments (${payments.length})`
+			label: `${t("dash.payments")} (${payments.length})`
 		},
 		{
 			id: "upcoming",
-			label: `Upcoming Draws (${myUpcomingDraws.length})`
+			label: `${t("dash.upcomingDraws")} (${myUpcomingDraws.length})`
 		},
 		{
 			id: "wins",
-			label: `Winnings (${myWins.length})`
+			label: `${t("dash.winnings")} (${myWins.length})`
 		},
 		{
 			id: "notifications",
-			label: unreadCount > 0 ? `Alerts (${unreadCount})` : "Alerts"
+			label: unreadCount > 0 ? `${t("dash.alerts")} (${unreadCount})` : t("dash.alerts")
 		},
 		{
 			id: "profile",
-			label: "Profile"
+			label: t("dash.profile")
 		}
 	];
 	const isEntriesTab = tab === "tickets";
@@ -91585,11 +93131,15 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 								className: "text-xs font-semibold text-[#312ECB] mb-1",
-								children: "Participant Account"
+								children: t("dash.participantAccount")
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h1", {
 								className: "text-2xl sm:text-3xl font-bold text-zinc-900 font-display",
-								children: ["Welcome, ", user.displayName]
+								children: [
+									t("dash.welcome"),
+									", ",
+									user.displayName
+								]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 								className: "text-xs text-zinc-500 mt-1",
@@ -91605,7 +93155,11 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 								type: "button",
 								onClick: () => handleSelectTab("wallet"),
 								className: "inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-900 text-xs font-bold rounded-full transition-colors cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-3.5 h-3.5 text-[#312ECB]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["Wallet · ", formatMoney(walletBalancePkr)] })]
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-3.5 h-3.5 text-[#312ECB]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									t("dash.wallet"),
+									" · ",
+									formatMoney(walletBalancePkr)
+								] })]
 							})
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -91617,7 +93171,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 								className: "text-left bg-white border border-emerald-200 hover:border-emerald-400 rounded-xl p-5 transition-colors cursor-pointer",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "text-xs text-zinc-500 flex items-center justify-between",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Wallet Balance" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4 text-emerald-700" })]
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("dash.walletBalance") }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, { className: "w-4 h-4 text-emerald-700" })]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 									className: "text-2xl font-bold font-mono-tabular text-emerald-800 mt-2",
 									children: formatMoney(walletBalancePkr)
@@ -91627,7 +93181,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 								className: "bg-white border border-zinc-200 rounded-xl p-5",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "text-xs text-zinc-500 flex items-center justify-between",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Confirmed Tickets" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Ticket, { className: "w-4 h-4 text-emerald-800" })]
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t("dash.confirmedTickets") }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Ticket, { className: "w-4 h-4 text-emerald-800" })]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 									className: "text-2xl font-bold font-mono-tabular text-zinc-900 mt-2",
 									children: confirmedTickets.length
@@ -92595,6 +94149,30 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 					tab === "notifications" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "bg-white border border-zinc-200 rounded-xl overflow-hidden divide-y divide-zinc-100",
 						children: [
+							appUpdateInfo.hasUpdate && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "p-4 sm:px-5 bg-gradient-to-r from-[#0B227A] to-[#312ECB] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "space-y-1 min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-xs sm:text-sm font-extrabold flex items-center gap-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-4 h-4 text-amber-300 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+											"New App Version Available (v",
+											appUpdateInfo.installedVersion,
+											" → v",
+											appUpdateInfo.latestVersion,
+											")"
+										] })]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[11px] sm:text-xs text-indigo-100 leading-relaxed",
+										children: appUpdateInfo.releaseNotes
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => void handleOpenAppUpdate(),
+									className: "inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#FF2A6D] hover:bg-[#e51f5f] text-white text-xs font-extrabold shrink-0 cursor-pointer transition-colors shadow-sm",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-3.5 h-3.5" }), "Update Application"]
+								})]
+							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "p-4 sm:px-5 bg-indigo-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -92606,7 +94184,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											className: "text-[11px] sm:text-xs text-zinc-600",
-											children: "Receive instant push notifications for ticket confirmations, live draws, and winner announcements."
+											children: "Receive instant push notifications for ticket confirmations, live draws, winner announcements, and new app version updates."
 										}),
 										pushNotice && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											className: "text-[11px] font-semibold text-[#312ECB]",
@@ -92678,17 +94256,21 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 								className: "p-10 text-center text-sm text-zinc-500",
 								children: "No notifications yet."
 							}) : visibleNotifications.map((n) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: `p-5 flex items-start justify-between gap-4 ${n.read ? "bg-white" : "bg-emerald-50/40"}`,
+								className: `p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${n.read ? "bg-white" : "bg-emerald-50/40"}`,
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-1",
+									className: "space-y-1 min-w-0",
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center gap-2",
+											className: "flex flex-wrap items-center gap-2",
 											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bell, { className: "w-4 h-4 text-emerald-800 shrink-0" }),
+												n.type === "app_update" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-4 h-4 text-[#312ECB] shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bell, { className: "w-4 h-4 text-emerald-800 shrink-0" }),
 												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
 													className: "text-sm font-semibold text-zinc-900",
 													children: n.title
+												}),
+												n.type === "app_update" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[11px] font-bold text-[#312ECB] bg-indigo-50 px-2 py-0.5 rounded-full",
+													children: "App Update"
 												}),
 												!n.read && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 													className: "text-[11px] font-semibold text-emerald-800",
@@ -92705,11 +94287,22 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 											children: formatPktDateTime(n.createdAt)
 										})
 									]
-								}), !n.read && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									onClick: () => handleMarkNotificationRead(n.id),
-									className: "inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-zinc-300 rounded-md hover:bg-zinc-100 shrink-0 cursor-pointer",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-3.5 h-3.5" }), "Mark Read"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center gap-2 shrink-0",
+									children: [n.type === "app_update" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											if (!n.read) handleMarkNotificationRead(n.id);
+											handleOpenAppUpdate();
+										},
+										className: "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-3.5 h-3.5" }), "Update App"]
+									}), !n.read && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => handleMarkNotificationRead(n.id),
+										className: "inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-zinc-300 rounded-md hover:bg-zinc-100 shrink-0 cursor-pointer",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-3.5 h-3.5" }), "Mark Read"]
+									})]
 								})]
 							}, n.id))
 						]
@@ -92723,14 +94316,14 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 								children: [
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "flex items-center gap-2 text-zinc-900 font-bold text-base mb-2",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(User, { className: "w-4 h-4 text-emerald-800" }), "Personal Profile & Delivery Information"]
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(User, { className: "w-4 h-4 text-emerald-800" }), t("dash.personalProfile")]
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "grid grid-cols-1 sm:grid-cols-2 gap-4",
 										children: [
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 												className: "block text-xs font-semibold text-zinc-700 mb-1",
-												children: "Full Name"
+												children: t("dash.fullName")
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 												type: "text",
 												required: true,
@@ -92742,7 +94335,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 											})] }),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 												className: "block text-xs font-semibold text-zinc-700 mb-1",
-												children: "Calling Number — All Countries (For Winner Calls)"
+												children: t("dash.callingNumber")
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CallingNumberInput, {
 												countryIso: phoneCountryIso,
 												nationalNumber: phoneNational,
@@ -92752,7 +94345,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 											})] }),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 												className: "block text-xs font-semibold text-zinc-700 mb-1",
-												children: "City"
+												children: t("dash.city")
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 												type: "text",
 												maxLength: 60,
@@ -92763,7 +94356,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 											})] }),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 												className: "block text-xs font-semibold text-zinc-700 mb-1",
-												children: isSyntheticPhoneAuthEmail(user.email) ? "Account Login Method" : "Verified Email"
+												children: isSyntheticPhoneAuthEmail(user.email) ? t("dash.accountLoginMethod") : t("dash.verifiedEmail")
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 												type: "text",
 												disabled: true,
@@ -92774,7 +94367,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
 										className: "block text-xs font-semibold text-zinc-700 mb-1",
-										children: "Prize Delivery Address"
+										children: t("dash.deliveryAddress")
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 										type: "text",
 										maxLength: 250,
@@ -92791,7 +94384,7 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 										type: "submit",
 										disabled: savingProfile,
 										className: "px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer",
-										children: savingProfile ? "Saving..." : "Save Profile"
+										children: savingProfile ? t("dash.saving") : t("dash.saveProfile")
 									})
 								]
 							}),
@@ -92946,12 +94539,12 @@ function UserDashboard({ user, isAdmin = false, authProvider = "password", prize
 							setWalletIframeSettling(false);
 						}
 					},
-					className: "fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4",
+					className: "fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]",
 					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						role: "dialog",
 						"aria-modal": "true",
 						"aria-label": "QismatDraw Wallet Recharge Checkout",
-						className: "bg-white border-0 sm:border sm:border-zinc-200 rounded-none sm:rounded-2xl sm:max-w-[540px] w-full h-[100dvh] sm:h-[min(90dvh,740px)] flex flex-col overflow-hidden shadow-2xl",
+						className: `bg-white border border-zinc-200 rounded-2xl max-w-[480px] sm:max-w-[500px] w-full flex flex-col overflow-hidden shadow-2xl ${isDirectWalletRecharge ? "max-h-[88dvh]" : "h-[min(86dvh,700px)]"}`,
 						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "shrink-0 flex items-center justify-between gap-2 px-3.5 sm:px-4 min-h-14 py-2 bg-white border-b border-zinc-200/80",
@@ -95264,11 +96857,13 @@ async function authenticateGoogleViaNativeBrowser(mode = "signin") {
 var BOOTSTRAPPED_ADMIN_EMAIL = "qismatdraw@gmail.com";
 function App() {
 	var _auth$currentUser, _auth$currentUser2, _auth$currentUser3, _userProfile$phone5;
+	const { t, translateCategory } = useLanguage();
 	const [view, setView] = (0, import_react.useState)("home");
 	const [authReady, setAuthReady] = (0, import_react.useState)(false);
 	const [userProfile, setUserProfile] = (0, import_react.useState)(null);
 	const [isAdmin, setIsAdmin] = (0, import_react.useState)(false);
 	const [authModalOpen, setAuthModalOpen] = (0, import_react.useState)(false);
+	const [aboutModalOpen, setAboutModalOpen] = (0, import_react.useState)(false);
 	const [authModalMode, setAuthModalMode] = (0, import_react.useState)("register");
 	const [authModalPrefill, setAuthModalPrefill] = (0, import_react.useState)({
 		authMethod: "email",
@@ -95531,9 +97126,9 @@ function App() {
 			if (drawId) {
 				setHighlightedWinnerDrawId(sanitizeSharedPrizeId(drawId));
 				setView("winners");
-			} else if (prizeId) setPendingPrizeIdFromUrl(sanitizeSharedPrizeId(prizeId));
+			} else if (section === "download" || prizeId && prizeId.startsWith("app_update")) setView("download");
+			else if (prizeId) setPendingPrizeIdFromUrl(sanitizeSharedPrizeId(prizeId));
 			else if (section === "live-draws") setView("live-draws");
-			else if (section === "download") setView("download");
 			else {
 				setView("dashboard");
 				setDashboardTabRequest("notifications");
@@ -95547,26 +97142,46 @@ function App() {
 			return;
 		}
 		if (!notifSnapshotBaselineRef.current) {
+			if (myNotifications.length === 0) return;
 			notifSnapshotBaselineRef.current = true;
 			const seen = getSeenPushIds();
+			const unseenAppUpdates = myNotifications.filter((n) => !n.read && n.type === "app_update" && !seen.has(n.id));
 			myNotifications.forEach((n) => seen.add(n.id));
 			rememberSeenPushIds(Array.from(seen));
+			if (unseenAppUpdates.length > 0 && isPushOptedIn() && getPushPermissionState() === "granted") {
+				const updateUrl = resolveSafeUpdateUrl(paymentSettings.androidUpdateUrl, publicShareOrigin || paymentSettings.publicShareOrigin || "", "/download?autodownload=1");
+				const latestUpdateNotif = unseenAppUpdates[0];
+				dispatchLocalAppNotification({
+					title: latestUpdateNotif.title || "New QismatDraw App Update",
+					body: latestUpdateNotif.message,
+					tag: `qd-${latestUpdateNotif.id}`,
+					url: updateUrl
+				});
+			}
 			return;
 		}
 		if (!isPushOptedIn() || getPushPermissionState() !== "granted") return;
 		const seen = getSeenPushIds();
 		const unseen = myNotifications.filter((n) => !n.read && !seen.has(n.id));
 		if (unseen.length === 0) return;
+		const updateUrl = resolveSafeUpdateUrl(paymentSettings.androidUpdateUrl, publicShareOrigin || paymentSettings.publicShareOrigin || "", "/download?autodownload=1");
 		unseen.slice(0, 3).forEach((n) => {
 			seen.add(n.id);
 			dispatchLocalAppNotification({
 				title: n.title || "QismatDraw Alert",
 				body: n.message,
-				tag: `qd-${n.id}`
+				tag: `qd-${n.id}`,
+				url: n.type === "app_update" ? updateUrl : "/"
 			});
 		});
 		rememberSeenPushIds(Array.from(seen));
-	}, [userProfile === null || userProfile === void 0 ? void 0 : userProfile.uid, myNotifications]);
+	}, [
+		userProfile === null || userProfile === void 0 ? void 0 : userProfile.uid,
+		myNotifications,
+		paymentSettings.androidUpdateUrl,
+		paymentSettings.publicShareOrigin,
+		publicShareOrigin
+	]);
 	(0, import_react.useEffect)(() => {
 		if (isHostingLiveDraw) return;
 		if (!(liveBroadcast === null || liveBroadcast === void 0 ? void 0 : liveBroadcast.active) || !liveBroadcast.prizeId) return;
@@ -97906,6 +99521,29 @@ function App() {
 		}
 		handleNavigate("dashboard", "wallet");
 	};
+	const handleOpenProfile = () => {
+		if (!userProfile) {
+			setAuthModalPromoContext(null);
+			setAuthModalPrefill({
+				authMethod: "email",
+				countryIso: "",
+				callingNumber: "",
+				email: ""
+			});
+			setAuthModalMode("login");
+			setAuthModalOpen(true);
+			return;
+		}
+		handleNavigate("dashboard", "profile");
+	};
+	const navAppUpdateState = computeAndroidUpdateState({
+		androidLatestVersion: paymentSettings.androidLatestVersion,
+		androidUpdateUrl: paymentSettings.androidUpdateUrl,
+		androidUpdateNotes: paymentSettings.androidUpdateNotes,
+		forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+		paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+		publicShareOrigin
+	});
 	const handleQuickResumeFromMaintenance = async () => {
 		if (!userProfile || !isAdmin || maintenanceQuickBusy) return;
 		setMaintenanceQuickBusy(true);
@@ -97983,6 +99621,10 @@ function App() {
 				cartCount,
 				walletBalanceLabel: userProfile ? formatMoney(Number(userProfile.walletBalancePkr ?? 0)) : void 0,
 				onOpenWallet: handleOpenWallet,
+				onOpenProfile: handleOpenProfile,
+				onOpenAbout: () => setAboutModalOpen(true),
+				hasAppUpdate: navAppUpdateState.hasUpdate,
+				latestAppVersion: navAppUpdateState.latestVersion,
 				onOpenAuth: (mode) => {
 					setAuthModalPromoContext(null);
 					setAuthModalPrefill({
@@ -98134,10 +99776,10 @@ function App() {
 								className: "flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 									className: "text-xl sm:text-2xl font-extrabold text-zinc-900 font-display",
-									children: "Active Campaigns"
+									children: t("home.activeCampaigns")
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 									className: "text-xs sm:text-sm text-zinc-600 mt-0.5",
-									children: [startingFromPricePkr !== null ? `Tickets starting from ${formatMoney(startingFromPricePkr)} · ` : "", "When all tickets for a campaign finish, the draw is automatically announced for the next calendar day."]
+									children: [startingFromPricePkr !== null ? `${t("home.ticketsStartingFrom")} ${formatMoney(startingFromPricePkr)} · ` : "", t("home.drawAutoAnnounced")]
 								})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "flex flex-wrap items-center gap-2.5",
 									children: [showAllCountryCurrencies && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CurrencySelector, {
@@ -98151,7 +99793,7 @@ function App() {
 										children: categories.map((cat) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 											onClick: () => setCategoryFilter(cat),
 											className: `px-3.5 py-1.5 text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${categoryFilter === cat ? "bg-[#312ECB] text-white" : "text-zinc-600 hover:text-zinc-900"}`,
-											children: cat
+											children: translateCategory(cat)
 										}, cat))
 									})]
 								})]
@@ -98161,12 +99803,12 @@ function App() {
 									className: "bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "text-xs font-medium text-amber-900",
-										children: "Campaign feed is taking longer than expected to load on this connection."
+										children: t("home.catalogSlow")
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 										type: "button",
 										onClick: () => window.location.reload(),
 										className: "px-4 py-1.5 bg-amber-900 text-white text-xs font-bold rounded-full hover:bg-amber-800 whitespace-nowrap shrink-0 cursor-pointer",
-										children: "Retry Connection"
+										children: t("home.retryConnection")
 									})]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 									className: "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6",
@@ -98608,9 +100250,12 @@ function App() {
 								size: "sm",
 								showWordmark: true
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-								"· Prices in ",
+								"· ",
+								t("footer.pricesIn"),
+								" ",
 								activeCurrencyCode,
-								" · Global Card Payments Accepted"
+								" · ",
+								t("footer.globalCards")
 							] })]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-5",
@@ -98618,32 +100263,37 @@ function App() {
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									onClick: () => handleNavigate("home"),
 									className: "hover:text-zinc-900 cursor-pointer",
-									children: "Win"
+									children: t("nav.win")
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									onClick: () => handleNavigate("live-draws"),
 									className: "hover:text-zinc-900 cursor-pointer",
-									children: "Draws"
+									children: t("nav.draws")
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									onClick: () => handleNavigate("winners"),
 									className: "hover:text-zinc-900 cursor-pointer",
-									children: "Winners"
+									children: t("nav.winners")
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									onClick: () => handleNavigate("faq"),
 									className: "hover:text-zinc-900 cursor-pointer",
-									children: "Support & FAQ"
+									children: t("nav.supportFaq")
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									onClick: () => handleNavigate("rules"),
 									className: "hover:text-zinc-900 cursor-pointer",
-									children: "Rules & Refund Policy"
+									children: t("footer.rulesRefund")
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									onClick: () => handleNavigate("download"),
 									className: "hover:text-[#312ECB] font-semibold cursor-pointer",
-									children: "Mobile App Download"
+									children: t("footer.mobileAppDownload")
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									onClick: () => setAboutModalOpen(true),
+									className: "hover:text-zinc-900 cursor-pointer",
+									children: t("nav.about")
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PWAInstallButton, { variant: "footer" })
 							]
@@ -98652,7 +100302,7 @@ function App() {
 						className: "pt-4 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "font-semibold text-zinc-700",
-							children: "Customer Support:"
+							children: t("footer.customerSupport")
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-x-5 gap-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
@@ -98774,6 +100424,14 @@ function App() {
 					setCart((prev) => prev.filter((i) => !checkedOutPrizeIds.includes(i.prize.id)));
 				}
 			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AboutAppModal, {
+				open: aboutModalOpen,
+				onClose: () => setAboutModalOpen(false),
+				paymentSettings,
+				publicShareOrigin,
+				onOpenRules: () => handleNavigate("rules"),
+				onOpenFaq: () => handleNavigate("faq")
+			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AppUpdatePrompt, {
 				paymentSettings,
 				publicShareOrigin
@@ -98853,7 +100511,7 @@ try {
 var rootElement = document.getElementById("root");
 if (rootElement) {
 	window.__QISMAT_MOUNTED__ = true;
-	(0, import_client.createRoot)(rootElement).render(/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_react.StrictMode, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ErrorBoundary, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(App, {}) }) }));
+	(0, import_client.createRoot)(rootElement).render(/* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_react.StrictMode, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ErrorBoundary, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LanguageProvider, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(App, {}) }) }) }));
 	try {
 		var _cap$Plugins;
 		const cap = window.Capacitor;

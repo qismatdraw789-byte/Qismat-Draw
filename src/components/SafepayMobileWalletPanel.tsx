@@ -292,8 +292,8 @@ export function SafepayMobileWalletPanel({
   };
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7F7FA] p-4 sm:p-5">
-      <div className="max-w-md mx-auto space-y-3.5">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7F7FA] p-3.5 sm:p-4">
+      <div className="max-w-md mx-auto space-y-3">
         {isSandbox && (
           <div className="rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 flex items-start justify-between gap-3">
             <div className="flex items-start gap-2 min-w-0">

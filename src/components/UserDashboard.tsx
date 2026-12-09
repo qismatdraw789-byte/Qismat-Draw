@@ -3,6 +3,7 @@ import type { ApplicationVerifier, ConfirmationResult } from 'firebase/auth';
 import {
   AlertTriangle,
   ArrowDownLeft,
+  ArrowDownToLine,
   ArrowUpRight,
   Bell,
   Check,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
+import { useLanguage } from '../contexts/LanguageContext';
 import {
   ALL_COUNTRIES,
 } from '../lib/currencies';
@@ -85,6 +87,12 @@ import {
   requestAppPushPermission,
   type PushPermissionState,
 } from '../lib/pushNotificationService';
+import {
+  computeAndroidUpdateState,
+  fetchMobileAppConfig,
+  normalizeAppVersion,
+  triggerAutomaticAppUpdate,
+} from '../lib/mobileAppConfig';
 import type {
   AppNotification,
   DrawResult,
@@ -186,6 +194,7 @@ export function UserDashboard({
   onRemoveAccount,
   publicShareOrigin = '',
 }: UserDashboardProps) {
+  const { t } = useLanguage();
   const [tab, setTab] = useState<DashTab>(requestedTab || 'tickets');
   const [replayWinDraw, setReplayWinDraw] = useState<DrawResult | null>(null);
   const tabScrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -291,6 +300,45 @@ export function UserDashboard({
   const [pushState, setPushState] = useState<PushPermissionState>(() => getPushPermissionState());
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNotice, setPushNotice] = useState<string>('');
+  const [dashServerApkVersion, setDashServerApkVersion] = useState('');
+  const [dashServerApkUrl, setDashServerApkUrl] = useState('');
+
+  useEffect(() => {
+    if (tab !== 'notifications') return;
+    let active = true;
+    void fetchMobileAppConfig(true)
+      .then((cfg) => {
+        if (!active) return;
+        const v = normalizeAppVersion(cfg.androidApkVersion);
+        if (v) setDashServerApkVersion(v);
+        if (cfg.androidApkUrl) setDashServerApkUrl(cfg.androidApkUrl);
+      })
+      .catch(() => {
+        // Non-blocking: paymentSettings still provides live Firestore version
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab]);
+
+  const appUpdateInfo = computeAndroidUpdateState({
+    androidLatestVersion: paymentSettings.androidLatestVersion,
+    androidUpdateUrl: paymentSettings.androidUpdateUrl,
+    androidUpdateNotes: paymentSettings.androidUpdateNotes,
+    forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+    paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+    publicShareOrigin,
+    serverApkVersion: dashServerApkVersion,
+    serverApkUrl: dashServerApkUrl,
+  });
+
+  const handleOpenAppUpdate = async () => {
+    await triggerAutomaticAppUpdate({
+      updateInfo: appUpdateInfo,
+      isNative: isRunningInsideNativeWrapper(),
+      openExternalUrl: openExternalUrlInBrowser,
+    });
+  };
 
   const handleEnablePushAlerts = async () => {
     setPushBusy(true);
@@ -1831,13 +1879,16 @@ export function UserDashboard({
   };
 
   const tabs: Array<{ id: DashTab; label: string }> = [
-    { id: 'tickets', label: `Entries (${visibleTickets.length})` },
-    { id: 'wallet', label: `Wallet (${formatMoney(walletBalancePkr)})` },
-    { id: 'payments', label: `Payments (${payments.length})` },
-    { id: 'upcoming', label: `Upcoming Draws (${myUpcomingDraws.length})` },
-    { id: 'wins', label: `Winnings (${myWins.length})` },
-    { id: 'notifications', label: unreadCount > 0 ? `Alerts (${unreadCount})` : 'Alerts' },
-    { id: 'profile', label: 'Profile' },
+    { id: 'tickets', label: `${t('dash.entries')} (${visibleTickets.length})` },
+    { id: 'wallet', label: `${t('dash.wallet')} (${formatMoney(walletBalancePkr)})` },
+    { id: 'payments', label: `${t('dash.payments')} (${payments.length})` },
+    { id: 'upcoming', label: `${t('dash.upcomingDraws')} (${myUpcomingDraws.length})` },
+    { id: 'wins', label: `${t('dash.winnings')} (${myWins.length})` },
+    {
+      id: 'notifications',
+      label: unreadCount > 0 ? `${t('dash.alerts')} (${unreadCount})` : t('dash.alerts'),
+    },
+    { id: 'profile', label: t('dash.profile') },
   ];
 
   const isEntriesTab = tab === 'tickets';
@@ -1887,9 +1938,11 @@ export function UserDashboard({
           <>
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold text-[#312ECB] mb-1">Participant Account</p>
+                <p className="text-xs font-semibold text-[#312ECB] mb-1">
+                  {t('dash.participantAccount')}
+                </p>
                 <h1 className="text-2xl sm:text-3xl font-bold text-zinc-900 font-display">
-                  Welcome, {user.displayName}
+                  {t('dash.welcome')}, {user.displayName}
                 </h1>
                 <p className="text-xs text-zinc-500 mt-1">
                   {isSyntheticPhoneAuthEmail(user.email)
@@ -1905,7 +1958,9 @@ export function UserDashboard({
                   className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-900 text-xs font-bold rounded-full transition-colors cursor-pointer"
                 >
                   <Wallet className="w-3.5 h-3.5 text-[#312ECB]" />
-                  <span>Wallet · {formatMoney(walletBalancePkr)}</span>
+                  <span>
+                    {t('dash.wallet')} · {formatMoney(walletBalancePkr)}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1918,7 +1973,7 @@ export function UserDashboard({
                 className="text-left bg-white border border-emerald-200 hover:border-emerald-400 rounded-xl p-5 transition-colors cursor-pointer"
               >
                 <div className="text-xs text-zinc-500 flex items-center justify-between">
-                  <span>Wallet Balance</span>
+                  <span>{t('dash.walletBalance')}</span>
                   <Wallet className="w-4 h-4 text-emerald-700" />
                 </div>
                 <div className="text-2xl font-bold font-mono-tabular text-emerald-800 mt-2">
@@ -1927,7 +1982,7 @@ export function UserDashboard({
               </button>
               <div className="bg-white border border-zinc-200 rounded-xl p-5">
                 <div className="text-xs text-zinc-500 flex items-center justify-between">
-                  <span>Confirmed Tickets</span>
+                  <span>{t('dash.confirmedTickets')}</span>
                   <TicketIcon className="w-4 h-4 text-emerald-800" />
                 </div>
                 <div className="text-2xl font-bold font-mono-tabular text-zinc-900 mt-2">
@@ -3001,6 +3056,30 @@ export function UserDashboard({
 
       {tab === 'notifications' && (
         <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden divide-y divide-zinc-100">
+          {appUpdateInfo.hasUpdate && (
+            <div className="p-4 sm:px-5 bg-gradient-to-r from-[#0B227A] to-[#312ECB] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="text-xs sm:text-sm font-extrabold flex items-center gap-2">
+                  <ArrowDownToLine className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>
+                    New App Version Available (v{appUpdateInfo.installedVersion} → v
+                    {appUpdateInfo.latestVersion})
+                  </span>
+                </div>
+                <p className="text-[11px] sm:text-xs text-indigo-100 leading-relaxed">
+                  {appUpdateInfo.releaseNotes}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleOpenAppUpdate()}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#FF2A6D] hover:bg-[#e51f5f] text-white text-xs font-extrabold shrink-0 cursor-pointer transition-colors shadow-sm"
+              >
+                <ArrowDownToLine className="w-3.5 h-3.5" />
+                Update Application
+              </button>
+            </div>
+          )}
           <div className="p-4 sm:px-5 bg-indigo-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="text-xs sm:text-sm font-bold text-zinc-900 flex items-center gap-1.5">
@@ -3008,7 +3087,7 @@ export function UserDashboard({
                 <span>Mobile &amp; Browser Push Alerts</span>
               </div>
               <p className="text-[11px] sm:text-xs text-zinc-600">
-                Receive instant push notifications for ticket confirmations, live draws, and winner announcements.
+                Receive instant push notifications for ticket confirmations, live draws, winner announcements, and new app version updates.
               </p>
               {pushNotice && (
                 <p className="text-[11px] font-semibold text-[#312ECB]">{pushNotice}</p>
@@ -3096,14 +3175,23 @@ export function UserDashboard({
             visibleNotifications.map((n) => (
               <div
                 key={n.id}
-                className={`p-5 flex items-start justify-between gap-4 ${
+                className={`p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
                   n.read ? 'bg-white' : 'bg-emerald-50/40'
                 }`}
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Bell className="w-4 h-4 text-emerald-800 shrink-0" />
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {n.type === 'app_update' ? (
+                      <ArrowDownToLine className="w-4 h-4 text-[#312ECB] shrink-0" />
+                    ) : (
+                      <Bell className="w-4 h-4 text-emerald-800 shrink-0" />
+                    )}
                     <h3 className="text-sm font-semibold text-zinc-900">{n.title}</h3>
+                    {n.type === 'app_update' && (
+                      <span className="text-[11px] font-bold text-[#312ECB] bg-indigo-50 px-2 py-0.5 rounded-full">
+                        App Update
+                      </span>
+                    )}
                     {!n.read && (
                       <span className="text-[11px] font-semibold text-emerald-800">· Unread</span>
                     )}
@@ -3113,16 +3201,31 @@ export function UserDashboard({
                     {formatPktDateTime(n.createdAt)}
                   </div>
                 </div>
-                {!n.read && (
-                  <button
-                    type="button"
-                    onClick={() => handleMarkNotificationRead(n.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-zinc-300 rounded-md hover:bg-zinc-100 shrink-0 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    Mark Read
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {n.type === 'app_update' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!n.read) handleMarkNotificationRead(n.id);
+                        void handleOpenAppUpdate();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer"
+                    >
+                      <ArrowDownToLine className="w-3.5 h-3.5" />
+                      Update App
+                    </button>
+                  )}
+                  {!n.read && (
+                    <button
+                      type="button"
+                      onClick={() => handleMarkNotificationRead(n.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-zinc-300 rounded-md hover:bg-zinc-100 shrink-0 cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Mark Read
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           )}
@@ -3137,11 +3240,13 @@ export function UserDashboard({
           >
             <div className="flex items-center gap-2 text-zinc-900 font-bold text-base mb-2">
               <User className="w-4 h-4 text-emerald-800" />
-              Personal Profile & Delivery Information
+              {t('dash.personalProfile')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Full Name</label>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  {t('dash.fullName')}
+                </label>
                 <input
                   type="text"
                   required
@@ -3154,7 +3259,7 @@ export function UserDashboard({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Calling Number — All Countries (For Winner Calls)
+                  {t('dash.callingNumber')}
                 </label>
                 <CallingNumberInput
                   countryIso={phoneCountryIso}
@@ -3165,7 +3270,9 @@ export function UserDashboard({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">City</label>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  {t('dash.city')}
+                </label>
                 <input
                   type="text"
                   maxLength={60}
@@ -3177,7 +3284,9 @@ export function UserDashboard({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  {isSyntheticPhoneAuthEmail(user.email) ? 'Account Login Method' : 'Verified Email'}
+                  {isSyntheticPhoneAuthEmail(user.email)
+                    ? t('dash.accountLoginMethod')
+                    : t('dash.verifiedEmail')}
                 </label>
                 <input
                   type="text"
@@ -3193,7 +3302,7 @@ export function UserDashboard({
             </div>
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                Prize Delivery Address
+                {t('dash.deliveryAddress')}
               </label>
               <input
                 type="text"
@@ -3218,7 +3327,7 @@ export function UserDashboard({
               disabled={savingProfile}
               className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
             >
-              {savingProfile ? 'Saving...' : 'Save Profile'}
+              {savingProfile ? t('dash.saving') : t('dash.saveProfile')}
             </button>
           </form>
 
@@ -3407,13 +3516,15 @@ export function UserDashboard({
                 setWalletIframeSettling(false);
               }
             }}
-            className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4"
+            className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           >
             <div
               role="dialog"
               aria-modal="true"
               aria-label="QismatDraw Wallet Recharge Checkout"
-              className="bg-white border-0 sm:border sm:border-zinc-200 rounded-none sm:rounded-2xl sm:max-w-[540px] w-full h-[100dvh] sm:h-[min(90dvh,740px)] flex flex-col overflow-hidden shadow-2xl"
+              className={`bg-white border border-zinc-200 rounded-2xl max-w-[480px] sm:max-w-[500px] w-full flex flex-col overflow-hidden shadow-2xl ${
+                isDirectWalletRecharge ? 'max-h-[88dvh]' : 'h-[min(86dvh,700px)]'
+              }`}
             >
               <div className="shrink-0 flex items-center justify-between gap-2 px-3.5 sm:px-4 min-h-14 py-2 bg-white border-b border-zinc-200/80">
                 <div className="min-w-0 flex-1">
