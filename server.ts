@@ -3334,7 +3334,7 @@ async function startServer() {
         androidApkUrl,
         androidApkAvailable,
         androidApkSizeBytes: localApk.sizeBytes,
-        androidApkVersion: String(process.env.MOBILE_APP_VERSION || '1.0.5').trim(),
+        androidApkVersion: String(process.env.MOBILE_APP_VERSION || '1.0.6').trim(),
         iosIpaUrl,
         iosIpaAvailable,
         iosIpaSizeBytes: localIpa.sizeBytes,

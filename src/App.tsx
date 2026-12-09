@@ -47,6 +47,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { CartView, type CartItem } from './components/CartView';
 import { CurrencySelector } from './components/CurrencySelector';
 import { FaqSection } from './components/FaqSection';
+import { FooterWebShare } from './components/FooterWebShare';
 import { HomeAppDownloadBanner } from './components/HomeAppDownloadBanner';
 import { LegalRulesSection } from './components/LegalRulesSection';
 import { LiveDrawStage } from './components/LiveDrawStage';
@@ -4153,6 +4154,7 @@ export default function App() {
         onOpenAbout={() => setAboutModalOpen(true)}
         hasAppUpdate={navAppUpdateState.hasUpdate}
         latestAppVersion={navAppUpdateState.latestVersion}
+        publicShareOrigin={publicShareOrigin}
         onOpenAuth={(mode) => {
           setAuthModalPromoContext(null);
           setAuthModalPrefill({ authMethod: 'email', countryIso: '', callingNumber: '', email: '' });
@@ -4922,12 +4924,15 @@ export default function App() {
       {/* Footer */}
       <footer className="border-t border-zinc-200 bg-white mt-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-4 text-xs text-zinc-500">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <BrandLogo size="sm" showWordmark />
-              <span>
-                · {t('footer.pricesIn')} {activeCurrencyCode} · {t('footer.globalCards')}
-              </span>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="flex flex-col items-start gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <BrandLogo size="sm" showWordmark />
+                <span>
+                  · {t('footer.pricesIn')} {activeCurrencyCode} · {t('footer.globalCards')}
+                </span>
+              </div>
+              <FooterWebShare publicShareOrigin={publicShareOrigin} />
             </div>
             <div className="flex flex-wrap items-center gap-5">
               <button onClick={() => handleNavigate('home')} className="hover:text-zinc-900 cursor-pointer">

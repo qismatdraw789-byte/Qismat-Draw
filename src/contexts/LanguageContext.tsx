@@ -174,6 +174,15 @@ const TRANSLATIONS = {
     'footer.rulesRefund': 'Rules & Refund Policy',
     'footer.mobileAppDownload': 'Mobile App Download',
     'footer.customerSupport': 'Customer Support:',
+    'footer.shareWebsite': 'Share Website',
+    'footer.shareApp': 'Share Mobile App',
+    'footer.webTab': 'Website',
+    'footer.appTab': 'Mobile App',
+    'footer.copyLink': 'Copy Link',
+    'footer.copied': 'Link Copied!',
+    'footer.whatsappShare': 'WhatsApp',
+    'footer.shareTagline': 'Invite friends & share QismatDraw website',
+    'footer.shareAppTagline': 'Share Android & iOS mobile app download link',
 
     // Main Page App Download Strip
     'download.for': 'DOWNLOAD FOR',
@@ -348,6 +357,15 @@ const TRANSLATIONS = {
     'footer.rulesRefund': 'قوانین اور ریفنڈ پالیسی',
     'footer.mobileAppDownload': 'موبائل ایپ ڈاؤن لوڈ',
     'footer.customerSupport': 'کسٹمر سپورٹ:',
+    'footer.shareWebsite': 'ویب سائٹ شیئر کریں',
+    'footer.shareApp': 'موبائل ایپ شیئر کریں',
+    'footer.webTab': 'ویب سائٹ',
+    'footer.appTab': 'موبائل ایپ',
+    'footer.copyLink': 'لنک کاپی کریں',
+    'footer.copied': 'لنک کاپی ہو گیا!',
+    'footer.whatsappShare': 'واٹس ایپ',
+    'footer.shareTagline': 'دوستوں کو دعوت دیں اور قسمت ڈرا ویب سائٹ شیئر کریں',
+    'footer.shareAppTagline': 'اینڈرائیڈ اور iOS موبائل ایپ ڈاؤن لوڈ لنک شیئر کریں',
 
     // Main Page App Download Strip
     'download.for': 'ڈاؤن لوڈ کریں',

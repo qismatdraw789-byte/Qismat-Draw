@@ -17,7 +17,7 @@ export interface MobileAppConfig {
   downloadPath: string;
 }
 
-export const INSTALLED_MOBILE_APP_VERSION = '1.0.5';
+export const INSTALLED_MOBILE_APP_VERSION = '1.0.6';
 
 export function normalizeAppVersion(raw?: string): string {
   const cleaned = String(raw || '')
