@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { doc, getDocFromServer } from 'firebase/firestore';
 import {
   ArrowDownToLine,
   CheckCircle2,
@@ -11,20 +12,21 @@ import {
   X,
 } from 'lucide-react';
 import type { PaymentSettings } from '../types/draw';
+import { db } from '../lib/firebase';
 import {
   INSTALLED_MOBILE_APP_VERSION,
   buildCurrentOriginDownloadUrl,
   computeAndroidUpdateState,
-  downloadVerifiedApkFile,
   fetchMobileAppConfig,
   normalizeAppVersion,
-  triggerAutomaticAppUpdate,
+  startSameWindowApkUpdate,
+  triggerPendingNativeApkInstall,
   type ApkDownloadProgress,
+  type SameWindowUpdateMode,
 } from '../lib/mobileAppConfig';
 import {
   isRunningInsideNativeWrapper,
   openExternalUrlInBrowser,
-  resolveMobileBackendOrigin,
 } from '../lib/mobileSessionBridge';
 import { useLanguage } from '../contexts/LanguageContext';
 import { BrandLogo } from './BrandLogo';
@@ -38,6 +40,11 @@ interface AboutAppModalProps {
   onOpenFaq?: () => void;
 }
 
+function formatMegabytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0.0 MB';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function AboutAppModal({
   open,
   onClose,
@@ -49,13 +56,18 @@ export function AboutAppModal({
   const { t } = useLanguage();
   const [serverApkVersion, setServerApkVersion] = useState('');
   const [serverApkUrl, setServerApkUrl] = useState('');
+  const [serverApkSizeBytes, setServerApkSizeBytes] = useState(0);
+  const [liveFirestoreSettings, setLiveFirestoreSettings] = useState<Partial<PaymentSettings> | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkedOnce, setCheckedOnce] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [downloadingCurrent, setDownloadingCurrent] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<ApkDownloadProgress | null>(null);
   const [readyBlobUrl, setReadyBlobUrl] = useState('');
   const [readyFilename, setReadyFilename] = useState('');
+  const [resultMode, setResultMode] = useState<SameWindowUpdateMode | null>(null);
+  const [fallbackUrl, setFallbackUrl] = useState('');
   const [cookieBlocked, setCookieBlocked] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
@@ -73,80 +85,168 @@ export function AboutAppModal({
     };
   }, [readyBlobUrl]);
 
+  const latestCheckContextRef = useRef({
+    liveFirestoreSettings,
+    paymentSettings,
+    publicShareOrigin,
+    serverApkUrl,
+    serverApkVersion,
+  });
+  latestCheckContextRef.current = {
+    liveFirestoreSettings,
+    paymentSettings,
+    publicShareOrigin,
+    serverApkUrl,
+    serverApkVersion,
+  };
+  const checkingInFlightRef = useRef(false);
+
   const checkForUpdates = useCallback(async (showFeedback = false) => {
+    if (checkingInFlightRef.current) return;
+    checkingInFlightRef.current = true;
     setChecking(true);
-    if (showFeedback) setStatusMessage('');
+    setCheckFailed(false);
+    if (showFeedback) {
+      setStatusMessage('');
+      setCookieBlocked(false);
+      setResultMode(null);
+    }
+
     try {
-      const cfg = await fetchMobileAppConfig(true);
-      const v = normalizeAppVersion(cfg.androidApkVersion);
-      if (v) setServerApkVersion(v);
-      if (cfg.androidApkUrl) setServerApkUrl(cfg.androidApkUrl);
-      setCheckedOnce(true);
-      if (showFeedback) {
-        const nextState = computeAndroidUpdateState({
-          androidLatestVersion: paymentSettings.androidLatestVersion,
-          androidUpdateUrl: paymentSettings.androidUpdateUrl,
-          androidUpdateNotes: paymentSettings.androidUpdateNotes,
-          forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
-          paymentSettingsOrigin: paymentSettings.publicShareOrigin,
-          publicShareOrigin,
-          serverApkVersion: v,
-          serverApkUrl: cfg.androidApkUrl,
+      const ctx = latestCheckContextRef.current;
+      let firestoreOk = false;
+      let serverHttpOk = false;
+      let freshFsSettings: Partial<PaymentSettings> = {};
+      let freshServerVer = '';
+      let freshServerUrl = '';
+
+      const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error('Update check timed out')), ms);
+          promise.then(
+            (val) => {
+              window.clearTimeout(timer);
+              resolve(val);
+            },
+            (err) => {
+              window.clearTimeout(timer);
+              reject(err);
+            }
+          );
         });
-        setStatusMessage(
-          nextState.hasUpdate
-            ? `New version v${nextState.latestVersion} found! Tap "Update App Now" below to download and install.`
-            : `You are running the latest version (v${INSTALLED_MOBILE_APP_VERSION}).`
-        );
+
+      const [fsResult, httpResult] = await Promise.allSettled([
+        withTimeout(getDocFromServer(doc(db, 'settings', 'paymentConfig')), 6000),
+        fetchMobileAppConfig(true),
+      ]);
+
+      if (fsResult.status === 'fulfilled') {
+        firestoreOk = true;
+        if (fsResult.value.exists()) {
+          freshFsSettings = fsResult.value.data() as Partial<PaymentSettings>;
+          setLiveFirestoreSettings(freshFsSettings);
+        }
       }
-    } catch {
+
+      if (httpResult.status === 'fulfilled') {
+        serverHttpOk = true;
+        const cfg = httpResult.value;
+        freshServerVer = normalizeAppVersion(cfg.androidApkVersion);
+        if (freshServerVer) setServerApkVersion(freshServerVer);
+        if (cfg.androidApkUrl) {
+          freshServerUrl = cfg.androidApkUrl;
+          setServerApkUrl(cfg.androidApkUrl);
+        }
+        if (cfg.androidApkSizeBytes > 0) {
+          setServerApkSizeBytes(cfg.androidApkSizeBytes);
+        }
+      }
+
+      const effectiveLatestInput =
+        normalizeAppVersion(freshFsSettings.androidLatestVersion) ||
+        normalizeAppVersion(ctx.liveFirestoreSettings?.androidLatestVersion) ||
+        ctx.paymentSettings.androidLatestVersion;
+      const effectiveUpdateUrl =
+        freshFsSettings.androidUpdateUrl ??
+        ctx.liveFirestoreSettings?.androidUpdateUrl ??
+        ctx.paymentSettings.androidUpdateUrl;
+      const effectiveNotes =
+        freshFsSettings.androidUpdateNotes ??
+        ctx.liveFirestoreSettings?.androidUpdateNotes ??
+        ctx.paymentSettings.androidUpdateNotes;
+      const effectiveForce =
+        freshFsSettings.forceAndroidUpdate ??
+        ctx.liveFirestoreSettings?.forceAndroidUpdate ??
+        ctx.paymentSettings.forceAndroidUpdate;
+      const effectiveOrigin =
+        freshFsSettings.publicShareOrigin ||
+        ctx.liveFirestoreSettings?.publicShareOrigin ||
+        ctx.paymentSettings.publicShareOrigin;
+
+      const nextState = computeAndroidUpdateState({
+        androidLatestVersion: effectiveLatestInput,
+        androidUpdateUrl: effectiveUpdateUrl,
+        androidUpdateNotes: effectiveNotes,
+        forceAndroidUpdate: effectiveForce,
+        paymentSettingsOrigin: effectiveOrigin,
+        publicShareOrigin: ctx.publicShareOrigin,
+        serverApkVersion: freshServerVer || ctx.serverApkVersion,
+        serverApkUrl: freshServerUrl || ctx.serverApkUrl,
+      });
+
       setCheckedOnce(true);
+
+      if (!firestoreOk && !serverHttpOk) {
+        setCheckFailed(true);
+        if (showFeedback) {
+          setCookieBlocked(true);
+          setStatusMessage(
+            'Could not reach live update server right now. Check your internet connection or tap "Open Download Page in New Tab" below to get the latest APK.'
+          );
+        }
+        return;
+      }
+
       if (showFeedback) {
-        const nextState = computeAndroidUpdateState({
-          androidLatestVersion: paymentSettings.androidLatestVersion,
-          androidUpdateUrl: paymentSettings.androidUpdateUrl,
-          androidUpdateNotes: paymentSettings.androidUpdateNotes,
-          forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
-          paymentSettingsOrigin: paymentSettings.publicShareOrigin,
-          publicShareOrigin,
-        });
         setStatusMessage(
           nextState.hasUpdate
-            ? `New version v${nextState.latestVersion} is ready to install.`
-            : `Checked live version — you are up to date (v${INSTALLED_MOBILE_APP_VERSION}).`
+            ? `New version v${nextState.latestVersion} found! Tap "Update App Now" below to download and install automatically.`
+            : `Verified live firmware — you are running the latest version (v${INSTALLED_MOBILE_APP_VERSION}).`
         );
       }
     } finally {
+      checkingInFlightRef.current = false;
       setChecking(false);
     }
-  }, [
-    paymentSettings.androidLatestVersion,
-    paymentSettings.androidUpdateUrl,
-    paymentSettings.androidUpdateNotes,
-    paymentSettings.forceAndroidUpdate,
-    paymentSettings.publicShareOrigin,
-    publicShareOrigin,
-  ]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     setStatusMessage('');
+    setCheckFailed(false);
     void checkForUpdates(false);
   }, [open, checkForUpdates]);
 
   const updateInfo = useMemo(
     () =>
       computeAndroidUpdateState({
-        androidLatestVersion: paymentSettings.androidLatestVersion,
-        androidUpdateUrl: paymentSettings.androidUpdateUrl,
-        androidUpdateNotes: paymentSettings.androidUpdateNotes,
-        forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
-        paymentSettingsOrigin: paymentSettings.publicShareOrigin,
+        androidLatestVersion:
+          normalizeAppVersion(liveFirestoreSettings?.androidLatestVersion) ||
+          paymentSettings.androidLatestVersion,
+        androidUpdateUrl:
+          liveFirestoreSettings?.androidUpdateUrl ?? paymentSettings.androidUpdateUrl,
+        androidUpdateNotes:
+          liveFirestoreSettings?.androidUpdateNotes ?? paymentSettings.androidUpdateNotes,
+        forceAndroidUpdate:
+          liveFirestoreSettings?.forceAndroidUpdate ?? paymentSettings.forceAndroidUpdate,
+        paymentSettingsOrigin:
+          liveFirestoreSettings?.publicShareOrigin || paymentSettings.publicShareOrigin,
         publicShareOrigin,
         serverApkVersion,
         serverApkUrl,
       }),
     [
+      liveFirestoreSettings,
       paymentSettings.androidLatestVersion,
       paymentSettings.androidUpdateUrl,
       paymentSettings.androidUpdateNotes,
@@ -160,42 +260,69 @@ export function AboutAppModal({
 
   if (!open) return null;
 
-  const handleStartUpdateDownload = async () => {
-    setUpdating(true);
+  const runSameWindowInstall = async (targetVersion: string, overrideUrls?: string[]) => {
     setCookieBlocked(false);
-    setDownloadProgress({ receivedBytes: 0, totalBytes: 0, percent: 0 });
+    setResultMode(null);
+    setDownloadProgress({
+      receivedBytes: 0,
+      totalBytes: serverApkSizeBytes || 0,
+      percent: 0,
+    });
     setStatusMessage('');
-    try {
-      const res = await triggerAutomaticAppUpdate({
-        updateInfo,
-        isNative,
-        openExternalUrl: openExternalUrlInBrowser,
-        keepBlobUrl: true,
-        onProgress: (progress) => setDownloadProgress(progress),
-      });
-      if (res.blobUrl) {
-        if (readyBlobUrl && readyBlobUrl !== res.blobUrl) {
-          try {
-            URL.revokeObjectURL(readyBlobUrl);
-          } catch {
-            // Ignore revoke errors
-          }
+
+    const res = await startSameWindowApkUpdate({
+      updateInfo,
+      isNative,
+      overrideUrls,
+      targetVersionOverride: targetVersion,
+      fallbackTotalBytes: serverApkSizeBytes || undefined,
+      keepBlobUrl: true,
+      onProgress: (progress) => setDownloadProgress(progress),
+      onPhaseChange: (_phase, msg) => {
+        if (msg) setStatusMessage(msg);
+      },
+    });
+
+    setResultMode(res.mode);
+    setFallbackUrl(res.fallbackUrl);
+
+    if (res.blobUrl) {
+      if (readyBlobUrl && readyBlobUrl !== res.blobUrl) {
+        try {
+          URL.revokeObjectURL(readyBlobUrl);
+        } catch {
+          // Ignore revoke errors
         }
-        setReadyBlobUrl(res.blobUrl);
-        setReadyFilename(res.filename);
       }
-      if (res.mode === 'cookie_blocked') {
-        setCookieBlocked(true);
-        setStatusMessage(
-          'This embedded preview blocked file downloads. Tap "Open Download Page in New Tab" below to download and install the APK cleanly.'
-        );
-      } else {
-        setStatusMessage(
-          res.mode === 'direct_download'
-            ? `Verified QismatDraw v${updateInfo.latestVersion} APK ready! Tap the file in Chrome Downloads to install, or tap "Save ${res.filename}" below.`
-            : `Opening automatic installer for QismatDraw v${updateInfo.latestVersion}... Once the APK finishes downloading, tap Install.`
-        );
-      }
+      setReadyBlobUrl(res.blobUrl);
+      setReadyFilename(res.filename);
+    }
+
+    if (res.mode === 'native_installer_launched') {
+      setStatusMessage(
+        `QismatDraw v${targetVersion} downloaded! Tap Install to replace the old version automatically — old installer files are deleted automatically.`
+      );
+    } else if (res.mode === 'native_permission_needed') {
+      setStatusMessage(
+        'Allow "Install unknown apps" for QismatDraw on the screen that opened, then tap Allow & Complete Install below.'
+      );
+    } else if (res.mode === 'direct_download') {
+      setStatusMessage(
+        `Verified QismatDraw v${targetVersion} APK downloaded and old cache cleared! Tap the file in Downloads or tap "Save ${res.filename} Now" below to install.`
+      );
+    } else {
+      setCookieBlocked(true);
+      setStatusMessage(
+        'This preview session needs one tap in Chrome to start the direct APK download cleanly.'
+      );
+    }
+  };
+
+  const handleStartUpdateDownload = async () => {
+    if (updating || downloadingCurrent) return;
+    setUpdating(true);
+    try {
+      await runSameWindowInstall(updateInfo.latestVersion);
     } finally {
       setUpdating(false);
     }
@@ -203,50 +330,12 @@ export function AboutAppModal({
 
   const handleDownloadCurrentVersion = async () => {
     if (updating || downloadingCurrent) return;
-    const currentFilename = `QismatDraw-v${INSTALLED_MOBILE_APP_VERSION}.apk`;
     setDownloadingCurrent(true);
-    setCookieBlocked(false);
-    setDownloadProgress({ receivedBytes: 0, totalBytes: 0, percent: 0 });
-    setStatusMessage('');
     try {
-      if (isNative) {
-        const origin = resolveMobileBackendOrigin();
-        const targetUrl = `${origin}/download?autodownload=1`;
-        await openExternalUrlInBrowser(targetUrl);
-        setStatusMessage(
-          `Opening Chrome to download current version (v${INSTALLED_MOBILE_APP_VERSION}) APK automatically. Tap the file once downloaded to install.`
-        );
-        return;
-      }
-
-      const res = await downloadVerifiedApkFile({
-        urls: ['/downloads/qismatdraw.apk', serverApkUrl].filter(Boolean),
-        filename: currentFilename,
-        keepBlobUrl: true,
-        onProgress: (progress) => setDownloadProgress(progress),
-      });
-
-      if (res.ok) {
-        if (res.blobUrl) {
-          if (readyBlobUrl && readyBlobUrl !== res.blobUrl) {
-            try {
-              URL.revokeObjectURL(readyBlobUrl);
-            } catch {
-              // Ignore revoke errors
-            }
-          }
-          setReadyBlobUrl(res.blobUrl);
-          setReadyFilename(res.filename);
-        }
-        setStatusMessage(
-          `Current version QismatDraw v${INSTALLED_MOBILE_APP_VERSION} APK verified & ready! Tap the file in Chrome Downloads to install, or tap "Save ${currentFilename}" below.`
-        );
-      } else {
-        setCookieBlocked(true);
-        setStatusMessage(
-          'This embedded preview blocked file downloads. Tap "Open Download Page in New Tab" below to download the current APK cleanly.'
-        );
-      }
+      await runSameWindowInstall(
+        INSTALLED_MOBILE_APP_VERSION,
+        ['/downloads/qismatdraw.apk', serverApkUrl].filter(Boolean)
+      );
     } finally {
       setDownloadingCurrent(false);
     }
@@ -261,7 +350,7 @@ export function AboutAppModal({
       aria-label="About QismatDraw"
       className="fixed inset-0 z-[70] bg-zinc-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !isBusyDownloading) onClose();
       }}
     >
       <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-zinc-200 max-h-[90vh] flex flex-col">
@@ -269,9 +358,10 @@ export function AboutAppModal({
         <div className="bg-gradient-to-br from-[#04145E] via-[#0B227A] to-[#312ECB] px-5 pt-5 pb-5 text-white relative shrink-0">
           <button
             type="button"
+            disabled={isBusyDownloading}
             onClick={onClose}
             aria-label="Close About dialog"
-            className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -465,19 +555,63 @@ export function AboutAppModal({
           )}
 
           {isBusyDownloading && downloadProgress && (
-            <div className="space-y-1">
-              <div className="w-full h-2 rounded-full bg-indigo-100 overflow-hidden">
+            <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-[#0B227A]">
+                <span>
+                  {downloadProgress.percent === 100
+                    ? 'Opening Installer...'
+                    : 'Downloading Package...'}
+                </span>
+                <span className="font-mono-tabular">
+                  {downloadProgress.percent !== null ? `${downloadProgress.percent}%` : '...'}
+                </span>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-indigo-100 overflow-hidden">
                 <div
                   className="h-full bg-[#312ECB] transition-all duration-150"
-                  style={{ width: `${Math.max(4, downloadProgress.percent ?? 15)}%` }}
+                  style={{ width: `${Math.max(5, downloadProgress.percent ?? 18)}%` }}
                 />
               </div>
+              {downloadProgress.receivedBytes > 0 && (
+                <div className="text-[11px] font-mono-tabular text-indigo-800/80 text-right">
+                  {formatMegabytes(downloadProgress.receivedBytes)}
+                  {downloadProgress.totalBytes > 0
+                    ? ` / ${formatMegabytes(downloadProgress.totalBytes)}`
+                    : ''}
+                </div>
+              )}
             </div>
           )}
 
           {statusMessage && (
-            <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs font-medium text-[#0B227A] leading-relaxed space-y-2">
+            <div
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-medium leading-relaxed space-y-2 border ${
+                checkFailed || cookieBlocked
+                  ? 'bg-amber-50 border-amber-200 text-amber-950'
+                  : 'bg-indigo-50 border-indigo-200 text-[#0B227A]'
+              }`}
+            >
               <p>{statusMessage}</p>
+              {resultMode === 'native_installer_launched' && (
+                <button
+                  type="button"
+                  onClick={() => triggerPendingNativeApkInstall()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Open Installer Again
+                </button>
+              )}
+              {resultMode === 'native_permission_needed' && (
+                <button
+                  type="button"
+                  onClick={() => triggerPendingNativeApkInstall()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Allow &amp; Complete Install
+                </button>
+              )}
               {readyBlobUrl && readyFilename && (
                 <a
                   href={readyBlobUrl}
@@ -489,15 +623,16 @@ export function AboutAppModal({
                 </a>
               )}
               {cookieBlocked && (
-                <a
-                  href={buildCurrentOriginDownloadUrl(true)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors"
+                <button
+                  type="button"
+                  onClick={() =>
+                    void openExternalUrlInBrowser(fallbackUrl || buildCurrentOriginDownloadUrl(true))
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   {t('about.openDownloadNewTab')}
-                </a>
+                </button>
               )}
             </div>
           )}

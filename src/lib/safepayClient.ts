@@ -198,8 +198,8 @@ export async function fetchSafepayConfig(
         });
       } else {
         const nativeWrapper = isRunningInsideNativeWrapper();
-        const probeAttempts = nativeWrapper ? 1 : 2;
-        const probeTimeoutMs = nativeWrapper ? 3500 : 8000;
+        const probeAttempts = 2;
+        const probeTimeoutMs = nativeWrapper ? 6500 : 8000;
         for (let attempt = 0; attempt < probeAttempts; attempt++) {
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const timer =
@@ -678,7 +678,13 @@ export async function submitSafepayWalletPayment(params: {
     );
   }
   const data = await parseJsonSafe<
-    SafepayWalletPayResult & { error?: string; code?: string; requiresCnic?: boolean; rail?: 'easypaisa' | 'payfast' }
+    SafepayWalletPayResult & {
+      error?: string;
+      code?: string;
+      requiresCnic?: boolean;
+      rail?: 'easypaisa' | 'payfast';
+      order?: SafepayOrderRecord;
+    }
   >(
     resp,
     params.action === 'authorize'
@@ -691,10 +697,16 @@ export async function submitSafepayWalletPayment(params: {
         (params.action === 'authorize'
           ? 'Unable to authorize mobile wallet payment.'
           : 'Unable to complete mobile wallet payment.')
-    ) as Error & { code?: string; requiresCnic?: boolean; rail?: 'easypaisa' | 'payfast' };
+    ) as Error & {
+      code?: string;
+      requiresCnic?: boolean;
+      rail?: 'easypaisa' | 'payfast';
+      order?: SafepayOrderRecord;
+    };
     if (data.code) err.code = data.code;
     if (data.requiresCnic) err.requiresCnic = true;
     if (data.rail) err.rail = data.rail;
+    if (data.order) err.order = data.order;
     throw err;
   }
   return data;

@@ -36,6 +36,7 @@ interface CartViewProps {
   onClearCart: () => void;
   onCheckoutAll: () => void;
   onCheckoutWithWallet?: () => void;
+  isAdmin?: boolean;
   showWallet?: boolean;
   paymentSettings?: PaymentSettings;
   onBrowsePrizes: () => void;
@@ -59,6 +60,7 @@ export function CartView({
   onClearCart,
   onCheckoutAll,
   onCheckoutWithWallet,
+  isAdmin = false,
   showWallet = true,
   paymentSettings,
   onBrowsePrizes,
@@ -332,33 +334,66 @@ export function CartView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
-              {showWallet && paymentSettings?.showWallet !== false && (
-                <span className="px-2.5 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-zinc-900">
+              {(isAdmin || (showWallet && paymentSettings?.showWallet !== false)) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-zinc-900 ${
+                    isAdmin && paymentSettings?.showWallet === false ? 'opacity-50' : ''
+                  }`}
+                >
                   Wallet
                 </span>
               )}
-              {paymentSettings?.showGooglePay !== false && paymentSettings?.showSafepay !== false && (
-                <span className="px-2.5 py-1 rounded-md bg-zinc-950 text-white">
+              {(isAdmin || (paymentSettings?.showGooglePay !== false && paymentSettings?.showSafepay !== false)) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md bg-zinc-950 text-white ${
+                    isAdmin && paymentSettings?.showGooglePay === false ? 'opacity-50' : ''
+                  }`}
+                >
                   GPay
                 </span>
               )}
-              {paymentSettings?.showRaast !== false && (
-                <span className="px-2.5 py-1 rounded-md bg-[#0F766E] text-white">
+              {(isAdmin || paymentSettings?.showRaast !== false) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md bg-[#0F766E] text-white ${
+                    isAdmin && paymentSettings?.showRaast === false ? 'opacity-50' : ''
+                  }`}
+                >
                   Raast
                 </span>
               )}
-              {paymentSettings?.showEasypaisa !== false && (
-                <span className="px-2.5 py-1 rounded-md bg-emerald-700 text-white">
+              {(isAdmin || paymentSettings?.showEasypaisa !== false) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md bg-emerald-700 text-white ${
+                    isAdmin && paymentSettings?.showEasypaisa === false ? 'opacity-50' : ''
+                  }`}
+                >
                   Easypaisa
                 </span>
               )}
-              {paymentSettings?.showJazzcash !== false && (
-                <span className="px-2.5 py-1 rounded-md bg-rose-600 text-white">
+              {(isAdmin || paymentSettings?.showJazzcash !== false) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md bg-rose-600 text-white ${
+                    isAdmin && paymentSettings?.showJazzcash === false ? 'opacity-50' : ''
+                  }`}
+                >
                   JazzCash
                 </span>
               )}
-              {paymentSettings?.showCard !== false && (
-                <>
+              {(isAdmin || paymentSettings?.showBankTransfer !== false) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md bg-zinc-700 text-white ${
+                    isAdmin && paymentSettings?.showBankTransfer === false ? 'opacity-50' : ''
+                  }`}
+                >
+                  IBFT
+                </span>
+              )}
+              {(isAdmin || paymentSettings?.showCard !== false) && (
+                <span
+                  className={`inline-flex items-center gap-1 ${
+                    isAdmin && paymentSettings?.showCard === false ? 'opacity-50' : ''
+                  }`}
+                >
                   <span className="px-2.5 py-1 rounded-md bg-[#1A1F71] text-white tracking-wider">
                     VISA
                   </span>
@@ -369,7 +404,7 @@ export function CartView({
                     <span className="w-3 h-3 rounded-full bg-[#EB001B] inline-block" />
                     <span className="w-3 h-3 rounded-full bg-[#F79E1B] -ml-1.5 inline-block opacity-90" />
                   </span>
-                </>
+                </span>
               )}
             </div>
           </div>
@@ -391,7 +426,7 @@ export function CartView({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {user && showWallet && walletBalancePkr >= grandTotal && onCheckoutWithWallet && (
+              {user && (isAdmin || showWallet) && walletBalancePkr >= grandTotal && onCheckoutWithWallet && (
                 <button
                   type="button"
                   disabled={hasBlockedItem}

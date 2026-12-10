@@ -191,8 +191,31 @@ export function TicketPurchaseModal({
 
   const [quantity, setQuantity] = useState(initialQuantity);
   const [bundleQuantities, setBundleQuantities] = useState<Record<string, number>>({});
-  const normalizedInitialMethod: CheckoutUiMethod =
-    initialMethod === 'safepay' ? 'card' : initialMethod || 'card';
+  const normalizedInitialMethod: CheckoutUiMethod = (() => {
+    if (initialMethod === 'safepay') return 'card';
+    if (initialMethod) return initialMethod;
+    if (isAdmin) return 'card';
+    const firstEnabled = METHODS.find((m) => {
+      switch (m.id) {
+        case 'wallet':
+          return paymentSettings.showWallet !== false;
+        case 'card':
+        case 'safepay':
+          return paymentSettings.showCard !== false;
+        case 'google_pay':
+          return paymentSettings.showGooglePay !== false && paymentSettings.showSafepay !== false;
+        case 'jazzcash':
+          return paymentSettings.showJazzcash !== false;
+        case 'easypaisa':
+          return paymentSettings.showEasypaisa !== false;
+        case 'raast':
+          return paymentSettings.showRaast !== false;
+        case 'bank_transfer':
+          return paymentSettings.showBankTransfer !== false;
+      }
+    });
+    return firstEnabled?.id || 'card';
+  })();
   const [method, setMethod] = useState<CheckoutUiMethod>(normalizedInitialMethod);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
@@ -205,7 +228,6 @@ export function TicketPurchaseModal({
   const [expiryMonth, setExpiryMonth] = useState('');
   const [expiryYear, setExpiryYear] = useState('');
   const [cvc, setCvc] = useState('');
-  const [instantAdminConfirm, setInstantAdminConfirm] = useState(true);
 
   // Pakistani Wallet / IBFT Fields
   const [transactionId, setTransactionId] = useState('');
@@ -342,6 +364,7 @@ export function TicketPurchaseModal({
   };
 
   const isMethodVisible = (id: CheckoutUiMethod): boolean => {
+    if (isAdmin) return true;
     if (!isAdminOptionEnabled(id)) return false;
     switch (id) {
       case 'wallet':
@@ -450,9 +473,9 @@ export function TicketPurchaseModal({
         setMethod(requestedMethod);
       } else if (isMethodVisible('card')) {
         setMethod('card');
-      } else if (paymentSettings.showWallet !== false && userWalletNow > 0) {
+      } else if (isMethodVisible('wallet') && userWalletNow > 0) {
         setMethod('wallet');
-      } else if (visibleMethods.length > 0 && !visibleMethods.some((m) => m.id === method)) {
+      } else if (visibleMethods.length > 0) {
         setMethod(visibleMethods[0].id);
       }
       if (cartItems && cartItems.length > 0) {
@@ -1026,6 +1049,16 @@ export function TicketPurchaseModal({
           res.status === 'cancelled' ||
           res.status === 'expired'
         ) {
+          if (
+            (order.checkoutFlow === 'direct_wallet' ||
+              order.paymentMethod === 'easypaisa' ||
+              order.paymentMethod === 'jazzcash') &&
+            res.status === 'failed' &&
+            res.order?.safepayState === 'CAPTURE_FAILED'
+          ) {
+            // Keep mobile wallet panel open so user can review decline message and retry with a fresh authorization
+            return 'pending';
+          }
           settled = true;
           clearPendingLocalStorage();
 
@@ -1307,6 +1340,7 @@ export function TicketPurchaseModal({
       setMethod(visibleMethods[0].id);
     }
   }, [
+    isAdmin,
     method,
     safepayConfig,
     safepayConfigUnreachable,
@@ -1591,16 +1625,10 @@ export function TicketPurchaseModal({
       setSafepayRedirectSession(directSession);
     };
 
-    if (
-      isRunningInsideNativeWrapper() &&
-      safepayConfigUnreachable &&
-      paymentSettings.showSafepay !== false &&
-      !manualFallback &&
-      (activeMethod === 'jazzcash' || activeMethod === 'easypaisa')
-    ) {
-      openInAppDirectMobileWalletPanel(activeMethod);
-      return;
-    }
+    const spMethodId = mapToSafepayMethodId(activeMethod);
+    const safepayDefinitivelyDisabled =
+      safepayConfig !== null &&
+      (!safepayConfig.configured || !isSafepayMethodEnabledOnMerchant(activeMethod));
 
     const isNativeSafepayRedirect =
       isRunningInsideNativeWrapper() &&
@@ -1616,13 +1644,16 @@ export function TicketPurchaseModal({
       return;
     }
 
-    const spMethodId = mapToSafepayMethodId(activeMethod);
+    // Always attempt live Safepay session creation first when Safepay is enabled (even if the initial
+    // background config probe timed out), so JazzCash/Easypaisa tests reach the Safepay server & history.
     const useAutoOnlineCheckout =
-      !safepayConfigUnreachable &&
       paymentSettings.showSafepay !== false &&
       spMethodId !== null &&
       !manualFallback &&
-      (safepayConfig === null || (safepayConfig.configured && isSafepayMethodEnabledOnMerchant(activeMethod)));
+      !safepayDefinitivelyDisabled &&
+      (!safepayConfigUnreachable ||
+        activeMethod === 'jazzcash' ||
+        activeMethod === 'easypaisa');
 
     const firestoreMethod = toFirestorePaymentMethod(activeMethod);
 
@@ -1668,6 +1699,7 @@ export function TicketPurchaseModal({
           ticketCount: totalTickets,
         });
 
+        setSafepayConfigUnreachable(false);
         openedFullScreenRef.current = false;
         setCheckoutIframeLoaded(false);
         setCheckoutIframeSettling(false);
@@ -1744,7 +1776,7 @@ export function TicketPurchaseModal({
       let soldOutTriggered = res.soldOutTriggered;
       let drawScheduledAt = res.drawScheduledAt;
 
-      if (firestoreMethod === 'card' && isAdmin && instantAdminConfirm) {
+      if (firestoreMethod === 'card' && isAdmin) {
         for (const createdPay of res.createdPayments) {
           const verifyOut = await verifyPaymentAndConfirmTickets(
             createdPay,
@@ -2172,6 +2204,7 @@ export function TicketPurchaseModal({
               {isDirectMobileWalletSession ? (
                 !checkoutIframeSettling && (
                   <SafepayMobileWalletPanel
+                    key={safepayRedirectSession.order.orderId}
                     order={safepayRedirectSession.order}
                     defaultPhone={user?.phone || ''}
                     directMobileFallback={
@@ -2229,6 +2262,23 @@ export function TicketPurchaseModal({
                           }
                         : undefined
                     }
+                    onOrderUpdated={(updatedOrder) => {
+                      if (
+                        activeCheckoutMetaRef.current &&
+                        activeSessionRef.current?.order.orderId === updatedOrder.orderId
+                      ) {
+                        activeCheckoutMetaRef.current = {
+                          ...activeCheckoutMetaRef.current,
+                          tracker: updatedOrder.tracker,
+                        };
+                      }
+                      setSafepayRedirectSession((prev) => {
+                        if (!prev || prev.order.orderId !== updatedOrder.orderId) return prev;
+                        const next = { ...prev, order: updatedOrder };
+                        activeSessionRef.current = next;
+                        return next;
+                      });
+                    }}
                     onPaymentCaptured={() => {
                       setCheckoutIframeSettling(true);
                       void triggerPollRef.current?.('success', true);
@@ -2609,7 +2659,7 @@ export function TicketPurchaseModal({
                   {isAdmin && manageOptionsOpen && (
                     <div className="p-2.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
                       <div className="text-[11px] font-bold text-zinc-700">
-                        Enable or disable payment options for all customers:
+                        Select payment options shown to users (Admin always sees all options):
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
                         {(
@@ -2663,6 +2713,7 @@ export function TicketPurchaseModal({
                       {visibleMethods.map((m) => {
                         const selected = method === m.id;
                         const isOpeningThis = submitting && openingMethodId === m.id;
+                        const hiddenFromUsers = isAdmin && !isAdminOptionEnabled(m.id);
                         const badgeClass =
                           m.id === 'wallet'
                             ? 'bg-emerald-600 text-white'
@@ -2701,22 +2752,31 @@ export function TicketPurchaseModal({
                             className={`p-2.5 text-left rounded-xl transition-all cursor-pointer flex flex-col gap-1.5 touch-manipulation disabled:opacity-65 ${
                               selected
                                 ? 'border-2 border-[#312ECB] bg-indigo-50/60'
-                                : 'border border-zinc-200 bg-white hover:border-zinc-300'
+                                : hiddenFromUsers
+                                  ? 'border border-dashed border-zinc-300 bg-zinc-50/80 hover:border-zinc-400'
+                                  : 'border border-zinc-200 bg-white hover:border-zinc-300'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-2 w-full">
+                            <div className="flex items-center justify-between gap-1.5 w-full">
                               <span
                                 className={`inline-flex items-center justify-center h-6 px-2 rounded-md text-[10px] font-black tracking-tight shrink-0 ${badgeClass}`}
                               >
                                 {badgeText}
                               </span>
-                              {isOpeningThis ? (
-                                <RefreshCw className="w-4 h-4 text-[#312ECB] animate-spin shrink-0" />
-                              ) : selected ? (
-                                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#312ECB] text-white shrink-0">
-                                  <Check className="w-2.5 h-2.5" />
-                                </span>
-                              ) : null}
+                              <div className="flex items-center gap-1 min-w-0">
+                                {hiddenFromUsers && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-[9px] font-bold text-amber-800 whitespace-nowrap">
+                                    Off for Users
+                                  </span>
+                                )}
+                                {isOpeningThis ? (
+                                  <RefreshCw className="w-4 h-4 text-[#312ECB] animate-spin shrink-0" />
+                                ) : selected ? (
+                                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#312ECB] text-white shrink-0">
+                                    <Check className="w-2.5 h-2.5" />
+                                  </span>
+                                ) : null}
+                              </div>
                             </div>
                             <div className="w-full min-w-0">
                               <div className="text-xs font-bold text-zinc-950 leading-snug break-words">
@@ -2736,9 +2796,9 @@ export function TicketPurchaseModal({
                     </div>
                   )}
 
-                  {unavailableSafepayMethods.length > 0 && (
+                  {isAdmin && unavailableSafepayMethods.length > 0 && (
                     <div className="text-[10px] text-zinc-500">
-                      Currently unavailable: {unavailableSafepayMethods.map((m) => m.label).join(', ')}
+                      Unavailable on merchant account: {unavailableSafepayMethods.map((m) => m.label).join(', ')}
                     </div>
                   )}
                 </div>
@@ -2926,6 +2986,13 @@ export function TicketPurchaseModal({
                 ) : method === 'safepay' ? (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed">
                     Online checkout is temporarily unavailable. Please choose Wallet Balance or try again shortly.
+                  </div>
+                ) : method === 'google_pay' ? (
+                  <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed space-y-2">
+                    <div className="font-bold">Google Pay requires Safepay Gateway</div>
+                    <div>
+                      Google Pay online checkout is currently inactive or disabled on your Safepay merchant settings. Enable Safepay Gateway or use Card Payment instead.
+                    </div>
                   </div>
                 ) : method === 'card' ? (
                   <div className="p-4 sm:p-5 bg-zinc-50 border border-zinc-200 rounded-2xl space-y-4">
@@ -3143,24 +3210,6 @@ export function TicketPurchaseModal({
                         </span>
                       </div>
                     </div>
-
-                    {isAdmin && (
-                      <label className="flex items-center gap-2 text-xs text-zinc-700 pt-1 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={instantAdminConfirm}
-                          onChange={(e) => setInstantAdminConfirm(e.target.checked)}
-                          className="rounded border-zinc-300 text-[#312ECB]"
-                        />
-                        <span>
-                          Admin Mode: Verify card authorization & confirm tickets immediately (triggers auto next-day draw if sold out)
-                        </span>
-                      </label>
-                    )}
-
-                    <p className="text-[11px] text-zinc-500 leading-relaxed">
-                      International Visa, Mastercard, American Express, UnionPay, Discover, JCB, and Diners Club cards from any country are accepted and billed in PKR ({formatPkr(totalPkr)}). Only masked last-4 digits and billing country are saved; full card numbers and CVVs are never stored.
-                    </p>
                   </div>
                 ) : (
                   <>

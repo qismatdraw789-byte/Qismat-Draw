@@ -3,6 +3,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  enableNetwork,
   getDoc,
   getDocs,
   query,
@@ -17,7 +18,13 @@ import {
   sendDrawWinnerNotificationEmail,
   sendTicketPurchaseConfirmationEmail,
 } from './emailFunctionService';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  OperationType,
+} from './firebase';
 import {
   computeNextCalendarDayDrawIso,
   formatTicketNumber,
@@ -501,59 +508,79 @@ export async function ensureUserProfile(
   const cleanPhone = phone.trim().slice(0, 24);
   const task = (async (): Promise<UserProfile> => {
     const userRef = doc(db, 'users', uid);
-    try {
-      const snap = await getDoc(userRef);
-      if (snap.exists()) {
-        const existingProfile = snap.data() as UserProfile;
-        const profileUpdates: Record<string, unknown> = {};
-        if (cleanPhone && !existingProfile.phone) {
-          profileUpdates.phone = cleanPhone;
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const snap = await getDoc(userRef);
+        if (snap.exists()) {
+          const existingProfile = snap.data() as UserProfile;
+          const profileUpdates: Record<string, unknown> = {};
+          if (cleanPhone && !existingProfile.phone) {
+            profileUpdates.phone = cleanPhone;
+          }
+          const trimmedInputName = (displayName || '').trim().slice(0, 100);
+          if (
+            trimmedInputName.length >= 2 &&
+            trimmedInputName !== 'Participant' &&
+            (!existingProfile.displayName || existingProfile.displayName === 'Participant')
+          ) {
+            profileUpdates.displayName = trimmedInputName;
+          }
+          if (Object.keys(profileUpdates).length > 0) {
+            profileUpdates.updatedAt = serverTimestamp();
+            await updateDoc(userRef, profileUpdates);
+          }
+          const latest = await getDoc(userRef);
+          return (latest.data() || existingProfile) as UserProfile;
         }
-        const trimmedInputName = (displayName || '').trim().slice(0, 100);
-        if (
-          trimmedInputName.length >= 2 &&
-          trimmedInputName !== 'Participant' &&
-          (!existingProfile.displayName || existingProfile.displayName === 'Participant')
-        ) {
-          profileUpdates.displayName = trimmedInputName;
+
+        const rawEmail = email.trim().slice(0, 160);
+        const safeEmail =
+          rawEmail.length >= 3
+            ? rawEmail
+            : cleanPhone
+              ? phoneToAuthEmail(cleanPhone).slice(0, 160)
+              : `user.${uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'acct'}@phone.qismatdraw.app`;
+        const cleanName = (displayName || safeEmail.split('@')[0] || 'Participant')
+          .trim()
+          .slice(0, 100);
+        const safeDisplayName = cleanName.length >= 2 ? cleanName : 'Participant';
+        const payload = {
+          uid,
+          displayName: safeDisplayName,
+          email: safeEmail,
+          phone: cleanPhone,
+          city: '',
+          address: '',
+          photoURL: (photoURL || '').slice(0, 500),
+          role: 'user' as const,
+          walletBalancePkr: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(userRef, payload);
+
+        const fresh = await getDoc(userRef);
+        return fresh.data() as UserProfile;
+      } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          if (attempt < maxAttempts) {
+            try {
+              await enableNetwork(db);
+            } catch {
+              // Ignore network enable errors during offline retry
+            }
+            await new Promise((resolve) =>
+              window.setTimeout(resolve, attempt === 1 ? 600 : 1400)
+            );
+            continue;
+          }
+          throw err;
         }
-        if (Object.keys(profileUpdates).length > 0) {
-          profileUpdates.updatedAt = serverTimestamp();
-          await updateDoc(userRef, profileUpdates);
-        }
-        const latest = await getDoc(userRef);
-        return latest.data() as UserProfile;
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
       }
-
-      const rawEmail = email.trim().slice(0, 160);
-      const safeEmail =
-        rawEmail.length >= 3
-          ? rawEmail
-          : cleanPhone
-            ? phoneToAuthEmail(cleanPhone).slice(0, 160)
-            : `user.${uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'acct'}@phone.qismatdraw.app`;
-      const cleanName = (displayName || safeEmail.split('@')[0] || 'Participant').trim().slice(0, 100);
-      const safeDisplayName = cleanName.length >= 2 ? cleanName : 'Participant';
-      const payload = {
-        uid,
-        displayName: safeDisplayName,
-        email: safeEmail,
-        phone: cleanPhone,
-        city: '',
-        address: '',
-        photoURL: (photoURL || '').slice(0, 500),
-        role: 'user' as const,
-        walletBalancePkr: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(userRef, payload);
-
-      const fresh = await getDoc(userRef);
-      return fresh.data() as UserProfile;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
     }
+    throw new Error('Unable to initialize user profile.');
   })();
 
   inFlightProfileEnsures.set(uid, task);
@@ -5001,7 +5028,7 @@ export async function seedStarterCatalogIfEmpty(adminUid: string, adminEmail: st
           code: 'SUV01',
           title: '2026 Hybrid Crossover SUV — Pearl White Edition',
           description:
-            'Brand-new zero-meter hybrid family SUV delivered anywhere in Pakistan with full registration and 3-year factory warranty. Draw schedules automatically for the next calendar day once all 500 tickets are sold.',
+            'Brand-new zero-meter hybrid family SUV delivered anywhere in Pakistan with full registration and 3-year factory warranty. Draw schedules automatically for 1 week (7 days) later once all 500 tickets are sold.',
           category: 'Vehicles',
           imageUrl: '/src/assets/images/prize_electric_sedan_1794929357116.jpg',
           prizeValuePkr: 12500000,

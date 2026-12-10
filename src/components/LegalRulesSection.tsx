@@ -36,9 +36,9 @@ export function LegalRulesSection() {
         </div>
 
         <div className="p-6 space-y-2">
-          <h2 className="text-base font-bold text-zinc-900">3. Automatic Sellout &amp; Next-Day Draw Scheduling</h2>
+          <h2 className="text-base font-bold text-zinc-900">3. Automatic Sellout &amp; 1-Week Draw Scheduling</h2>
           <p className="text-sm text-zinc-600 leading-relaxed">
-            Each prize operates its own independent ticket inventory. The moment 100% of tickets for a prize are confirmed sold, ticket sales close automatically and the lucky draw is scheduled for the following calendar day at 8:00 PM PKT. If a prize has not sold out, its draw remains pending unless officially scheduled by administration.
+            Each prize operates its own independent ticket inventory. The moment 100% of tickets for a prize are confirmed sold, ticket sales close automatically and the lucky draw is scheduled for 1 week (7 days) later at 8:00 PM PKT. If a prize has not sold out, its draw remains pending unless officially scheduled by administration.
           </p>
         </div>
 

@@ -40,7 +40,18 @@ if (fs.existsSync(capBin)) {
   fs.mkdirSync(androidPublicDir, { recursive: true });
   fs.cpSync(distDir, androidPublicDir, {
     recursive: true,
-    filter: (src) => !src.includes(`${path.sep}downloads${path.sep}`) && !src.endsWith(`${path.sep}downloads`),
+    filter: (src) => {
+      if (src.includes(`${path.sep}downloads${path.sep}`) || src.endsWith(`${path.sep}downloads`)) {
+        return false;
+      }
+      if (
+        src.includes(`${path.sep}aistudio${path.sep}`) &&
+        /^Screenshot_/i.test(path.basename(src))
+      ) {
+        return false;
+      }
+      return true;
+    },
   });
 }
 

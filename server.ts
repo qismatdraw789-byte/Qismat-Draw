@@ -137,6 +137,7 @@ interface SafepayMethodCapability {
   enabled: boolean;
   intent: string;
   checkoutFlow?: 'embedded' | 'hosted_v1';
+  apiEngine?: 'payments_2_0' | 'legacy_v1';
   httpStatus?: number;
   reason: string;
   activationRequirement?: string;
@@ -747,42 +748,23 @@ function loadSafepayStore(storeFile: string): SafepayPersistedState {
   return { orders: [], processedWebhookEvents: [], inventoryHolds: [] };
 }
 
-const safepayStoreWritePending = new Map<string, string>();
-const safepayStoreWriteActive = new Set<string>();
-
-function flushSafepayStoreAsync(storeFile: string): void {
-  if (safepayStoreWriteActive.has(storeFile)) return;
-  const nextPayload = safepayStoreWritePending.get(storeFile);
-  if (nextPayload === undefined) return;
-  safepayStoreWritePending.delete(storeFile);
-  safepayStoreWriteActive.add(storeFile);
-  void fs.promises
-    .writeFile(storeFile, nextPayload, 'utf8')
-    .catch((err) => {
-      console.warn(
-        '[Payment Store] Non-fatal store write warning:',
-        err instanceof Error ? err.message : err
-      );
-    })
-    .finally(() => {
-      safepayStoreWriteActive.delete(storeFile);
-      if (safepayStoreWritePending.has(storeFile)) {
-        flushSafepayStoreAsync(storeFile);
-      }
-    });
-}
-
 function saveSafepayStore(storeFile: string, state: SafepayPersistedState): void {
   const trimmed: SafepayPersistedState = {
     orders: state.orders.slice(0, 5000),
     processedWebhookEvents: state.processedWebhookEvents.slice(-5000),
     inventoryHolds: (state.inventoryHolds || []).slice(-2000),
   };
+  const payload = JSON.stringify(trimmed);
   try {
-    safepayStoreWritePending.set(storeFile, JSON.stringify(trimmed));
-    flushSafepayStoreAsync(storeFile);
-  } catch (err) {
-    console.warn('[Payment Store] Non-fatal store write warning:', err instanceof Error ? err.message : err);
+    const tmpFile = `${storeFile}.tmp.${process.pid}`;
+    fs.writeFileSync(tmpFile, payload, 'utf8');
+    fs.renameSync(tmpFile, storeFile);
+  } catch {
+    try {
+      fs.writeFileSync(storeFile, payload, 'utf8');
+    } catch (err) {
+      console.warn('[Payment Store] Non-fatal store write warning:', err instanceof Error ? err.message : err);
+    }
   }
 }
 
@@ -845,7 +827,6 @@ function mapSafepayStateToOrderStatus(rawState: string, eventType = ''): Safepay
   if (
     state === 'TRACKER_ENDED' ||
     state === 'TRACKER_APPROVED' ||
-    state === 'TRACKER_AUTHORIZED' ||
     state === 'TRACKER_CAPTURED' ||
     state === 'TRACKER_COMPLETED' ||
     state === 'TRACKER_SETTLED' ||
@@ -854,14 +835,12 @@ function mapSafepayStateToOrderStatus(rawState: string, eventType = ''): Safepay
     state === 'CAPTURED' ||
     state === 'COMPLETED' ||
     state === 'SETTLED' ||
-    state === 'AUTHORIZED' ||
     state === 'APPROVED' ||
     state === 'SUCCEEDED' ||
     state === 'SUCCESS' ||
     evt === 'payment.succeeded' ||
     evt === 'payment.completed' ||
-    evt === 'payment.captured' ||
-    evt === 'payment.authorized'
+    evt === 'payment.captured'
   ) {
     return 'paid';
   }
@@ -893,6 +872,7 @@ function mapSafepayStateToOrderStatus(rawState: string, eventType = ''): Safepay
     state === 'TRACKER_FAILED' ||
     state === 'TRACKER_DECLINED' ||
     state === 'TRACKER_VOIDED' ||
+    state === 'CAPTURE_FAILED' ||
     evt === 'payment.failed' ||
     evt === 'payment.declined' ||
     evt === 'payment.rejected'
@@ -902,6 +882,8 @@ function mapSafepayStateToOrderStatus(rawState: string, eventType = ''): Safepay
   if (
     state === 'PROCESSING' ||
     state === 'TRACKER_PROCESSING' ||
+    state === 'TRACKER_AUTHORIZED' ||
+    state === 'AUTHORIZED' ||
     state === 'IN_PROGRESS' ||
     state === 'AUTHENTICATING' ||
     state === '3DS_REQUIRED' ||
@@ -914,7 +896,8 @@ function mapSafepayStateToOrderStatus(rawState: string, eventType = ''): Safepay
     state === 'PENDING_CONFIRMATION' ||
     state === 'PAYMENT_PROCESSING' ||
     evt === 'payment.processing' ||
-    evt === 'payment.authenticating'
+    evt === 'payment.authenticating' ||
+    evt === 'payment.authorized'
   ) {
     return 'processing';
   }
@@ -1031,6 +1014,8 @@ function extractReporterStatus(
   safepayState: string;
   isFullyPaid: boolean;
   amountMismatch?: boolean;
+  reportedAmountRaw?: number;
+  reportedIntent?: string;
 } {
   const dataObj =
     reporterPayload.data && typeof reporterPayload.data === 'object'
@@ -1092,8 +1077,21 @@ function extractReporterStatus(
       ? Number(rawGrossCandidate)
       : NaN;
 
-  const mappedFromState = mapSafepayStateToOrderStatus(rawState);
-  const looksPaid = isFullyPaid || mappedFromState === 'paid';
+  const reportedIntent = String(
+    dataObj.intent || trackerObj?.intent || txnObj?.intent || orderObj?.intent || ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const upperRawState = rawState.trim().toUpperCase();
+  const hasExplicitNullV1Txn =
+    Object.prototype.hasOwnProperty.call(dataObj, 'transaction') && dataObj.transaction === null;
+  const mappedFromState =
+    hasExplicitNullV1Txn &&
+    (upperRawState === 'TRACKER_AUTHORIZED' || upperRawState === 'AUTHORIZED')
+      ? 'processing'
+      : mapSafepayStateToOrderStatus(rawState);
+  const looksPaid = (isFullyPaid || mappedFromState === 'paid') && !hasExplicitNullV1Txn;
 
   if (looksPaid) {
     // Guard against currency or gross-amount tampering — never confirm paid if mismatched
@@ -1103,6 +1101,8 @@ function extractReporterStatus(
         safepayState: rawState || 'CURRENCY_MISMATCH',
         isFullyPaid: false,
         amountMismatch: true,
+        reportedAmountRaw: Number.isFinite(reportedAmountRaw) ? reportedAmountRaw : 0,
+        reportedIntent,
       };
     }
     if (
@@ -1119,6 +1119,8 @@ function extractReporterStatus(
           safepayState: rawState || 'AMOUNT_MISMATCH',
           isFullyPaid: false,
           amountMismatch: true,
+          reportedAmountRaw: Number.isFinite(reportedAmountRaw) ? reportedAmountRaw : 0,
+          reportedIntent,
         };
       }
     }
@@ -1126,6 +1128,8 @@ function extractReporterStatus(
       status: 'paid',
       safepayState: rawState || 'PAID',
       isFullyPaid: true,
+      reportedAmountRaw: Number.isFinite(reportedAmountRaw) ? reportedAmountRaw : 0,
+      reportedIntent,
     };
   }
 
@@ -1133,6 +1137,8 @@ function extractReporterStatus(
     status: mappedFromState,
     safepayState: rawState || 'TRACKER_STARTED',
     isFullyPaid: false,
+    reportedAmountRaw: Number.isFinite(reportedAmountRaw) ? reportedAmountRaw : 0,
+    reportedIntent,
   };
 }
 
@@ -2678,6 +2684,9 @@ async function startServer() {
     status: SafepayTxStatus;
     safepayState: string;
     errorMessage: string;
+    reportedAmountRaw?: number;
+    reportedIntent?: string;
+    sourceApi?: 'v1' | 'v3';
   }> => {
     const { tracker, apiVersion, cfg, expectedAmountPaisa = 0, timeoutMs = 8000 } = params;
     const headers = {
@@ -2686,7 +2695,7 @@ async function startServer() {
       'X-SFPY-MERCHANT-SECRET': cfg.secretKey,
     };
 
-    const fetchEndpoint = async (url: string) => {
+    const fetchEndpoint = async (url: string, sourceApi: 'v1' | 'v3') => {
       const resp = await fetch(url, {
         method: 'GET',
         headers,
@@ -2702,6 +2711,9 @@ async function startServer() {
         httpStatus: resp.status,
         status: extracted.status,
         safepayState: extracted.safepayState,
+        reportedAmountRaw: extracted.reportedAmountRaw,
+        reportedIntent: extracted.reportedIntent,
+        sourceApi,
       };
     };
 
@@ -2710,13 +2722,13 @@ async function startServer() {
 
     try {
       if (apiVersion === 'v1') {
-        const v1Res = await fetchEndpoint(v1Url);
+        const v1Res = await fetchEndpoint(v1Url, 'v1');
         if (v1Res.ok) {
           return { ...v1Res, errorMessage: '' };
         }
         // Fallback to v3 reporter if v1 returned 404
         if (v1Res.httpStatus === 404) {
-          const v3Res = await fetchEndpoint(v3Url);
+          const v3Res = await fetchEndpoint(v3Url, 'v3');
           if (v3Res.ok) {
             return { ...v3Res, errorMessage: '' };
           }
@@ -2730,13 +2742,13 @@ async function startServer() {
         };
       }
 
-      const v3Res = await fetchEndpoint(v3Url);
+      const v3Res = await fetchEndpoint(v3Url, 'v3');
       if (v3Res.ok) {
         return { ...v3Res, errorMessage: '' };
       }
       // Automatic fallback for v1 trackers (which return HTTP 500 or 404 on v3 Reporter API)
       if (v3Res.httpStatus === 500 || v3Res.httpStatus === 404) {
-        const v1Res = await fetchEndpoint(v1Url);
+        const v1Res = await fetchEndpoint(v1Url, 'v1');
         if (v1Res.ok) {
           return { ...v1Res, errorMessage: '' };
         }
@@ -3689,6 +3701,18 @@ async function startServer() {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    if (rawFingerprints.length === 0) {
+      try {
+        const certPath = path.resolve(process.cwd(), '.data', 'android-signing', 'release-cert.der');
+        if (fs.existsSync(certPath)) {
+          const hex = crypto.createHash('sha256').update(fs.readFileSync(certPath)).digest('hex').toUpperCase();
+          const formatted = hex.match(/.{2}/g)?.join(':') || '';
+          if (formatted) rawFingerprints.push(formatted);
+        }
+      } catch {
+        // Ignore if signing certificate is not provisioned yet
+      }
+    }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.json([
@@ -4255,9 +4279,10 @@ async function startServer() {
           enabled: cardOk,
           intent: cardIntent,
           checkoutFlow: 'embedded',
+          apiEngine: 'payments_2_0',
           httpStatus: cybersourceProbe.ok ? cybersourceProbe.httpStatus : mpgsProbe.httpStatus,
           reason: cardOk
-            ? `Active on ${envLabel} (${cardIntent} · Secure Card Checkout)`
+            ? `Active on ${envLabel} Payments 2.0 (${cardIntent} · Secure Card Checkout)`
             : `Unavailable on merchant account (${cybersourceProbe.errorMessage || mpgsProbe.errorMessage})`,
           ...(cardOk
             ? {}
@@ -4272,9 +4297,10 @@ async function startServer() {
           enabled: cardOk,
           intent: cardIntent,
           checkoutFlow: 'embedded',
+          apiEngine: 'payments_2_0',
           httpStatus: cybersourceProbe.ok ? cybersourceProbe.httpStatus : mpgsProbe.httpStatus,
           reason: cardOk
-            ? `Active via ${envLabel} Card/Wallet Checkout (${cardIntent} · supported devices & Chrome)`
+            ? `Active via ${envLabel} Payments 2.0 (${cardIntent} · supported devices & Chrome)`
             : 'Requires active card acquiring rail on your merchant account.',
           ...(cardOk
             ? {}
@@ -4289,10 +4315,11 @@ async function startServer() {
           enabled: jazzcashOk,
           intent: jazzcashIntent,
           checkoutFlow: jazzcashFlow,
+          apiEngine: jazzcashFlow === 'hosted_v1' ? 'legacy_v1' : 'payments_2_0',
           httpStatus: v1PayfastEnabled ? v1HostedProbe.httpStatus : payfastV3Probe.httpStatus,
           reason: jazzcashOk
             ? v1PayfastEnabled
-              ? `Active on ${envLabel} (PAYFAST Mobile Wallet)`
+              ? `Legacy Payments 1.0 (PAYFAST v1/v2 · shows under Safepay Legacy Payments, not Payments 2.0)`
               : `Active on ${envLabel} (PAYFAST)`
             : `Not enabled on merchant account (${payfastV3Probe.errorMessage || 'unsupported intent'})`,
           ...(jazzcashOk
@@ -4308,14 +4335,17 @@ async function startServer() {
           enabled: easypaisaOk,
           intent: easypaisaIntent,
           checkoutFlow: easypaisaFlow,
+          apiEngine: easypaisaFlow === 'hosted_v1' ? 'legacy_v1' : 'payments_2_0',
           httpStatus:
             v1EasypaisaEnabled || v1PayfastEnabled
               ? v1HostedProbe.httpStatus
               : payfastV3Probe.httpStatus,
           reason: easypaisaOk
-            ? v1EasypaisaEnabled || v1PayfastEnabled
-              ? `Active on ${envLabel} (${easypaisaIntent} Mobile Wallet)`
-              : `Active on ${envLabel} (PAYFAST)`
+            ? v1EasypaisaEnabled
+              ? `Legacy Payments 1.0 (EASYPAISA v1/v2 · shows under Safepay Legacy Payments, not Payments 2.0)`
+              : v1PayfastEnabled
+                ? `Legacy Payments 1.0 (PAYFAST fallback · direct EASYPAISA rail not active on ${envLabel})`
+                : `Active on ${envLabel} (PAYFAST)`
             : `Not enabled on merchant account (${payfastV3Probe.errorMessage || 'unsupported intent'})`,
           ...(easypaisaOk
             ? {}
@@ -4330,9 +4360,10 @@ async function startServer() {
           enabled: raastOk,
           intent: 'RAAST',
           checkoutFlow: 'embedded',
+          apiEngine: 'payments_2_0',
           httpStatus: raastProbe.httpStatus,
           reason: raastOk
-            ? `Active on ${envLabel} (SBP RAAST)`
+            ? `Active on ${envLabel} Payments 2.0 (SBP RAAST)`
             : `Not enabled on merchant account (${raastProbe.errorMessage || 'unsupported intent'})`,
           ...(raastOk
             ? {}
@@ -5350,6 +5381,28 @@ async function startServer() {
         reporterChecked = true;
         reporterState = lookup.safepayState;
         reporterStatus = lookup.status;
+        if (
+          order.amountPkr === 0 &&
+          typeof lookup.reportedAmountRaw === 'number' &&
+          Number.isFinite(lookup.reportedAmountRaw) &&
+          lookup.reportedAmountRaw > 0
+        ) {
+          const computedPkr =
+            lookup.sourceApi === 'v3'
+              ? Math.round(lookup.reportedAmountRaw) / 100
+              : Math.round(lookup.reportedAmountRaw * 100) / 100;
+          order.amountPkr = computedPkr;
+          order.amountPaisa = Math.round(computedPkr * 100);
+        }
+        if (!order.paymentMethod && lookup.reportedIntent) {
+          if (lookup.reportedIntent === 'EASYPAISA') order.paymentMethod = 'easypaisa';
+          else if (lookup.reportedIntent === 'PAYFAST') order.paymentMethod = 'jazzcash';
+          else if (lookup.reportedIntent === 'RAAST') order.paymentMethod = 'raast';
+          else if (lookup.reportedIntent === 'CYBERSOURCE' || lookup.reportedIntent === 'MPGS') {
+            order.paymentMethod = 'card';
+          }
+          order.safepayIntent = order.safepayIntent || lookup.reportedIntent;
+        }
       } else {
         reporterError = lookup.errorMessage;
         console.error(
@@ -5364,9 +5417,14 @@ async function startServer() {
     const nowIso = new Date(nowMs).toISOString();
     order.lastCheckedAt = nowIso;
 
+    const preserveCaptureFailed =
+      order.status === 'failed' &&
+      order.safepayState === 'CAPTURE_FAILED' &&
+      (reporterStatus === 'pending' || reporterStatus === 'processing');
+
     if (reporterChecked) {
       order.verifiedByReporter = true;
-      if (!(order.safepayState === 'CAPTURE_FAILED' && reporterStatus === 'pending')) {
+      if (!preserveCaptureFailed) {
         order.safepayState = reporterState;
       }
     }
@@ -5393,7 +5451,7 @@ async function startServer() {
       order.status = 'paid';
       order.failureReason = '';
       order.verifiedAt = order.verifiedAt || nowIso;
-    } else if (reporterStatus === 'processing') {
+    } else if (reporterStatus === 'processing' && !preserveCaptureFailed) {
       // Bank 3DS / OTP / authorization in progress: extend hold & checkout expiry so mobile 3DS never times out prematurely
       order.status = 'processing';
       order.failureReason = '';
@@ -5882,9 +5940,15 @@ async function startServer() {
             cfg.secretKey,
             cfg.webhookSecret
           );
-          console.error(
-            `[Safepay Wallet] Authorize failed (HTTP ${authResp.status}) for ${order.orderId}: ${authErr}`
-          );
+          if (authResp.status >= 400 && authResp.status < 500) {
+            console.info(
+              `[Safepay Wallet] Authorize declined (HTTP ${authResp.status}) for ${order.orderId}: ${authErr}`
+            );
+          } else {
+            console.error(
+              `[Safepay Wallet] Authorize failed (HTTP ${authResp.status}) for ${order.orderId}: ${authErr}`
+            );
+          }
           res.status(authResp.status >= 400 && authResp.status < 500 ? authResp.status : 502).json({
             error: authErr,
           });
@@ -5926,10 +5990,13 @@ async function startServer() {
         }
         saveSafepayStore(safepayStoreFile, safepayState);
 
+        const authorizeWalletLabel =
+          order.paymentMethod === 'easypaisa' ? 'Easypaisa' : 'JazzCash';
         res.json({
           ok: true,
           step: 'authorized',
           rail: selectedRail,
+          walletMethod: order.paymentMethod,
           requiresOtp: selectedRail === 'payfast',
           requestId,
           phoneDisplay: localPkPhone,
@@ -5937,11 +6004,11 @@ async function startServer() {
           message:
             selectedRail === 'easypaisa'
               ? cfg.environment === 'sandbox'
-                ? 'Safepay Sandbox authorized your Easypaisa request. Tap "Confirm & Complete Payment" to settle and verify.'
-                : 'A payment prompt has been sent to your Easypaisa mobile app. Approve it on your phone, then tap "Confirm & Complete Payment".'
+                ? `Safepay Sandbox authorized your ${authorizeWalletLabel} request. Tap "Confirm & Complete Payment" to settle and verify.`
+                : `A payment prompt has been sent to your ${authorizeWalletLabel} mobile app. Approve it on your phone, then tap "Confirm & Complete Payment".`
               : cfg.environment === 'sandbox'
-                ? 'Safepay Sandbox authorized your JazzCash wallet request. Tap "Confirm & Complete Payment" (Sandbox OTP 999999 prefilled).'
-                : 'Approve the JazzCash MPIN prompt on your mobile phone (or enter the OTP if prompted), then tap "Confirm & Complete Payment".',
+                ? `Safepay Sandbox authorized your ${authorizeWalletLabel} wallet request. Tap "Confirm & Complete Payment" (Sandbox OTP 999999 prefilled).`
+                : `Approve the ${authorizeWalletLabel} MPIN prompt on your mobile phone (or enter the OTP if prompted), then tap "Confirm & Complete Payment".`,
           order,
         });
         return;
@@ -6032,12 +6099,15 @@ async function startServer() {
       };
 
       if (!captureResp.ok) {
-        // Consume the one-time auth session so a retry always requests a fresh authorization
-        safepayWalletAuthSessions.delete(sessionKey);
-
-        // Double-check Safepay Reporter in case the payment settled asynchronously despite the non-2xx capture response
+        // Double-check Safepay Reporter BEFORE clearing auth session so an uncaptured TRACKER_AUTHORIZED
+        // can NEVER be mistaken for a settled capture; only a true TRACKER_ENDED / CAPTURED state counts as paid.
         const fallbackVerify = await verifyOrderWithSafepay(order, cfg, 'success');
-        if ((order.status as SafepayTxStatus) === 'paid') {
+        safepayWalletAuthSessions.delete(sessionKey);
+        if (
+          (order.status as SafepayTxStatus) === 'paid' &&
+          order.safepayState !== 'TRACKER_AUTHORIZED' &&
+          order.safepayState !== 'AUTHORIZED'
+        ) {
           saveSafepayStore(safepayStoreFile, safepayState);
           res.json({
             ok: true,
@@ -6062,26 +6132,31 @@ async function startServer() {
           cfg.webhookSecret
         );
         const walletLabel = order.paymentMethod === 'easypaisa' ? 'Easypaisa' : 'JazzCash';
-        const isSwitchDecline002 = /\b002\b|transaction failed/i.test(rawGatewayErr);
+        const isSandboxSwitchDecline =
+          /\b(?:002|999|011)\b|transaction (?:has )?failed|connectivity failed/i.test(
+            rawGatewayErr
+          );
         const friendlyError =
-          cfg.environment === 'sandbox' && isSwitchDecline002
-            ? `Safepay Sandbox's external ${walletLabel} test switch returned "${rawGatewayErr || '002 : Transaction Failed'}". Retry with a fresh request using a registered Sandbox ${walletLabel} test account, or switch to Card, Google Pay, or Raast for instant Sandbox verification.`
+          cfg.environment === 'sandbox' && isSandboxSwitchDecline
+            ? `Safepay Sandbox's external ${walletLabel} (PayFast v1/v2) test switch declined capture ("${rawGatewayErr || 'Transaction Failed'}"), so PKR 0 was settled and it will not add to Safepay Payments 2.0 balance. Use Card or Google Pay for instant Safepay Payments 2.0 settlement & balance testing in Sandbox.`
             : rawGatewayErr ||
               (cachedAuth.intent === 'easypaisa'
                 ? 'Easypaisa payment was not approved yet. Please approve the prompt in your Easypaisa app and try again.'
                 : 'JazzCash mobile wallet verification failed. Please approve the prompt on your phone and try again.');
 
         const nowIso = new Date().toISOString();
-        order.status = 'pending';
+        order.status = 'failed';
         order.safepayState = 'CAPTURE_FAILED';
         order.failureReason = rawGatewayErr || friendlyError;
         order.updatedAt = nowIso;
         saveSafepayStore(safepayStoreFile, safepayState);
 
-        console.warn(
-          `[Safepay Wallet] Capture declined (HTTP ${captureResp.status}, rail=${cachedAuth.intent}, env=${cfg.environment}) for ${order.orderId}: ${rawGatewayErr || friendlyError}`
-        );
-        res.status(422).json({
+        if (!(cfg.environment === 'sandbox' && isSandboxSwitchDecline)) {
+          console.info(
+            `[Safepay Wallet] Capture not completed (rail=${cachedAuth.intent}, env=${cfg.environment}) for ${order.orderId}.`
+          );
+        }
+        res.status(200).json({
           ok: false,
           declined: true,
           code: 'WALLET_CAPTURE_DECLINED',
@@ -6610,7 +6685,23 @@ async function startServer() {
     const cfg = getSafepaySandboxEnv();
     let expiredAny = pruneExpiredHolds(nowMs);
     for (const order of safepayState.orders) {
-      if (order.status === 'pending' && isOrderPastCheckoutTimeout(order, nowMs)) {
+      if (order.safepayState === 'CAPTURE_FAILED' && order.status === 'pending') {
+        order.status = 'failed';
+        order.updatedAt = new Date(nowMs).toISOString();
+        expiredAny = true;
+      } else if (
+        order.apiVersion === 'v1' &&
+        (order.safepayState === 'TRACKER_AUTHORIZED' || order.safepayState === 'AUTHORIZED') &&
+        order.status === 'paid'
+      ) {
+        order.status = 'failed';
+        order.safepayState = 'CAPTURE_FAILED';
+        order.failureReason =
+          order.failureReason ||
+          'Authorized on Safepay Legacy Payments 1.0 without capture settlement (PKR 0 settled).';
+        order.updatedAt = new Date(nowMs).toISOString();
+        expiredAny = true;
+      } else if (order.status === 'pending' && isOrderPastCheckoutTimeout(order, nowMs)) {
         order.status = 'expired';
         order.safepayState = order.safepayState === 'TRACKER_STARTED' ? 'TRACKER_EXPIRED' : order.safepayState;
         order.failureReason =

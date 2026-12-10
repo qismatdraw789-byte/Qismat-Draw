@@ -338,6 +338,9 @@ export function AdminDashboard({
   const [safepayStatusFilter, setSafepayStatusFilter] = useState<
     'all' | 'paid' | 'failed' | 'cancelled' | 'expired' | 'pending'
   >('all');
+  const [safepayMethodFilter, setSafepayMethodFilter] = useState<
+    'all' | SafepayPaymentMethodId
+  >('all');
   const [confirmSafepayClearScope, setConfirmSafepayClearScope] =
     useState<SafepayClearScope | null>(null);
   const [safepayPaidTimeframe, setSafepayPaidTimeframe] =
@@ -422,6 +425,12 @@ export function AdminDashboard({
   useEffect(() => {
     if (tab !== 'safepay') return;
     void loadSafepayDashboardData();
+    const intervalId = window.setInterval(() => {
+      void fetchSafepayTransactions()
+        .then((txs) => setSafepayTxs(txs))
+        .catch(() => {});
+    }, 15000);
+    return () => window.clearInterval(intervalId);
   }, [tab]);
 
   useEffect(() => {
@@ -1426,9 +1435,15 @@ export function AdminDashboard({
       });
       setLatestGeneratedSafepayOrder(order);
       setSafepayTxs((prev) => [order, ...prev.filter((o) => o.orderId !== order.orderId)]);
+      if (safepayStatusFilter !== 'all' && safepayStatusFilter !== 'pending') {
+        setSafepayStatusFilter('all');
+      }
+      if (safepayMethodFilter !== 'all' && safepayMethodFilter !== safepayTestMethod) {
+        setSafepayMethodFilter('all');
+      }
       setSafepayNotice({
         kind: 'success',
-        text: `Generated Safepay Sandbox ${safepayTestMethod.toUpperCase()} link for PKR ${amountNum.toLocaleString('en-PK')} (${order.orderId}).`,
+        text: `Generated Safepay Sandbox ${safepayTestMethod.toUpperCase()} test session for PKR ${amountNum.toLocaleString('en-PK')} (${order.orderId}).`,
       });
     } catch (err) {
       setSafepayNotice({
@@ -3616,7 +3631,7 @@ export function AdminDashboard({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Optional Manual Draw Schedule (Leave empty for auto next-day on sellout)
+                    Optional Manual Draw Schedule (Leave empty for auto 1-week schedule on sellout)
                   </label>
                   <input
                     type="datetime-local"
@@ -4522,7 +4537,7 @@ export function AdminDashboard({
                   Checkout &amp; Wallet Recharge Payment Options
                 </div>
                 <div className="text-xs text-zinc-600 mt-0.5">
-                  Enable or disable individual payment methods shown to customers in QismatDraw Checkout and Wallet Recharge. Changes apply immediately.
+                  Enable or disable individual payment methods shown to customers in QismatDraw Checkout and Wallet Recharge (Admin always sees all methods). Changes apply immediately.
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -5114,7 +5129,7 @@ export function AdminDashboard({
                       androidLatestVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
                     })
                   }
-                  placeholder="e.g. 1.0.5"
+                  placeholder="e.g. 1.0.6"
                   className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
                 />
               </div>
@@ -5888,15 +5903,28 @@ export function AdminDashboard({
                           </div>
                           <div className="text-[11px] text-zinc-600 mt-1">
                             {cap.enabled
-                              ? cap.checkoutFlow === 'hosted_v1'
-                                ? `Intent: ${cap.intent} (Hosted Wallet Checkout)`
-                                : `Intent: ${cap.intent} (Secure Checkout)`
+                              ? cap.apiEngine === 'legacy_v1' || cap.checkoutFlow === 'hosted_v1'
+                                ? `${cap.intent} · Legacy Payments 1.0 (v1/v2)`
+                                : `${cap.intent} · Payments 2.0 (v3)`
                               : cap.activationRequirement || cap.reason}
                           </div>
                         </div>
                       );
                     })}
                   </div>
+                  {safepayConfig.environment === 'sandbox' && (
+                    <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-950 leading-relaxed">
+                      <span className="font-bold">Safepay Sandbox Dashboard Note:</span>{' '}
+                      <strong>Card</strong> &amp; <strong>Google Pay</strong> run on{' '}
+                      <strong>Payments 2.0 (v3)</strong> and settle immediately into your Safepay
+                      Sandbox <em>Payments 2.0</em> history and balance.{' '}
+                      <strong>JazzCash</strong> &amp; <strong>Easypaisa</strong> use Safepay&apos;s{' '}
+                      <strong>Legacy Payments 1.0 (v1/v2 PayFast)</strong> rail—so they never
+                      appear under <em>Payments 2.0</em>, and when PayFast&apos;s Sandbox switch
+                      declines capture (e.g. code <code>002</code> / <code>999</code>), PKR 0 is
+                      settled and QismatDraw marks the attempt as <strong>Failed</strong>.
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -5937,73 +5965,79 @@ export function AdminDashboard({
             )}
 
             {/* Custom PKR Sandbox Test Link Generator */}
-            <form
-              onSubmit={handleGenerateSafepayTestLink}
-              className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-zinc-900">
-                    Generate Safepay Sandbox Payment Link (Custom PKR Amount)
-                  </h2>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    Calls your backend API to create an official Safepay Sandbox order + passport token for any custom PKR amount (repeated tests allowed).
-                  </p>
+            <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+              <form onSubmit={handleGenerateSafepayTestLink} className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-zinc-900">
+                      Generate Safepay Sandbox Payment Link (Custom PKR Amount)
+                    </h2>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Calls your backend API to create an official Safepay Sandbox order + passport token for any custom PKR amount (repeated tests allowed).
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-                <div className="sm:w-52">
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Payment Method
-                  </label>
-                  <select
-                    value={safepayTestMethod}
-                    onChange={(e) =>
-                      setSafepayTestMethod(e.target.value as SafepayPaymentMethodId)
-                    }
-                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                  <div className="sm:w-52">
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                      Payment Method
+                    </label>
+                    <select
+                      value={safepayTestMethod}
+                      onChange={(e) =>
+                        setSafepayTestMethod(e.target.value as SafepayPaymentMethodId)
+                      }
+                      className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                    >
+                      {(
+                        ['card', 'google_pay', 'jazzcash', 'easypaisa', 'raast'] as SafepayPaymentMethodId[]
+                      ).map((id) => {
+                        const cap = safepayConfig?.paymentMethods?.[id];
+                        const merchantDisabled = Boolean(cap && !cap.enabled);
+                        const hiddenForUsers =
+                          (id === 'card' && gwForm.showCard === false) ||
+                          (id === 'google_pay' && gwForm.showGooglePay === false) ||
+                          (id === 'jazzcash' && gwForm.showJazzcash === false) ||
+                          (id === 'easypaisa' && gwForm.showEasypaisa === false) ||
+                          (id === 'raast' && gwForm.showRaast === false);
+                        return (
+                          <option key={id} value={id}>
+                            {cap?.label || id.toUpperCase()}
+                            {hiddenForUsers ? ' (Off for Users)' : ''}
+                            {merchantDisabled ? ' (Merchant Inactive)' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div className="sm:w-52">
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                      Custom Test Amount (PKR)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.01"
+                      required
+                      placeholder="Any PKR amount"
+                      value={safepayTestAmount}
+                      onChange={(e) => setSafepayTestAmount(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyId === 'safepay_test_link' || (safepayConfig ? !safepayConfig.configured : false)}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-lg cursor-pointer"
                   >
-                    {(
-                      ['card', 'google_pay', 'jazzcash', 'easypaisa', 'raast'] as SafepayPaymentMethodId[]
-                    ).map((id) => {
-                      const cap = safepayConfig?.paymentMethods?.[id];
-                      const disabled = Boolean(cap && !cap.enabled);
-                      return (
-                        <option key={id} value={id} disabled={disabled}>
-                          {cap?.label || id.toUpperCase()}
-                          {disabled ? ' (Unavailable)' : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    <Link2 className="w-3.5 h-3.5" />
+                    {busyId === 'safepay_test_link'
+                      ? 'Generating Link...'
+                      : `Pay Now · Generate PKR ${Number(safepayTestAmount) > 0 ? Number(safepayTestAmount).toLocaleString('en-PK') : 'Custom'} Link`}
+                  </button>
                 </div>
-                <div className="sm:w-52">
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    Custom Test Amount (PKR)
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.01"
-                    required
-                    placeholder="Any PKR amount"
-                    value={safepayTestAmount}
-                    onChange={(e) => setSafepayTestAmount(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={busyId === 'safepay_test_link' || (safepayConfig ? !safepayConfig.configured : false)}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-lg cursor-pointer"
-                >
-                  <Link2 className="w-3.5 h-3.5" />
-                  {busyId === 'safepay_test_link'
-                    ? 'Generating Link...'
-                    : `Pay Now · Generate PKR ${Number(safepayTestAmount) > 0 ? Number(safepayTestAmount).toLocaleString('en-PK') : 'Custom'} Link`}
-                </button>
-              </div>
+              </form>
 
               {latestGeneratedSafepayOrder && (
                 <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-3 text-xs">
@@ -6051,11 +6085,20 @@ export function AdminDashboard({
                       <SafepayMobileWalletPanel
                         key={latestGeneratedSafepayOrder.orderId}
                         order={latestGeneratedSafepayOrder}
-                        defaultPhone={admin.phone || '03021111111'}
+                        defaultPhone={
+                          admin.phone ||
+                          (latestGeneratedSafepayOrder.paymentMethod === 'easypaisa'
+                            ? '03451111111'
+                            : '03021111111')
+                        }
+                        onOrderUpdated={(updatedOrder) => {
+                          setLatestGeneratedSafepayOrder(updatedOrder);
+                          setSafepayTxs((prev) => [
+                            updatedOrder,
+                            ...prev.filter((o) => o.orderId !== updatedOrder.orderId),
+                          ]);
+                        }}
                         onPaymentCaptured={() => {
-                          setLatestGeneratedSafepayOrder((prev) =>
-                            prev ? { ...prev, status: 'paid' } : prev
-                          );
                           void loadSafepayDashboardData(false);
                         }}
                       />
@@ -6067,7 +6110,7 @@ export function AdminDashboard({
                   )}
                 </div>
               )}
-            </form>
+            </div>
 
             {/* Generated Payment Links & Automatic Transaction Status Table */}
             {(() => {
@@ -6083,7 +6126,48 @@ export function AdminDashboard({
               const sfPaidMatchingTimeframeCount = safepayTxs.filter(
                 (tx) => tx.status === 'paid' && matchesSafepayTimeframe(tx, safepayPaidTimeframe)
               ).length;
+              const sfMethodCounts: Record<SafepayPaymentMethodId, number> = {
+                jazzcash: safepayTxs.filter((tx) => tx.paymentMethod === 'jazzcash').length,
+                easypaisa: safepayTxs.filter((tx) => tx.paymentMethod === 'easypaisa').length,
+                card: safepayTxs.filter((tx) => !tx.paymentMethod || tx.paymentMethod === 'card').length,
+                google_pay: safepayTxs.filter((tx) => tx.paymentMethod === 'google_pay').length,
+                raast: safepayTxs.filter((tx) => tx.paymentMethod === 'raast').length,
+              };
+              const getSafepayMethodBadge = (method?: SafepayPaymentMethodId) => {
+                if (method === 'jazzcash') {
+                  return {
+                    label: 'JazzCash',
+                    cls: 'bg-rose-50 border-rose-200 text-rose-800',
+                  };
+                }
+                if (method === 'easypaisa') {
+                  return {
+                    label: 'Easypaisa',
+                    cls: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+                  };
+                }
+                if (method === 'google_pay') {
+                  return {
+                    label: 'Google Pay',
+                    cls: 'bg-sky-50 border-sky-200 text-sky-800',
+                  };
+                }
+                if (method === 'raast') {
+                  return {
+                    label: 'Raast',
+                    cls: 'bg-violet-50 border-violet-200 text-violet-800',
+                  };
+                }
+                return {
+                  label: 'Card',
+                  cls: 'bg-zinc-100 border-zinc-200 text-zinc-700',
+                };
+              };
               const filteredSafepayTxs = safepayTxs.filter((tx) => {
+                const normalizedMethod: SafepayPaymentMethodId = tx.paymentMethod || 'card';
+                if (safepayMethodFilter !== 'all' && normalizedMethod !== safepayMethodFilter) {
+                  return false;
+                }
                 if (safepayStatusFilter === 'paid') return tx.status === 'paid';
                 if (safepayStatusFilter === 'failed') return tx.status === 'failed';
                 if (safepayStatusFilter === 'cancelled') return tx.status === 'cancelled';
@@ -6200,6 +6284,34 @@ export function AdminDashboard({
                     ))}
                   </div>
 
+                  {/* Payment Method Filter Bar */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-zinc-500 mr-1">Method:</span>
+                    {(
+                      [
+                        { id: 'all', label: `All Methods (${safepayTxs.length})` },
+                        { id: 'jazzcash', label: `JazzCash (${sfMethodCounts.jazzcash})` },
+                        { id: 'easypaisa', label: `Easypaisa (${sfMethodCounts.easypaisa})` },
+                        { id: 'card', label: `Card (${sfMethodCounts.card})` },
+                        { id: 'google_pay', label: `Google Pay (${sfMethodCounts.google_pay})` },
+                        { id: 'raast', label: `Raast (${sfMethodCounts.raast})` },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSafepayMethodFilter(m.id)}
+                        className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                          safepayMethodFilter === m.id
+                            ? 'bg-zinc-900 text-white border-zinc-900'
+                            : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
                   {confirmSafepayClearScope && (
                     <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
                       <span>
@@ -6238,14 +6350,30 @@ export function AdminDashboard({
                 </div>
 
                 {filteredSafepayTxs.length === 0 ? (
-                  <div className="p-10 text-center text-sm text-zinc-500">
-                    {safepayTxs.length === 0
-                      ? 'No Safepay Sandbox transactions generated yet. Use the generator above to test with any custom PKR amount, or pay via online checkout.'
-                      : `No Safepay Sandbox transactions match the "${safepayStatusFilter}" filter.`}
+                  <div className="p-10 text-center text-sm text-zinc-500 space-y-2">
+                    <div>
+                      {safepayTxs.length === 0
+                        ? 'No Safepay Sandbox transactions generated yet. Use the generator above to test JazzCash, Easypaisa, or Card with any custom PKR amount, or pay via online checkout.'
+                        : `No Safepay Sandbox transactions match the current filter (${safepayStatusFilter}${safepayMethodFilter !== 'all' ? ` · ${safepayMethodFilter}` : ''}).`}
+                    </div>
+                    {safepayTxs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSafepayStatusFilter('all');
+                          setSafepayMethodFilter('all');
+                        }}
+                        className="text-xs font-bold text-[#312ECB] hover:underline cursor-pointer"
+                      >
+                        Show all {safepayTxs.length} Safepay record(s)
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="divide-y divide-zinc-200">
-                    {filteredSafepayTxs.map((tx) => (
+                    {filteredSafepayTxs.map((tx) => {
+                      const methodBadge = getSafepayMethodBadge(tx.paymentMethod);
+                      return (
                       <div key={tx.orderId} className="p-5 sm:p-6 space-y-3">
                         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                           <div className="space-y-1 min-w-0 flex-1">
@@ -6269,6 +6397,14 @@ export function AdminDashboard({
                                 }`}
                               >
                                 {tx.status.toUpperCase()}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-bold text-[10px] border ${methodBadge.cls}`}
+                              >
+                                {methodBadge.label}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full font-semibold text-[10px] bg-zinc-50 border border-zinc-200 text-zinc-600">
+                                {tx.purpose === 'wallet_topup' ? 'Wallet Recharge' : 'Ticket Order'}
                               </span>
                               {tx.refundStatus && tx.refundStatus !== 'none' && (
                                 <span
@@ -6300,6 +6436,9 @@ export function AdminDashboard({
 
                             <div className="text-xs text-zinc-600 flex flex-wrap gap-x-3 gap-y-1">
                               <span>Customer: {tx.userName || 'Participant'}</span>
+                              {tx.userPhone && (
+                                <span className="font-mono-tabular">Phone: {tx.userPhone}</span>
+                              )}
                               <span className="font-mono-tabular">Tracker: {tx.tracker}</span>
                               {tx.ticketNumbers.length > 0 && (
                                 <span className="font-mono-tabular">
@@ -6421,7 +6560,8 @@ export function AdminDashboard({
                           {tx.checkoutUrl}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

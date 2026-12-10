@@ -8,10 +8,12 @@ import {
   initMobileSessionAndApiBridge,
   isRunningInsideNativeWrapper,
 } from './lib/mobileSessionBridge.ts';
+import { cleanupOutdatedAppStorage } from './lib/mobileAppConfig.ts';
 import './index.css';
 
 try {
   initMobileSessionAndApiBridge();
+  void cleanupOutdatedAppStorage();
 } catch (err) {
   console.error('Mobile bridge init error:', err);
 }

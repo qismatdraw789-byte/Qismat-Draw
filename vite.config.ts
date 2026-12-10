@@ -66,6 +66,7 @@ export default defineConfig(async ({ command }) => {
         workbox: {
           importScripts: ['/push-sw-handler.js'],
           globPatterns: ['**/*.{js,css,ico,png,jpg,svg,woff,woff2}'],
+          globIgnores: ['assets/aistudio/Screenshot_*', 'downloads/**'],
           navigateFallback: null,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
@@ -148,6 +149,15 @@ export default defineConfig(async ({ command }) => {
           if (fs.existsSync(distDownloads)) {
             fs.rmSync(distDownloads, {recursive: true, force: true});
           }
+          // Prune unreferenced AI Studio chat screenshots from dist/ so PWA and APK stay lean.
+          const distAistudio = path.resolve(distDir, 'assets', 'aistudio');
+          if (fs.existsSync(distAistudio)) {
+            for (const entry of fs.readdirSync(distAistudio)) {
+              if (/^Screenshot_/i.test(entry)) {
+                fs.rmSync(path.join(distAistudio, entry), {force: true});
+              }
+            }
+          }
         },
       },
     ],
@@ -155,7 +165,7 @@ export default defineConfig(async ({ command }) => {
       entries: ['index.html'],
     },
     build: {
-      target: ['es2020', 'chrome80', 'safari13.1'],
+      target: ['es2020', 'chrome80', 'safari14'],
     },
     resolve: {
       alias: {

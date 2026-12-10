@@ -16,6 +16,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Ticket as TicketIcon,
   Trash2,
   Trophy,
@@ -52,6 +53,7 @@ import {
   HISTORY_AUTO_CLEAR_DAYS,
   isBootstrappedAdminEmail,
   markNotificationRead,
+  savePaymentSettings,
   submitWalletTopupRequest,
   updateDrawClaimStatus,
   updateUserProfile,
@@ -254,7 +256,20 @@ export function UserDashboard({
 
   // Wallet Top-Up State
   const [topupAmountPkr, setTopupAmountPkr] = useState('1000');
-  const [topupMethod, setTopupMethod] = useState<WalletTopupUiMethod>('card');
+  const [manageWalletMethodsOpen, setManageWalletMethodsOpen] = useState(false);
+  const [togglingWalletMethodKey, setTogglingWalletMethodKey] = useState('');
+  const [topupMethod, setTopupMethod] = useState<WalletTopupUiMethod>(() => {
+    if (isAdmin) return 'card';
+    if (paymentSettings.showCard !== false) return 'card';
+    if (paymentSettings.showGooglePay !== false && paymentSettings.showSafepay !== false) {
+      return 'google_pay';
+    }
+    if (paymentSettings.showJazzcash !== false) return 'jazzcash';
+    if (paymentSettings.showEasypaisa !== false) return 'easypaisa';
+    if (paymentSettings.showRaast !== false) return 'raast';
+    if (paymentSettings.showBankTransfer !== false) return 'bank_transfer';
+    return 'card';
+  });
   const [manualTopupFallback, setManualTopupFallback] = useState(false);
   const [topupCountry, setTopupCountry] = useState('Pakistan');
   const [topupCustomCountry, setTopupCustomCountry] = useState('');
@@ -333,11 +348,14 @@ export function UserDashboard({
   });
 
   const handleOpenAppUpdate = async () => {
-    await triggerAutomaticAppUpdate({
+    const res = await triggerAutomaticAppUpdate({
       updateInfo: appUpdateInfo,
       isNative: isRunningInsideNativeWrapper(),
       openExternalUrl: openExternalUrlInBrowser,
     });
+    if (!res.started && res.mode !== 'native_permission_needed' && res.fallbackUrl) {
+      await openExternalUrlInBrowser(res.fallbackUrl);
+    }
   };
 
   const handleEnablePushAlerts = async () => {
@@ -547,6 +565,7 @@ export function UserDashboard({
   };
 
   const visibleTopupMethods = topupMethodsAll.filter((m) => {
+    if (isAdmin) return true;
     if (!isAdminTopupOptionEnabled(m.id)) return false;
     switch (m.id) {
       case 'card':
@@ -568,6 +587,38 @@ export function UserDashboard({
         return true;
     }
   });
+
+  const handleAdminToggleWalletMethod = async (
+    key:
+      | 'showCard'
+      | 'showGooglePay'
+      | 'showJazzcash'
+      | 'showEasypaisa'
+      | 'showRaast'
+      | 'showBankTransfer'
+  ) => {
+    if (!isAdmin) return;
+    setTogglingWalletMethodKey(key);
+    setTopupNotice(null);
+    try {
+      const nextValue = paymentSettings[key] === false;
+      await savePaymentSettings(
+        {
+          ...paymentSettings,
+          [key]: nextValue,
+        },
+        user.uid,
+        user.email
+      );
+    } catch (err) {
+      setTopupNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update payment option.',
+      });
+    } finally {
+      setTogglingWalletMethodKey('');
+    }
+  };
 
   const unavailableWalletSafepayMethods =
     walletSafepayConfig?.configured && walletSafepayConfig.paymentMethods
@@ -607,6 +658,7 @@ export function UserDashboard({
       setTopupMethod(visibleTopupMethods[0].id);
     }
   }, [
+    isAdmin,
     topupMethod,
     walletSafepayConfig,
     walletSafepayUnreachable,
@@ -931,6 +983,16 @@ export function UserDashboard({
           res.status === 'cancelled' ||
           res.status === 'expired'
         ) {
+          if (
+            (order.checkoutFlow === 'direct_wallet' ||
+              order.paymentMethod === 'easypaisa' ||
+              order.paymentMethod === 'jazzcash') &&
+            res.status === 'failed' &&
+            res.order?.safepayState === 'CAPTURE_FAILED'
+          ) {
+            // Keep mobile wallet panel open so user can review decline message and retry with a fresh authorization
+            return 'pending';
+          }
           settled = true;
           clearPendingStorage();
 
@@ -1567,6 +1629,7 @@ export function UserDashboard({
         idempotencyKey,
       });
 
+      setWalletSafepayUnreachable(false);
       walletFullScreenRef.current = false;
       setWalletIframeLoaded(false);
       setWalletIframeSettling(false);
@@ -1796,13 +1859,10 @@ export function UserDashboard({
       return;
     }
 
-    if (
-      isNativeTopupInAppMobileWallet &&
-      (topupMethod === 'jazzcash' || topupMethod === 'easypaisa')
-    ) {
-      openInAppDirectTopupMobileWallet(amountNum, topupMethod);
-      return;
-    }
+    const spMethodId = toSafepayTopupMethodId(topupMethod);
+    const walletSafepayDefinitivelyDisabled =
+      walletSafepayConfig !== null &&
+      (!walletSafepayConfig.configured || !isTopupMethodEnabledOnSafepay(topupMethod));
 
     if (
       isNativeTopupSafepayWalletHandoff &&
@@ -1819,8 +1879,16 @@ export function UserDashboard({
       return;
     }
 
-    const spMethodId = toSafepayTopupMethodId(topupMethod);
-    if (isTopupUsingSafepay && spMethodId) {
+    // Always try the live Safepay session first for JazzCash/Easypaisa when Safepay is enabled
+    // so payments are recorded in Safepay History (only falling back offline if the API itself fails).
+    const shouldAttemptSafepayTopup =
+      paymentSettings.showSafepay !== false &&
+      !manualTopupFallback &&
+      spMethodId !== null &&
+      !walletSafepayDefinitivelyDisabled &&
+      (isTopupUsingSafepay || topupMethod === 'jazzcash' || topupMethod === 'easypaisa');
+
+    if (shouldAttemptSafepayTopup) {
       await startTopupSafepayOrder(amountNum, topupMethod);
       return;
     }
@@ -2130,39 +2198,113 @@ export function UserDashboard({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                  Select Payment Method
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-zinc-700">
+                    Select Payment Method
+                  </label>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setManageWalletMethodsOpen((prev) => !prev)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
+                        manageWalletMethodsOpen
+                          ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>{manageWalletMethodsOpen ? 'Done' : 'Enable / Disable'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {isAdmin && manageWalletMethodsOpen && (
+                  <div className="mb-2.5 p-2.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
+                    <div className="text-[11px] font-bold text-zinc-700">
+                      Select payment options shown to users (Admin always sees all options):
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { key: 'showCard', label: 'Card Payment' },
+                          { key: 'showGooglePay', label: 'Google Pay' },
+                          { key: 'showJazzcash', label: 'JazzCash' },
+                          { key: 'showEasypaisa', label: 'Easypaisa' },
+                          { key: 'showRaast', label: 'Raast' },
+                          { key: 'showBankTransfer', label: 'Bank Transfer' },
+                        ] as const
+                      ).map((opt) => {
+                        const enabled = paymentSettings[opt.key] !== false;
+                        const busy = togglingWalletMethodKey === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleAdminToggleWalletMethod(opt.key)}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
+                              enabled
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                                : 'bg-white border-zinc-200 text-zinc-500 hover:bg-zinc-100'
+                            }`}
+                          >
+                            <span className="truncate">{opt.label}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                enabled ? 'bg-emerald-600 text-white' : 'bg-zinc-200 text-zinc-600'
+                              }`}
+                            >
+                              {busy ? '...' : enabled ? 'On' : 'Off'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {visibleTopupMethods.length === 0 ? (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
                     All external top-up receiving accounts are currently unavailable.
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {visibleTopupMethods.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          setTopupMethod(m.id);
-                          setManualTopupFallback(false);
-                          setTopupNotice(null);
-                        }}
-                        className={`p-2.5 text-left rounded-xl border transition-colors cursor-pointer ${
-                          topupMethod === m.id
-                            ? 'border-[#312ECB] bg-indigo-50/70 text-zinc-900'
-                            : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300'
-                        }`}
-                      >
-                        <div className="text-xs font-bold text-zinc-900 leading-tight">{m.label}</div>
-                        <div className="text-[10px] text-zinc-500 mt-0.5">{m.subtitle}</div>
-                      </button>
-                    ))}
+                    {visibleTopupMethods.map((m) => {
+                      const hiddenFromUsers = isAdmin && !isAdminTopupOptionEnabled(m.id);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setTopupMethod(m.id);
+                            setManualTopupFallback(false);
+                            setTopupNotice(null);
+                          }}
+                          className={`p-2.5 text-left rounded-xl border transition-colors cursor-pointer ${
+                            topupMethod === m.id
+                              ? 'border-[#312ECB] bg-indigo-50/70 text-zinc-900'
+                              : hiddenFromUsers
+                                ? 'border-dashed border-zinc-300 bg-zinc-50/80 text-zinc-600 hover:border-zinc-400'
+                                : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-1">
+                            <div className="text-xs font-bold text-zinc-900 leading-tight">{m.label}</div>
+                            {hiddenFromUsers && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-[9px] font-bold text-amber-800 whitespace-nowrap shrink-0">
+                                Off for Users
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-zinc-500 mt-0.5">{m.subtitle}</div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
-                {unavailableWalletSafepayMethods.length > 0 && (
+                {isAdmin && unavailableWalletSafepayMethods.length > 0 && (
                   <div className="mt-2 p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-600">
-                    Currently unavailable:{' '}
+                    Unavailable on merchant account:{' '}
                     <strong className="text-zinc-800">
                       {unavailableWalletSafepayMethods.map((m) => m.label).join(', ')}
                     </strong>
@@ -2343,6 +2485,13 @@ export function UserDashboard({
                       placeholder="CVC"
                       className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-zinc-300 rounded-lg"
                     />
+                  </div>
+                </div>
+              ) : visibleTopupMethods.length > 0 && topupMethod === 'google_pay' ? (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed space-y-1.5">
+                  <div className="font-bold">Google Pay requires Safepay Gateway</div>
+                  <div>
+                    Google Pay online checkout is currently inactive or disabled on your Safepay merchant settings. Enable Safepay Gateway or select another payment method.
                   </div>
                 </div>
               ) : visibleTopupMethods.length > 0 ? (
@@ -2880,7 +3029,7 @@ export function UserDashboard({
                     </div>
                   ) : (
                     <p className="text-xs text-zinc-600">
-                      Draw will automatically schedule for the next calendar day as soon as all {prize.totalTickets} tickets are sold.
+                      Draw will automatically schedule for 1 week (7 days) later as soon as all {prize.totalTickets} tickets are sold.
                     </p>
                   )}
                 </div>
@@ -3658,6 +3807,7 @@ export function UserDashboard({
                 {isDirectWalletRecharge ? (
                   !walletIframeSettling && (
                     <SafepayMobileWalletPanel
+                      key={walletSafepaySession.order.orderId}
                       order={walletSafepaySession.order}
                       defaultPhone={user.phone || ''}
                       directMobileFallback={
@@ -3693,6 +3843,23 @@ export function UserDashboard({
                             }
                           : undefined
                       }
+                      onOrderUpdated={(updatedOrder) => {
+                        if (
+                          activeTopupMetaRef.current &&
+                          walletSessionRef.current?.order.orderId === updatedOrder.orderId
+                        ) {
+                          activeTopupMetaRef.current = {
+                            ...activeTopupMetaRef.current,
+                            tracker: updatedOrder.tracker,
+                          };
+                        }
+                        setWalletSafepaySession((prev) => {
+                          if (!prev || prev.order.orderId !== updatedOrder.orderId) return prev;
+                          const next = { ...prev, order: updatedOrder };
+                          walletSessionRef.current = next;
+                          return next;
+                        });
+                      }}
                       onPaymentCaptured={() => {
                         setWalletIframeSettling(true);
                         void walletPollRef.current?.('success', true);

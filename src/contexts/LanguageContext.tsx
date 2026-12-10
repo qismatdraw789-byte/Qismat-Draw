@@ -40,7 +40,7 @@ const TRANSLATIONS = {
     'home.activeCampaigns': 'Active Campaigns',
     'home.ticketsStartingFrom': 'Tickets starting from',
     'home.drawAutoAnnounced':
-      'When all tickets for a campaign finish, the draw is automatically announced for the next calendar day.',
+      'When all tickets for a campaign finish, the draw is automatically announced for 1 week later (next week).',
     'home.catalogSlow':
       'Campaign feed is taking longer than expected to load on this connection.',
     'home.retryConnection': 'Retry Connection',
@@ -72,11 +72,11 @@ const TRANSLATIONS = {
     'prize.winnerName': 'Winner Name',
     'prize.ticketNo': 'Ticket No.',
     'prize.viewResult': 'WINNER ANNOUNCED · VIEW RESULT',
-    'prize.viewNextDayDraw': 'ALL TICKETS SOLD · VIEW NEXT-DAY DRAW',
+    'prize.viewNextDayDraw': 'ALL TICKETS SOLD · VIEW NEXT-WEEK DRAW',
     'prize.announced': 'Announced',
     'prize.drawCompleted': 'Draw Completed',
     'prize.drawDate': 'Draw Date',
-    'prize.nextCalendarDay': 'Next Calendar Day on 100% Sellout',
+    'prize.nextCalendarDay': '1 Week After 100% Sellout',
     'prize.campaignId': 'Campaign ID',
 
     // About Modal
@@ -223,7 +223,7 @@ const TRANSLATIONS = {
     'home.activeCampaigns': 'جاری مہمات',
     'home.ticketsStartingFrom': 'ٹکٹس کی شروعات',
     'home.drawAutoAnnounced':
-      'جب کسی مہم کے تمام ٹکٹس فروخت ہو جائیں تو قرعہ اندازی خودکار طور پر اگلے دن مقرر ہو جاتی ہے۔',
+      'جب کسی مہم کے تمام ٹکٹس فروخت ہو جائیں تو قرعہ اندازی خودکار طور پر 1 ہفتے بعد (اگلے ہفتے) مقرر ہو جاتی ہے۔',
     'home.catalogSlow':
       'اس کنکشن پر مہمات لوڈ ہونے میں معمول سے زیادہ وقت لگ رہا ہے۔',
     'home.retryConnection': 'دوبارہ کوشش کریں',
@@ -255,11 +255,11 @@ const TRANSLATIONS = {
     'prize.winnerName': 'فاتح کا نام',
     'prize.ticketNo': 'ٹکٹ نمبر',
     'prize.viewResult': 'فاتح کا اعلان · نتیجہ دیکھیں',
-    'prize.viewNextDayDraw': 'تمام ٹکٹس فروخت · قرعہ اندازی دیکھیں',
+    'prize.viewNextDayDraw': 'تمام ٹکٹس فروخت · اگلے ہفتے کی قرعہ اندازی دیکھیں',
     'prize.announced': 'اعلان',
     'prize.drawCompleted': 'قرعہ اندازی مکمل',
     'prize.drawDate': 'قرعہ اندازی کی تاریخ',
-    'prize.nextCalendarDay': '100% فروخت پر اگلے دن',
+    'prize.nextCalendarDay': '100% فروخت کے 1 ہفتے بعد',
     'prize.campaignId': 'مہم آئی ڈی',
 
     // About Modal

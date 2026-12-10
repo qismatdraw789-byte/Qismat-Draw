@@ -4,7 +4,6 @@ import { useLanguage } from '../contexts/LanguageContext';
 import type { UserProfile } from '../types/draw';
 import { INSTALLED_MOBILE_APP_VERSION } from '../lib/mobileAppConfig';
 import { BrandLogo } from './BrandLogo';
-import { FooterWebShare } from './FooterWebShare';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type AppView =
@@ -31,7 +30,6 @@ interface TopNavProps {
   onOpenAbout?: () => void;
   hasAppUpdate?: boolean;
   latestAppVersion?: string;
-  publicShareOrigin?: string;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onSignOut: () => void;
 }
@@ -49,7 +47,6 @@ export function TopNav({
   onOpenAbout,
   hasAppUpdate = false,
   latestAppVersion,
-  publicShareOrigin = '',
   onOpenAuth,
   onSignOut,
 }: TopNavProps) {
@@ -263,12 +260,6 @@ export function TopNav({
       {/* Mobile Hamburger Drawer */}
       {mobileMenuOpen && (
         <div className="md:hidden border-t border-zinc-200 bg-white px-4 py-4 space-y-2 max-h-[calc(100vh-4rem)] overflow-y-auto">
-          <div className="px-1 pb-2 space-y-2.5">
-            <div className="px-2">
-              <BrandLogo size="sm" showWordmark />
-            </div>
-            <FooterWebShare publicShareOrigin={publicShareOrigin} compact />
-          </div>
           {navItems.map((item) => (
             <button
               key={item.id}

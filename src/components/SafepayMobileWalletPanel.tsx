@@ -34,6 +34,7 @@ interface SafepayMobileWalletPanelProps {
   order: SafepayOrderRecord;
   defaultPhone?: string;
   onPaymentCaptured: () => void;
+  onOrderUpdated?: (updatedOrder: SafepayOrderRecord) => void;
   directMobileFallback?: DirectMobileWalletFallbackConfig;
 }
 
@@ -50,6 +51,7 @@ export function SafepayMobileWalletPanel({
   order,
   defaultPhone = '',
   onPaymentCaptured,
+  onOrderUpdated,
   directMobileFallback,
 }: SafepayMobileWalletPanelProps) {
   const isDirectMobileMode = Boolean(directMobileFallback);
@@ -58,7 +60,9 @@ export function SafepayMobileWalletPanel({
   const isSandbox = !isDirectMobileMode && order.environment === 'sandbox';
 
   const initialNeedsCnic =
-    !isEasypaisa || String(order.safepayIntent || '').toUpperCase() === 'PAYFAST';
+    !isEasypaisa ||
+    (!isDirectMobileMode && order.environment === 'sandbox') ||
+    String(order.safepayIntent || '').toUpperCase() === 'PAYFAST';
 
   const [phone, setPhone] = useState(
     () => extractPakistaniMobile(defaultPhone) || extractPakistaniMobile(order.userPhone) || ''
@@ -82,11 +86,23 @@ export function SafepayMobileWalletPanel({
   const [busy, setBusy] = useState(false);
   const busyLockRef = useRef(false);
 
-  // Reset panel cleanly whenever a brand-new Safepay order is loaded (e.g. switching Easypaisa <-> JazzCash in Admin testing)
+  const lastOrderResetKeyRef = useRef(
+    `${order.orderId}:${order.paymentMethod || ''}:${isDirectMobileMode ? 'direct' : 'gateway'}`
+  );
+
+  // Reset form ONLY when a genuinely new order/method/mode is loaded — never wipe CNIC, step, or error
+  // when the SAME order receives an in-place status/phone/intent update after Authorize or Capture.
   useEffect(() => {
+    const resetKey = `${order.orderId}:${order.paymentMethod || ''}:${isDirectMobileMode ? 'direct' : 'gateway'}`;
+    if (lastOrderResetKeyRef.current === resetKey) {
+      return;
+    }
+    lastOrderResetKeyRef.current = resetKey;
     const nextIsEasypaisa = order.paymentMethod === 'easypaisa';
     const nextNeedsCnic =
-      !nextIsEasypaisa || String(order.safepayIntent || '').toUpperCase() === 'PAYFAST';
+      !nextIsEasypaisa ||
+      (!isDirectMobileMode && order.environment === 'sandbox') ||
+      String(order.safepayIntent || '').toUpperCase() === 'PAYFAST';
     setPhone(
       extractPakistaniMobile(defaultPhone) || extractPakistaniMobile(order.userPhone) || ''
     );
@@ -106,7 +122,20 @@ export function SafepayMobileWalletPanel({
     setWasDeclined(false);
     busyLockRef.current = false;
     setBusy(false);
-  }, [order.orderId, order.tracker, order.checkoutUrl, order.paymentMethod, order.safepayIntent, order.status, order.userPhone, defaultPhone]);
+  }, [order.orderId, order.paymentMethod, order.environment, order.safepayIntent, order.tracker, order.checkoutUrl, order.status, order.userPhone, defaultPhone, isDirectMobileMode]);
+
+  // Keep tracker, checkout URL, and terminal 'paid' state synced on the same order without clearing inputs
+  useEffect(() => {
+    if (order.tracker && order.tracker !== activeTracker) {
+      setActiveTracker(order.tracker);
+    }
+    if (order.checkoutUrl && order.checkoutUrl !== activeCheckoutUrl) {
+      setActiveCheckoutUrl(order.checkoutUrl);
+    }
+    if (order.status === 'paid' && step !== 'paid') {
+      setStep('paid');
+    }
+  }, [order.tracker, order.checkoutUrl, order.status, activeTracker, activeCheckoutUrl, step]);
 
   const copyEscrowAccount = async (val: string) => {
     if (!val) return;
@@ -138,6 +167,7 @@ export function SafepayMobileWalletPanel({
 
   const handleAuthorize = async (e: React.FormEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     if (busyLockRef.current) return;
     const normalizedPhone = extractPakistaniMobile(phone);
     if (!normalizedPhone) {
@@ -175,6 +205,9 @@ export function SafepayMobileWalletPanel({
         ...(needsCnic ? { cnic: cleanCnic } : {}),
       });
 
+      if (res.order) {
+        onOrderUpdated?.(res.order);
+      }
       if (res.order?.tracker) {
         setActiveTracker(res.order.tracker);
       }
@@ -195,7 +228,7 @@ export function SafepayMobileWalletPanel({
         res.message ||
           `Payment request sent to your ${methodName} account. Confirm below to complete.`
       );
-      if (res.requiresOtp) {
+      if (res.requiresOtp && isSandbox) {
         setOtp('999999');
       }
       setStep('confirm');
@@ -203,6 +236,9 @@ export function SafepayMobileWalletPanel({
       const typedErr = err as Error & { requiresCnic?: boolean };
       if (typedErr.requiresCnic) {
         setNeedsCnic(true);
+        if (isSandbox && !cnic.trim()) {
+          setCnic('4210112345671');
+        }
       }
       setError(
         err instanceof Error
@@ -217,6 +253,7 @@ export function SafepayMobileWalletPanel({
 
   const handleCapture = async (e: React.FormEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     if (busyLockRef.current) return;
 
     if (isDirectMobileMode && directMobileFallback) {
@@ -262,6 +299,10 @@ export function SafepayMobileWalletPanel({
         ...(requiresOtp ? { otp: otp.replace(/\D/g, '') || '999999' } : {}),
       });
 
+      if (res.order) {
+        onOrderUpdated?.(res.order);
+      }
+
       if (res.paid || res.status === 'paid') {
         setStep('paid');
         onPaymentCaptured();
@@ -271,7 +312,10 @@ export function SafepayMobileWalletPanel({
       // Trigger parent polling/verification right away even if Safepay Reporter is still finalizing
       onPaymentCaptured();
     } catch (err) {
-      const typedErr = err as Error & { code?: string };
+      const typedErr = err as Error & { code?: string; order?: SafepayOrderRecord };
+      if (typedErr.order) {
+        onOrderUpdated?.(typedErr.order);
+      }
       if (
         typedErr.code === 'AUTH_SESSION_EXPIRED' ||
         typedErr.code === 'WALLET_CAPTURE_DECLINED'
@@ -301,7 +345,7 @@ export function SafepayMobileWalletPanel({
               <div className="text-xs text-sky-950 leading-snug">
                 <div className="font-bold">Safepay Sandbox Test Mode</div>
                 <div className="text-sky-800 mt-0.5">
-                  Testing {methodName} through Safepay Sandbox. Real accounts are not charged.
+                  Testing {methodName} on Safepay Sandbox (Legacy PayFast rail). Note: PayFast Sandbox frequently declines capture (002/999) with PKR 0 settled — use Card or Google Pay for instant Payments 2.0 settlement.
                 </div>
               </div>
             </div>
@@ -331,7 +375,7 @@ export function SafepayMobileWalletPanel({
                   {methodName} Mobile Wallet
                 </div>
                 <div className="text-xs text-zinc-500 leading-tight mt-0.5">
-                  Powered by Safepay Gateway
+                  {isDirectMobileMode ? 'Direct App Transfer · Offline Fallback' : 'Powered by Safepay Gateway'}
                 </div>
               </div>
             </div>
@@ -401,7 +445,10 @@ export function SafepayMobileWalletPanel({
               </div>
               <p className="text-[11px] text-zinc-500 leading-relaxed">
                 Enter your 11-digit Pakistani mobile number registered with {methodName} (e.g.,{' '}
-                <span className="font-mono-tabular font-semibold text-zinc-700">03021111111</span>).
+                <span className="font-mono-tabular font-semibold text-zinc-700">
+                  {isEasypaisa ? '03451111111' : '03021111111'}
+                </span>
+                ).
               </p>
             </div>
 
@@ -436,18 +483,30 @@ export function SafepayMobileWalletPanel({
             <div className="rounded-xl bg-zinc-50 border border-zinc-200 px-3 py-2.5 flex items-start gap-2 text-[11px] text-zinc-600 leading-relaxed">
               <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
               <span>
-                QismatDraw never asks for your {methodName} MPIN or wallet PIN. Payment is
-                authorized securely through Safepay.
+                {isDirectMobileMode
+                  ? `Complete the transfer inside your ${methodName} app and submit your TID here.`
+                  : `QismatDraw never asks for your ${methodName} MPIN or wallet PIN. Payment is authorized securely through Safepay.`}
               </span>
             </div>
 
             {error && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2.5 space-y-2 text-xs text-rose-800 leading-snug">
+              <div
+                className={`rounded-xl border px-3 py-2.5 space-y-2 text-xs leading-snug ${
+                  wasDeclined && isSandbox
+                    ? 'bg-amber-50 border-amber-200 text-amber-950'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <AlertCircle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      wasDeclined && isSandbox ? 'text-amber-600' : 'text-rose-600'
+                    }`}
+                  />
                   <span>{error}</span>
                 </div>
                 {wasDeclined &&
+                  !isSandbox &&
                   !isRunningInsideNativeWrapper() &&
                   isTrustedSafepayCheckoutUrl(activeCheckoutUrl) && (
                     <div className="pl-6">

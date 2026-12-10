@@ -48,9 +48,9 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     id: 'faq-ticket-limits',
     category: 'Ticket Purchases',
-    question: 'How do per-customer ticket limits and automatic next-day draws work?',
+    question: 'How do per-customer ticket limits and automatic 1-week draws work?',
     answer:
-      'Each prize campaign displays its total ticket inventory, current sold count, remaining availability, and maximum tickets allowed per customer. Once 100% of a campaign inventory is confirmed sold, ticket sales close automatically and the live lucky draw is scheduled for the following calendar day at 8:00 PM PKT.',
+      'Each prize campaign displays its total ticket inventory, current sold count, remaining availability, and maximum tickets allowed per customer. Once 100% of a campaign inventory is confirmed sold, ticket sales close automatically and the live lucky draw is scheduled for 1 week (7 days) later at 8:00 PM PKT.',
   },
   {
     id: 'faq-csprng-selection',

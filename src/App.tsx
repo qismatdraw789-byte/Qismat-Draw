@@ -72,7 +72,12 @@ import {
   isPushOptedIn,
   rememberSeenPushIds,
 } from './lib/pushNotificationService';
-import { computeAndroidUpdateState, resolveSafeUpdateUrl } from './lib/mobileAppConfig';
+import {
+  INSTALLED_MOBILE_APP_VERSION,
+  compareSemver,
+  computeAndroidUpdateState,
+  resolveSafeUpdateUrl,
+} from './lib/mobileAppConfig';
 import {
   formatMoneyFromPkr,
   isValidCurrencyCode,
@@ -98,6 +103,7 @@ import {
   reconcilePrizePendingTickets,
   recordAdminPasswordResetAction,
   saveMaintenanceSettings,
+  savePaymentSettings,
   savePublicShareOriginSetting,
   seedStarterCatalogIfEmpty,
   submitWalletTopupRequest,
@@ -136,6 +142,7 @@ import {
   db,
   formatUserFriendlyFirebaseError,
   googleProvider,
+  isFirestoreOfflineError,
   OperationType,
 } from './lib/firebase';
 import {
@@ -304,6 +311,8 @@ export default function App() {
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>({
     ...DEFAULT_PAYMENT_SETTINGS,
   });
+  const [rawFirestoreAndroidVersion, setRawFirestoreAndroidVersion] = useState<string | null>(null);
+  const syncedReleaseVersionRef = useRef('');
   const [maintenanceSettings, setMaintenanceSettings] = useState<MaintenanceSettings>({
     ...DEFAULT_MAINTENANCE_SETTINGS,
   });
@@ -1786,46 +1795,78 @@ export default function App() {
       }
       lastAuthSignatureRef.current = authSignature;
 
-      try {
-        const pendingReg = pendingRegDataRef.current;
-        const resolvedPhone = pendingReg?.phone || fbUser.phoneNumber || '';
-        const resolvedEmail =
-          pendingReg?.contactEmail ||
-          fbUser.email ||
-          (resolvedPhone ? phoneToAuthEmail(resolvedPhone) : '');
-        const resolvedDisplayName = pendingReg?.displayName || fbUser.displayName || 'Participant';
+      const pendingReg = pendingRegDataRef.current;
+      const resolvedPhone = pendingReg?.phone || fbUser.phoneNumber || '';
+      const resolvedEmail =
+        pendingReg?.contactEmail ||
+        fbUser.email ||
+        (resolvedPhone ? phoneToAuthEmail(resolvedPhone) : '');
+      const resolvedDisplayName = pendingReg?.displayName || fbUser.displayName || 'Participant';
+      const fallbackProfile: UserProfile = {
+        uid: fbUser.uid,
+        email: resolvedEmail,
+        displayName: resolvedDisplayName,
+        phone: resolvedPhone,
+        photoURL: fbUser.photoURL || '',
+        role:
+          fbUser.emailVerified && isBootstrappedAdminEmail(fbUser.email)
+            ? 'admin'
+            : 'user',
+        walletBalancePkr: 0,
+      };
 
+      try {
+        let offlineFallbackTriggered = false;
         const profilePromise = ensureUserProfile(
           fbUser.uid,
           resolvedEmail,
           resolvedDisplayName,
           fbUser.photoURL || '',
           resolvedPhone
-        );
+        ).catch((err) => {
+          if (isFirestoreOfflineError(err)) {
+            offlineFallbackTriggered = true;
+            return fallbackProfile;
+          }
+          throw err;
+        });
         const timeoutFallbackPromise = new Promise<UserProfile>((resolve) => {
           window.setTimeout(() => {
-            resolve({
-              uid: fbUser.uid,
-              email: resolvedEmail,
-              displayName: resolvedDisplayName,
-              phone: resolvedPhone,
-              photoURL: fbUser.photoURL || '',
-              role:
-                fbUser.emailVerified && isBootstrappedAdminEmail(fbUser.email)
-                  ? 'admin'
-                  : 'user',
-              walletBalancePkr: 0,
-            });
+            resolve(fallbackProfile);
           }, 2500);
         });
         const profile = await Promise.race([profilePromise, timeoutFallbackPromise]);
         // If ensureUserProfile finishes after the timeout fallback, hydrate with the authoritative Firestore doc
         void profilePromise
           .then((hydrated) => {
-            setUserProfile(hydrated);
-            void syncUserLoginAliases(fbUser, hydrated.phone, hydrated.email);
+            if (!offlineFallbackTriggered) {
+              setUserProfile(hydrated);
+              void syncUserLoginAliases(fbUser, hydrated.phone, hydrated.email);
+            }
           })
           .catch(() => {});
+
+        if (offlineFallbackTriggered) {
+          const retryOnlineEnsure = () => {
+            if (auth.currentUser?.uid !== fbUser.uid) return;
+            void ensureUserProfile(
+              fbUser.uid,
+              resolvedEmail,
+              resolvedDisplayName,
+              fbUser.photoURL || '',
+              resolvedPhone
+            )
+              .then((hydrated) => {
+                if (auth.currentUser?.uid === fbUser.uid) {
+                  setUserProfile(hydrated);
+                  void syncUserLoginAliases(fbUser, hydrated.phone, hydrated.email);
+                }
+              })
+              .catch(() => {});
+          };
+          window.addEventListener('online', retryOnlineEnsure, { once: true });
+          window.setTimeout(retryOnlineEnsure, 4000);
+        }
 
         setUserProfile(profile);
 
@@ -1846,6 +1887,12 @@ export default function App() {
           void seedStarterCatalogIfEmpty(fbUser.uid, fbUser.email || BOOTSTRAPPED_ADMIN_EMAIL);
         }
       } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          setUserProfile(fallbackProfile);
+          setIsAdmin(fbUser.emailVerified && isBootstrappedAdminEmail(fbUser.email));
+          markAuthReady();
+          return;
+        }
         console.error('Auth initialization error:', err);
         lastAuthSignatureRef.current = null;
         markAuthReady();
@@ -1977,9 +2024,13 @@ export default function App() {
       doc(db, 'settings', 'paymentConfig'),
       (snap) => {
         if (snap.exists()) {
+          const rawData = snap.data() as PaymentSettings;
+          setRawFirestoreAndroidVersion(
+            typeof rawData.androidLatestVersion === 'string' ? rawData.androidLatestVersion : ''
+          );
           const mergedSettings: PaymentSettings = {
             ...DEFAULT_PAYMENT_SETTINGS,
-            ...(snap.data() as PaymentSettings),
+            ...rawData,
           };
           setPaymentSettings(mergedSettings);
           const fromFirestoreOrigin = normalizeCustomPublicOrigin(mergedSettings.publicShareOrigin);
@@ -1994,6 +2045,8 @@ export default function App() {
               // Ignore invalid stored URL
             }
           }
+        } else {
+          setRawFirestoreAndroidVersion('');
         }
       },
       (err) => reportSnapshotError(err, OperationType.GET, 'settings/paymentConfig', false)
@@ -2028,6 +2081,49 @@ export default function App() {
       unsubMaintenance();
     };
   }, []);
+
+  // Automatically publish new bundled mobile app release version to Firestore when verified Admin loads
+  useEffect(() => {
+    if (
+      !authReady ||
+      !isAdmin ||
+      !userProfile ||
+      !auth.currentUser?.emailVerified ||
+      rawFirestoreAndroidVersion === null
+    ) {
+      return;
+    }
+    if (
+      rawFirestoreAndroidVersion &&
+      compareSemver(INSTALLED_MOBILE_APP_VERSION, rawFirestoreAndroidVersion) <= 0 &&
+      Boolean((paymentSettings.androidUpdateUrl || '').trim())
+    ) {
+      return;
+    }
+    if (syncedReleaseVersionRef.current === INSTALLED_MOBILE_APP_VERSION) {
+      return;
+    }
+    syncedReleaseVersionRef.current = INSTALLED_MOBILE_APP_VERSION;
+    const nextVersion =
+      rawFirestoreAndroidVersion &&
+      compareSemver(rawFirestoreAndroidVersion, INSTALLED_MOBILE_APP_VERSION) > 0
+        ? rawFirestoreAndroidVersion
+        : INSTALLED_MOBILE_APP_VERSION;
+    const nextUpdateUrl =
+      (paymentSettings.androidUpdateUrl || '').trim() ||
+      resolveSafeUpdateUrl('/download?autodownload=1', paymentSettings.publicShareOrigin || publicShareOrigin);
+    void savePaymentSettings(
+      {
+        ...paymentSettings,
+        androidLatestVersion: nextVersion,
+        androidUpdateUrl: nextUpdateUrl,
+      },
+      userProfile.uid,
+      userProfile.email
+    ).catch(() => {
+      // Non-blocking: admin can still update manually from Admin Dashboard
+    });
+  }, [authReady, isAdmin, userProfile, rawFirestoreAndroidVersion, paymentSettings, publicShareOrigin]);
 
   // 2b. Winner Media Listener (Public photos for everyone; announcement video clips strictly for each draw's winner or admin)
   useEffect(() => {
@@ -4154,7 +4250,6 @@ export default function App() {
         onOpenAbout={() => setAboutModalOpen(true)}
         hasAppUpdate={navAppUpdateState.hasUpdate}
         latestAppVersion={navAppUpdateState.latestVersion}
-        publicShareOrigin={publicShareOrigin}
         onOpenAuth={(mode) => {
           setAuthModalPromoContext(null);
           setAuthModalPrefill({ authMethod: 'email', countryIso: '', callingNumber: '', email: '' });
@@ -4824,7 +4919,8 @@ export default function App() {
             onClearCart={() => setCart([])}
             onCheckoutAll={() => handleRequestCartCheckout(undefined)}
             onCheckoutWithWallet={() => handleRequestCartCheckout('wallet')}
-            showWallet={paymentSettings.showWallet !== false}
+            isAdmin={isAdmin}
+            showWallet={isAdmin || paymentSettings.showWallet !== false}
             paymentSettings={paymentSettings}
             onBrowsePrizes={() => setView('home')}
           />

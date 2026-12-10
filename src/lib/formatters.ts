@@ -114,23 +114,23 @@ export function pktDateAndTimeToIso(dateStr: string, timeStr: string): string | 
 }
 
 /**
- * Automatically schedules a lucky draw for the following calendar day at 8:00 PM PKT (15:00 UTC)
+ * Automatically schedules a lucky draw for 1 week (7 calendar days) later at 8:00 PM PKT (15:00 UTC)
  * when all tickets for a prize are sold out.
  */
 export function computeNextCalendarDayDrawIso(fromDate: Date = new Date()): string {
   const pktNow = new Date(fromDate.getTime() + PKT_OFFSET_MS);
-  const nextPktDay = new Date(
+  const nextWeekPktDay = new Date(
     Date.UTC(
       pktNow.getUTCFullYear(),
       pktNow.getUTCMonth(),
-      pktNow.getUTCDate() + 1,
+      pktNow.getUTCDate() + 7,
       20, // 8:00 PM PKT
       0,
       0,
       0
     )
   );
-  const utcScheduled = new Date(nextPktDay.getTime() - PKT_OFFSET_MS);
+  const utcScheduled = new Date(nextWeekPktDay.getTime() - PKT_OFFSET_MS);
   return utcScheduled.toISOString();
 }
 
@@ -266,6 +266,10 @@ export function sanitizeSharedPrizeId(raw: string | null | undefined): string {
   return cleaned;
 }
 
+const DEFAULT_MOBILE_BACKEND_FALLBACK_ORIGIN =
+  ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_MOBILE_API_ORIGIN || '').trim() ||
+  'https://ais-pre-bzkt5hn5bllnv6w2g5hnkt-174750283133.europe-west2.run.app';
+
 export function getPublicAppOrigin(
   useSharedPreviewOrigin = false,
   customPublicOrigin?: string
@@ -274,33 +278,50 @@ export function getPublicAppOrigin(
   if (cleanCustom) {
     return cleanCustom;
   }
-  if (typeof window === 'undefined') return 'https://qismatdraw.app';
+  const fallbackRemoteOrigin =
+    normalizeCustomPublicOrigin(DEFAULT_MOBILE_BACKEND_FALLBACK_ORIGIN) ||
+    'https://ais-pre-bzkt5hn5bllnv6w2g5hnkt-174750283133.europe-west2.run.app';
+  if (typeof window === 'undefined') return fallbackRemoteOrigin;
   const rawOrigin = window.location.origin;
   const isValidHttpOrigin =
     typeof rawOrigin === 'string' &&
     rawOrigin !== 'null' &&
     (rawOrigin.startsWith('https://') || rawOrigin.startsWith('http://'));
   if (!isValidHttpOrigin) {
-    return getSavedPublicShareOrigin() || 'https://qismatdraw.app';
+    return getSavedPublicShareOrigin() || fallbackRemoteOrigin;
   }
   const host = window.location.hostname.toLowerCase();
+  const isCapacitorNative = (() => {
+    try {
+      const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } }).Capacitor;
+      if (cap?.isNativePlatform?.()) return true;
+      const plat = (cap?.getPlatform?.() || '').toLowerCase();
+      return plat === 'android' || plat === 'ios';
+    } catch {
+      return false;
+    }
+  })();
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+  const isVirtualNativeLocalhost = isLocalHost && (isCapacitorNative || window.location.port !== '3000');
   const isPreviewOrLocal =
     host.startsWith('ais-dev-') ||
     host.startsWith('ais-pre-') ||
-    host === 'localhost' ||
-    host === '127.0.0.1';
+    isLocalHost;
   if (isPreviewOrLocal) {
     const saved = getSavedPublicShareOrigin();
     if (saved) {
       try {
         const savedHost = new URL(saved).hostname.toLowerCase();
-        if (!savedHost.startsWith('ais-dev-') && !savedHost.startsWith('ais-pre-')) {
+        if (!savedHost.startsWith('ais-dev-') && !savedHost.startsWith('ais-pre-') && savedHost !== 'localhost' && savedHost !== '127.0.0.1') {
           return saved;
         }
       } catch {
         // Ignore invalid saved URL
       }
     }
+  }
+  if (isVirtualNativeLocalhost || isCapacitorNative) {
+    return getSavedPublicShareOrigin() || fallbackRemoteOrigin;
   }
   if (useSharedPreviewOrigin && host.startsWith('ais-dev-')) {
     return rawOrigin.replace('://ais-dev-', '://ais-pre-');

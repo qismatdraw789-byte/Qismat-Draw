@@ -61,12 +61,16 @@ export function isRunningInsideNativeWrapper(): boolean {
 }
 
 export function resolveMobileBackendOrigin(): string {
-  if (typeof window === 'undefined') return DEFAULT_FALLBACK_API_ORIGIN;
+  if (typeof window === 'undefined') return DEFAULT_FALLBACK_API_ORIGIN.replace(/\/+$/, '');
   try {
     const saved = window.localStorage.getItem('qismatdraw_public_share_origin') || '';
     const trimmed = saved.trim().replace(/\/+$/, '');
     if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-      return new URL(trimmed).origin;
+      const parsed = new URL(trimmed);
+      const h = parsed.hostname.toLowerCase();
+      if (h !== 'localhost' && h !== '127.0.0.1') {
+        return parsed.origin;
+      }
     }
   } catch {
     // Ignore storage or URL parse error
@@ -176,7 +180,7 @@ export function subscribeNativeBrowserReturn(onReturn: () => void): () => void {
 }
 
 function rewriteRelativeApiUrl(rawUrl: string): string {
-  if (!rawUrl.startsWith('/api/')) return rawUrl;
+  if (!rawUrl.startsWith('/api/') && !rawUrl.startsWith('/downloads/')) return rawUrl;
   const origin = resolveMobileBackendOrigin();
   return origin ? `${origin}${rawUrl}` : rawUrl;
 }
@@ -249,8 +253,8 @@ export function initMobileSessionAndApiBridge(): void {
     // Ignore plugin listener errors
   }
 
-  // Only rewrite relative /api/* fetches when bundled inside the native Capacitor shell;
-  // standard web browsers continue hitting same-origin /api/* untouched.
+  // Only rewrite relative /api/* and /downloads/* fetches when bundled inside the native Capacitor shell;
+  // standard web browsers continue hitting same-origin paths untouched.
   if (!isRunningInsideNativeWrapper()) {
     return;
   }
@@ -259,7 +263,7 @@ export function initMobileSessionAndApiBridge(): void {
     if (typeof window.fetch === 'function') {
       const nativeFetch = window.fetch.bind(window);
       window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-        if (typeof input === 'string' && input.startsWith('/api/')) {
+        if (typeof input === 'string' && (input.startsWith('/api/') || input.startsWith('/downloads/'))) {
           return nativeFetch(rewriteRelativeApiUrl(input), init);
         }
         if (typeof Request !== 'undefined' && input instanceof Request) {
@@ -269,7 +273,7 @@ export function initMobileSessionAndApiBridge(): void {
               (parsed.origin === window.location.origin ||
                 parsed.protocol === 'capacitor:' ||
                 parsed.protocol === 'ionic:') &&
-              parsed.pathname.startsWith('/api/')
+              (parsed.pathname.startsWith('/api/') || parsed.pathname.startsWith('/downloads/'))
             ) {
               const rewritten = `${resolveMobileBackendOrigin()}${parsed.pathname}${parsed.search}`;
               return nativeFetch(new Request(rewritten, input), init);

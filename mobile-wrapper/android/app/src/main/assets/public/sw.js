@@ -126,10 +126,10 @@ define(['./workbox-7d3ee283'], (function (workbox) { 'use strict';
     "url": "src/assets/images/hero_luxury_draw_showcase_1794929357817.jpg",
     "revision": "c0bd6a4cd44583af98617425deec7fe5"
   }, {
-    "url": "assets/index-DOX6L6sS.css",
+    "url": "assets/index-xAwVF2tv.js",
     "revision": null
   }, {
-    "url": "assets/index-CbYDLMz7.js",
+    "url": "assets/index-CbqgnsQQ.css",
     "revision": null
   }, {
     "url": "assets/download-ios.png",
@@ -145,42 +145,6 @@ define(['./workbox-7d3ee283'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "assets/aistudio/image_8697492d__1__63d59c36.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-152237_4424c225.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-145648_2_eaeea319.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-092536_155f01a5.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-082655_f0d1b1a8.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-081515_f5f2fca7.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-080401_1e3effc9.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-080337_8492d77d.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-072603_4a1a2537.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-072545_198c31f4.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-071756_235b3516.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-071707_0dd8aece.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/Screenshot_20261209-070710_6029fc2e.png",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",

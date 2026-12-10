@@ -10,7 +10,13 @@ import {
   inMemoryPersistence,
   setPersistence,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
+import {
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -19,7 +25,7 @@ export const db = (() => {
   try {
     return initializeFirestore(
       app,
-      { experimentalAutoDetectLongPolling: true },
+      { experimentalForceLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -168,12 +174,46 @@ export function formatUserFriendlyFirebaseError(error: unknown, fallback: string
   return extracted;
 }
 
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code.endsWith('/unavailable') ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes('network-request-failed')
+  );
+}
+
 async function testConnection() {
+  const probeRef = doc(db, 'test', 'connection');
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(probeRef);
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (!isFirestoreOfflineError(error)) {
+      return;
+    }
+    try {
+      await enableNetwork(db);
+    } catch {
+      // Ignore network re-enable error
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    try {
+      await getDocFromServer(probeRef);
+    } catch (retryError) {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine !== false &&
+        retryError instanceof Error &&
+        retryError.message.includes('the client is offline')
+      ) {
+        console.warn('Firestore connection check deferred while network initializes.');
+      }
     }
   }
 }

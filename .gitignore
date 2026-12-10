@@ -14,4 +14,5 @@ mobile-wrapper/android/local.properties
 mobile-wrapper/android/.gradle/
 mobile-wrapper/android/build/
 mobile-wrapper/android/app/build/
+.data/android-signing/
 artifacts/

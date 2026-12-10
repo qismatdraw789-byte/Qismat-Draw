@@ -37,7 +37,23 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
 
   const blobUrlRef = useRef('');
 
+  const isMobileAppShell = (() => {
+    if (isRunningInsideNativeWrapper()) return true;
+    if (typeof window === 'undefined') return false;
+    try {
+      const navStandalone = (window.navigator as Navigator & { standalone?: boolean }).standalone;
+      if (navStandalone) return true;
+      if (typeof window.matchMedia === 'function') {
+        return window.matchMedia('(display-mode: standalone)').matches;
+      }
+    } catch {
+      // Ignore matchMedia errors
+    }
+    return false;
+  })();
+
   useEffect(() => {
+    if (isMobileAppShell) return;
     let mounted = true;
     fetchMobileAppConfig()
       .then((cfg) => {
@@ -56,7 +72,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
         }
       }
     };
-  }, []);
+  }, [isMobileAppShell]);
 
   const clearPreviousBlob = useCallback(() => {
     if (blobUrlRef.current) {
@@ -233,6 +249,10 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     setStatusKind('warning');
     setStatusMessage('Tap below to open the direct iOS download in a new browser tab.');
   }, [clearPreviousBlob, config, downloadingPlatform, isInIframe, publicShareOrigin, t]);
+
+  if (isMobileAppShell) {
+    return null;
+  }
 
   return (
     <section

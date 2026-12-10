@@ -373,6 +373,7 @@ export interface SafepayMethodCapability {
   enabled: boolean;
   intent: string;
   checkoutFlow?: 'embedded' | 'hosted_v1';
+  apiEngine?: 'payments_2_0' | 'legacy_v1';
   httpStatus?: number;
   reason: string;
   activationRequirement?: string;

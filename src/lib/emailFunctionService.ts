@@ -95,7 +95,7 @@ function buildTicketPurchaseTemplate(input: TicketPurchaseEmailInput): {
   const ticketList = payment.ticketNumbers.join(', ');
   const scheduleLabel = drawScheduledAt
     ? formatPktDateTime(drawScheduledAt)
-    : 'Scheduled upon 100% campaign sellout (Next Calendar Day, 8:00 PM PKT)';
+    : 'Scheduled upon 100% campaign sellout (1 Week Later, 8:00 PM PKT)';
 
   const subject = `QismatDraw Receipt: ${payment.ticketCount} Confirmed Ticket(s) for ${prize.title}`.slice(0, 200);
 
