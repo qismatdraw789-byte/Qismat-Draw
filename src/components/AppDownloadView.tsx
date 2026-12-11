@@ -20,10 +20,13 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { detectDeviceInfo, type DetectedDeviceInfo } from '../lib/deviceDetection';
 import { copyTextToClipboard } from '../lib/formatters';
 import {
+  appendRequestedFilename,
   buildAppDownloadShareUrl,
+  buildChromeIntentUrl,
   buildCurrentOriginDownloadUrl,
   DEFAULT_MOBILE_APP_CONFIG,
   downloadVerifiedApkFile,
+  downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
   resolvePublicMobilePackageUrl,
   type ApkDownloadProgress,
@@ -50,16 +53,6 @@ function formatPackageSize(bytes: number): string {
   if (!bytes || bytes <= 0) return '';
   const mb = bytes / (1024 * 1024);
   return `${mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)} MB`;
-}
-
-function buildChromeIntentUrl(targetUrl: string): string {
-  try {
-    const parsed = new URL(targetUrl);
-    const scheme = parsed.protocol.replace(/:$/, '') || 'https';
-    return `intent://${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}#Intent;scheme=${scheme};package=com.android.chrome;end`;
-  } catch {
-    return targetUrl;
-  }
 }
 
 async function openUrlInNativeOrSystemBrowser(targetUrl: string): Promise<boolean> {
@@ -113,14 +106,23 @@ export function AppDownloadOptions({
   const [pushFeedback, setPushFeedback] = useState<string>('');
   const [pushBusy, setPushBusy] = useState(false);
   const [apkDownloading, setApkDownloading] = useState(false);
+  const [iosDownloading, setIosDownloading] = useState(false);
+  const [iosReadyBlobUrl, setIosReadyBlobUrl] = useState<string>('');
+  const [iosReadyDirectUrl, setIosReadyDirectUrl] = useState<string>('');
+  const [iosStatus, setIosStatus] = useState<{ kind: 'idle' | 'ok' | 'warn'; message: string }>({
+    kind: 'idle',
+    message: '',
+  });
   const [downloadProgress, setDownloadProgress] = useState<ApkDownloadProgress | null>(null);
   const [readyBlobUrl, setReadyBlobUrl] = useState<string>('');
+  const [readyDirectUrl, setReadyDirectUrl] = useState<string>('');
   const [apkStatus, setApkStatus] = useState<{ kind: 'idle' | 'ok' | 'warn'; message: string }>({
     kind: 'idle',
     message: '',
   });
   const autoDownloadTriggeredRef = useRef(false);
   const readyBlobUrlRef = useRef<string>('');
+  const iosReadyBlobUrlRef = useRef<string>('');
 
   useEffect(() => {
     return () => {
@@ -131,6 +133,14 @@ export function AppDownloadOptions({
           // Ignore revoke errors
         }
         readyBlobUrlRef.current = '';
+      }
+      if (iosReadyBlobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(iosReadyBlobUrlRef.current);
+        } catch {
+          // Ignore revoke errors
+        }
+        iosReadyBlobUrlRef.current = '';
       }
     };
   }, []);
@@ -226,6 +236,15 @@ export function AppDownloadOptions({
       return;
     }
 
+    if (device.isInAppBrowser) {
+      setApkStatus({
+        kind: 'warn',
+        message:
+          'Your in-app browser blocks direct APK downloads. Tap "Open in Chrome" below to download and install cleanly.',
+      });
+      return;
+    }
+
     setApkDownloading(true);
     setDownloadProgress({
       receivedBytes: 0,
@@ -248,6 +267,9 @@ export function AppDownloadOptions({
       });
 
       if (result.ok) {
+        setReadyDirectUrl(
+          result.directUrl || appendRequestedFilename(config.androidApkUrl || '', apkFilename)
+        );
         if (result.blobUrl) {
           if (readyBlobUrlRef.current && readyBlobUrlRef.current !== result.blobUrl) {
             try {
@@ -262,7 +284,7 @@ export function AppDownloadOptions({
         const verifiedSizeLabel = result.sizeBytes ? ` (${formatPackageSize(result.sizeBytes)})` : '';
         setApkStatus({
           kind: 'ok',
-          message: `${apkFilename}${verifiedSizeLabel} verified & ready! Check Chrome Downloads to install, or tap "Save ${apkFilename}" below if saving did not start automatically.`,
+          message: `${apkFilename}${verifiedSizeLabel} download started! Check Chrome Downloads to install, or tap "Save ${apkFilename} Now" below if saving did not start automatically.`,
         });
         return;
       }
@@ -271,7 +293,7 @@ export function AppDownloadOptions({
         kind: 'warn',
         message: isRunningInIframe
           ? 'This embedded preview window blocked the security cookie needed for file downloads. Tap "Open Download Page in New Tab" below to download the APK directly.'
-          : device.isInAppBrowser
+          : result.reason === 'in_app_browser' || device.isInAppBrowser
             ? 'Your in-app browser blocked direct APK saving. Tap "Open in Chrome" below to download and install cleanly.'
             : 'Security cookie check intercepted the download in this browser window. Tap "Open Download Page in New Tab" below to authenticate and start the download.',
       });
@@ -289,13 +311,72 @@ export function AppDownloadOptions({
     publicApkUrl,
   ]);
 
+  const handleDownloadIosProfile = useCallback(async () => {
+    if (iosDownloading) return;
+    if (device.platform === 'ios' && !isInsideNativeApp && (device.isInAppBrowser || device.browserHint !== 'safari')) {
+      setIosStatus({
+        kind: 'warn',
+        message:
+          'iPhone requires Safari to install the QismatDraw iOS app profile. Tap "Copy Link for Safari" below and open it in Safari.',
+      });
+      return;
+    }
+    setIosDownloading(true);
+    setIosReadyDirectUrl('');
+    setIosStatus({ kind: 'idle', message: '' });
+    try {
+      const relProfile = config.iosProfileUrl || '/downloads/qismatdraw-ios.mobileconfig';
+      const pubProfile = resolvePublicMobilePackageUrl(relProfile, publicShareOrigin);
+      if (isInsideNativeApp) {
+        await openUrlInNativeOrSystemBrowser(pubProfile);
+        setIosStatus({
+          kind: 'ok',
+          message: 'Opened iOS install profile in Safari. Tap Allow, then Settings -> Profile Downloaded -> Install.',
+        });
+        return;
+      }
+      const res = await downloadVerifiedIosProfileFile({
+        urls: [relProfile, '/downloads/qismatdraw-ios.mobileconfig', pubProfile].filter(Boolean),
+        filename: 'QismatDraw-iOS.mobileconfig',
+        keepBlobUrl: true,
+      });
+      if (res.ok) {
+        if (res.blobUrl) {
+          if (iosReadyBlobUrlRef.current && iosReadyBlobUrlRef.current !== res.blobUrl) {
+            try { URL.revokeObjectURL(iosReadyBlobUrlRef.current); } catch {}
+          }
+          iosReadyBlobUrlRef.current = res.blobUrl;
+          setIosReadyBlobUrl(res.blobUrl);
+        }
+        setIosReadyDirectUrl(res.directUrl || relProfile);
+        setIosStatus({
+          kind: 'ok',
+          message: 'Verified iOS app profile ready! Tap Allow, then go to Settings -> Profile Downloaded -> Install.',
+        });
+      } else {
+        setIosStatus({
+          kind: 'warn',
+          message: 'Open this page in Safari (new tab) to install the QismatDraw iOS app profile cleanly.',
+        });
+      }
+    } finally {
+      setIosDownloading(false);
+    }
+  }, [
+    config.iosProfileUrl,
+    device.browserHint,
+    device.isInAppBrowser,
+    device.platform,
+    iosDownloading,
+    isInsideNativeApp,
+    publicShareOrigin,
+  ]);
+
   // Support /download?autodownload=1 when popping out of an iframe into a top-level browser tab
   useEffect(() => {
     if (
       autoDownloadTriggeredRef.current ||
       configLoading ||
-      !config.androidApkAvailable ||
-      !config.androidApkUrl ||
       isInsideNativeApp ||
       isRunningInIframe ||
       device.isInAppBrowser ||
@@ -305,6 +386,25 @@ export function AppDownloadOptions({
     }
     const params = new URLSearchParams(window.location.search);
     if (params.get('autodownload') === '1') {
+      if (device.platform === 'ios') {
+        if (config.iosProfileAvailable === false) return;
+        autoDownloadTriggeredRef.current = true;
+        params.delete('autodownload');
+        const nextSearch = params.toString();
+        try {
+          window.history.replaceState(
+            {},
+            '',
+            `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+          );
+        } catch {
+          // Ignore history restrictions
+        }
+        void handleDownloadIosProfile();
+        return;
+      }
+
+      if (!config.androidApkAvailable || !config.androidApkUrl) return;
       autoDownloadTriggeredRef.current = true;
       params.delete('autodownload');
       const nextSearch = params.toString();
@@ -322,9 +422,12 @@ export function AppDownloadOptions({
   }, [
     config.androidApkAvailable,
     config.androidApkUrl,
+    config.iosProfileAvailable,
     configLoading,
     device.isInAppBrowser,
+    device.platform,
     handleDownloadAndroidApk,
+    handleDownloadIosProfile,
     isInsideNativeApp,
     isRunningInIframe,
   ]);
@@ -355,15 +458,27 @@ export function AppDownloadOptions({
                 Android App (APK)
               </h3>
               <p className="text-[11px] text-zinc-500">
-                Android 6.0+ · Full features, Safepay &amp; Auto-Login
+                Android {config.minAndroidVersion || '6.0'} to Latest · Full features, Safepay &amp; Auto-Login
               </p>
             </div>
           </div>
-          {device.platform === 'android' && (
-            <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
-              Detected
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={apkDownloading}
+              onClick={handleDownloadAndroidApk}
+              title={`Tap to download QismatDraw v${config.androidApkVersion} APK`}
+              className="text-[11px] font-mono-tabular font-extrabold px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
+            >
+              <Download className="w-3 h-3" />
+              <span>v{config.androidApkVersion}</span>
+            </button>
+            {device.platform === 'android' && (
+              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                Detected
+              </span>
+            )}
+          </div>
         </div>
 
         {device.platform === 'android' && device.isInAppBrowser && !isInsideNativeApp && (
@@ -477,9 +592,9 @@ export function AppDownloadOptions({
                 }`}
               >
                 <p>{apkStatus.message}</p>
-                {apkStatus.kind === 'ok' && readyBlobUrl && (
+                {apkStatus.kind === 'ok' && (readyBlobUrl || readyDirectUrl) && (
                   <a
-                    href={readyBlobUrl}
+                    href={readyBlobUrl || readyDirectUrl}
                     download={apkFilename}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors"
                   >
@@ -619,36 +734,119 @@ export function AppDownloadOptions({
                 iPhone &amp; iPad App (iOS)
               </h3>
               <p className="text-[11px] text-zinc-500">
-                iOS 14.0+ · Home screen icon, splash screen &amp; Auto-Login
+                iOS {config.minIosVersion || '12.0'} to Latest · Full-screen icon, splash screen &amp; Auto-Login
               </p>
             </div>
           </div>
-          {device.platform === 'ios' && (
-            <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-indigo-50 text-[#312ECB] border border-indigo-200 shrink-0">
-              Detected
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={iosDownloading}
+              onClick={() => void handleDownloadIosProfile()}
+              title={`Tap to download QismatDraw iOS v${config.iosAppVersion || config.androidApkVersion}`}
+              className="text-[11px] font-mono-tabular font-extrabold px-2.5 py-1 rounded-full bg-[#312ECB] hover:bg-[#2522B4] text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
+            >
+              <Download className="w-3 h-3" />
+              <span>v{config.iosAppVersion || config.androidApkVersion}</span>
+            </button>
+            {device.platform === 'ios' && (
+              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-indigo-50 text-[#312ECB] border border-indigo-200 shrink-0">
+                Detected
+              </span>
+            )}
+          </div>
         </div>
 
         {config.iosIpaAvailable && config.iosIpaUrl && (
           <a
             href={config.iosIpaUrl}
-            download={`QismatDraw-v${config.androidApkVersion}.ipa`}
+            download={`QismatDraw-v${config.iosAppVersion || config.androidApkVersion}.ipa`}
             className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
           >
             <Download className="w-4 h-4 shrink-0" />
             <span>
-              Download iOS IPA (v{config.androidApkVersion}
+              Download iOS IPA (v{config.iosAppVersion || config.androidApkVersion}
               {ipaSizeLabel ? ` · ${ipaSizeLabel}` : ''})
             </span>
           </a>
         )}
 
-        {device.platform === 'ios' && device.isInAppBrowser && (
+        {(config.iosProfileAvailable !== false) && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={iosDownloading}
+              onClick={() => void handleDownloadIosProfile()}
+              className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+            >
+              {iosDownloading ? (
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {iosDownloading
+                  ? 'Downloading iOS App Profile...'
+                  : `Download iOS App Profile (v${config.iosAppVersion || config.androidApkVersion})`}
+              </span>
+            </button>
+
+            {iosStatus.kind !== 'idle' && iosStatus.message && (
+              <div
+                className={`text-[11px] leading-relaxed rounded-xl p-3 border space-y-2 ${
+                  iosStatus.kind === 'ok'
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <p>{iosStatus.message}</p>
+                {iosStatus.kind === 'ok' && (iosReadyBlobUrl || iosReadyDirectUrl) && (
+                  <a
+                    href={iosReadyBlobUrl || iosReadyDirectUrl}
+                    download="QismatDraw-iOS.mobileconfig"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Save QismatDraw-iOS.mobileconfig Now
+                  </a>
+                )}
+                {iosStatus.kind === 'warn' && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyDeviceLink}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold hover:bg-amber-950 transition-colors cursor-pointer"
+                    >
+                      {copiedDeviceLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedDeviceLink ? 'Copied Link for Safari' : 'Copy Link for Safari'}
+                    </button>
+                    {!device.isInAppBrowser && (
+                      <a
+                        href={currentOriginViewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Open in Safari New Tab
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {device.platform === 'ios' && (device.isInAppBrowser || (device.browserHint !== 'safari' && !isInsideNativeApp)) && (
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-2">
-            <div className="font-bold">Opened inside an In-App Browser</div>
+            <div className="font-bold">
+              {device.isInAppBrowser ? 'Opened inside an In-App Browser' : 'Open in Safari for iPhone Install'}
+            </div>
             <p className="text-[11px] leading-relaxed">
-              Tap the bottom-right <strong>Safari icon</strong> (or &ldquo;Open in Safari&rdquo;) to install QismatDraw directly onto your iPhone Home Screen.
+              {device.isInAppBrowser
+                ? 'Tap the bottom-right Safari icon (or "Open in Safari") to install QismatDraw directly onto your iPhone Home Screen.'
+                : 'Apple iOS only installs Home Screen web apps and app profiles from Safari. Copy this link and open it in Safari.'}
             </p>
             <button
               type="button"

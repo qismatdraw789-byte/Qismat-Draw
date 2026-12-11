@@ -7,8 +7,8 @@ android {
         applicationId "app.qismatdraw.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv("ANDROID_VERSION_CODE")?.isInteger() ? System.getenv("ANDROID_VERSION_CODE").toInteger() : 10006)
-        versionName (System.getenv("ANDROID_VERSION_NAME") ?: "1.0.6")
+        versionCode (System.getenv("ANDROID_VERSION_CODE")?.isInteger() ? System.getenv("ANDROID_VERSION_CODE").toInteger() : 10007)
+        versionName (System.getenv("ANDROID_VERSION_NAME") ?: "1.0.7")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -32,6 +32,7 @@ android {
                 keyPassword releaseKeyPassword
                 enableV1Signing true
                 enableV2Signing true
+                enableV3Signing true
             }
         }
     }

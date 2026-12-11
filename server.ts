@@ -3346,7 +3346,10 @@ async function startServer() {
         androidApkUrl,
         androidApkAvailable,
         androidApkSizeBytes: localApk.sizeBytes,
-        androidApkVersion: String(process.env.MOBILE_APP_VERSION || '1.0.6').trim(),
+        androidApkVersion: String(process.env.MOBILE_APP_VERSION || '1.0.7').trim(),
+        iosAppVersion: String(process.env.MOBILE_APP_VERSION || '1.0.7').trim(),
+        minAndroidVersion: '6.0',
+        minIosVersion: '12.0',
         iosIpaUrl,
         iosIpaAvailable,
         iosIpaSizeBytes: localIpa.sizeBytes,
@@ -3396,6 +3399,15 @@ async function startServer() {
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Accept-Ranges', 'bytes');
     const lowerName = rawName.toLowerCase();
+    const expectedExt = path.extname(lowerName);
+    const requestedFilenameRaw =
+      typeof req.query.filename === 'string' ? path.basename(req.query.filename.trim()) : '';
+    const safeDownloadFilename =
+      requestedFilenameRaw &&
+      /^[A-Za-z0-9._-]{1,100}$/.test(requestedFilenameRaw) &&
+      requestedFilenameRaw.toLowerCase().endsWith(expectedExt)
+        ? requestedFilenameRaw
+        : rawName;
     if (lowerName.endsWith('.apk')) {
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
     } else if (lowerName.endsWith('.mobileconfig')) {
@@ -3404,8 +3416,40 @@ async function startServer() {
       res.setHeader('Content-Type', 'application/octet-stream');
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', `attachment; filename="${rawName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadFilename}"`);
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+    if (lowerName.endsWith('.mobileconfig')) {
+      try {
+        const xmlRaw = fs.readFileSync(targetPath, 'utf8');
+        let resolvedOrigin = resolvePublicOriginFromRequest(req);
+        if (resolvedOrigin) {
+          resolvedOrigin = resolvedOrigin.replace('://ais-dev-', '://ais-pre-').replace(/\/+$/, '');
+        }
+        const safeWebClipUrl =
+          resolvedOrigin &&
+          !/^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?$/i.test(resolvedOrigin)
+            ? `${resolvedOrigin}/`
+            : '';
+        const xmlOut = safeWebClipUrl
+          ? xmlRaw.replace(
+              /(<key>URL<\/key>\s*<string>)[^<]+(<\/string>)/i,
+              `$1${escapeHtmlAttr(safeWebClipUrl)}$2`
+            )
+          : xmlRaw;
+        const buf = Buffer.from(xmlOut, 'utf8');
+        res.setHeader('Content-Length', String(buf.byteLength));
+        if (isHead) {
+          res.status(200).end();
+          return;
+        }
+        res.status(200).send(buf);
+        return;
+      } catch {
+        // Fall through to standard file serving
+      }
+    }
+
     if (isHead) {
       const stat = fs.statSync(targetPath);
       res.setHeader('Content-Length', String(stat.size));

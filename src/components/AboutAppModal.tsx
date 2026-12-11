@@ -13,12 +13,18 @@ import {
 } from 'lucide-react';
 import type { PaymentSettings } from '../types/draw';
 import { db } from '../lib/firebase';
+import { detectDeviceInfo } from '../lib/deviceDetection';
 import {
   INSTALLED_MOBILE_APP_VERSION,
+  appendRequestedFilename,
   buildCurrentOriginDownloadUrl,
   computeAndroidUpdateState,
+  downloadVerifiedApkFile,
+  downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
+  isNativeDownloadsFolderSaverAvailable,
   normalizeAppVersion,
+  resolvePublicMobilePackageUrl,
   startSameWindowApkUpdate,
   triggerPendingNativeApkInstall,
   type ApkDownloadProgress,
@@ -27,6 +33,7 @@ import {
 import {
   isRunningInsideNativeWrapper,
   openExternalUrlInBrowser,
+  resolveMobileBackendOrigin,
 } from '../lib/mobileSessionBridge';
 import { useLanguage } from '../contexts/LanguageContext';
 import { BrandLogo } from './BrandLogo';
@@ -57,6 +64,12 @@ export function AboutAppModal({
   const [serverApkVersion, setServerApkVersion] = useState('');
   const [serverApkUrl, setServerApkUrl] = useState('');
   const [serverApkSizeBytes, setServerApkSizeBytes] = useState(0);
+  const [serverIosIpaUrl, setServerIosIpaUrl] = useState('');
+  const [serverIosIpaAvailable, setServerIosIpaAvailable] = useState(false);
+  const [serverIosIpaSizeBytes, setServerIosIpaSizeBytes] = useState(0);
+  const [serverIosProfileUrl, setServerIosProfileUrl] = useState('/downloads/qismatdraw-ios.mobileconfig');
+  const [minAndroidVersion, setMinAndroidVersion] = useState('6.0');
+  const [minIosVersion, setMinIosVersion] = useState('12.0');
   const [liveFirestoreSettings, setLiveFirestoreSettings] = useState<Partial<PaymentSettings> | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkedOnce, setCheckedOnce] = useState(false);
@@ -65,13 +78,16 @@ export function AboutAppModal({
   const [downloadingCurrent, setDownloadingCurrent] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<ApkDownloadProgress | null>(null);
   const [readyBlobUrl, setReadyBlobUrl] = useState('');
+  const [readyDirectUrl, setReadyDirectUrl] = useState('');
   const [readyFilename, setReadyFilename] = useState('');
   const [resultMode, setResultMode] = useState<SameWindowUpdateMode | null>(null);
   const [fallbackUrl, setFallbackUrl] = useState('');
   const [cookieBlocked, setCookieBlocked] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
+  const device = useMemo(() => detectDeviceInfo(), []);
   const isNative = isRunningInsideNativeWrapper();
+  const isIOSDevice = device.isIOS;
 
   useEffect(() => {
     return () => {
@@ -151,7 +167,7 @@ export function AboutAppModal({
       if (httpResult.status === 'fulfilled') {
         serverHttpOk = true;
         const cfg = httpResult.value;
-        freshServerVer = normalizeAppVersion(cfg.androidApkVersion);
+        freshServerVer = normalizeAppVersion(cfg.androidApkVersion || cfg.iosAppVersion);
         if (freshServerVer) setServerApkVersion(freshServerVer);
         if (cfg.androidApkUrl) {
           freshServerUrl = cfg.androidApkUrl;
@@ -160,6 +176,12 @@ export function AboutAppModal({
         if (cfg.androidApkSizeBytes > 0) {
           setServerApkSizeBytes(cfg.androidApkSizeBytes);
         }
+        if (cfg.iosIpaUrl) setServerIosIpaUrl(cfg.iosIpaUrl);
+        setServerIosIpaAvailable(Boolean(cfg.iosIpaAvailable && cfg.iosIpaUrl));
+        if (cfg.iosIpaSizeBytes > 0) setServerIosIpaSizeBytes(cfg.iosIpaSizeBytes);
+        if (cfg.iosProfileUrl) setServerIosProfileUrl(cfg.iosProfileUrl);
+        if (cfg.minAndroidVersion) setMinAndroidVersion(cfg.minAndroidVersion);
+        if (cfg.minIosVersion) setMinIosVersion(cfg.minIosVersion);
       }
 
       const effectiveLatestInput =
@@ -260,21 +282,162 @@ export function AboutAppModal({
 
   if (!open) return null;
 
-  const runSameWindowInstall = async (targetVersion: string, overrideUrls?: string[]) => {
+  const runSameWindowInstall = async (
+    targetVersion: string,
+    overrideUrls?: string[],
+    saveToDownloadsOnly = false
+  ) => {
     setCookieBlocked(false);
     setResultMode(null);
+    setStatusMessage('');
+    setReadyDirectUrl('');
+    setReadyFilename('');
+    if (readyBlobUrl) {
+      try {
+        URL.revokeObjectURL(readyBlobUrl);
+      } catch {
+        // Ignore revoke errors
+      }
+      setReadyBlobUrl('');
+    }
+
+    if (isIOSDevice) {
+      setDownloadProgress(null);
+      const effectiveOrigin =
+        liveFirestoreSettings?.publicShareOrigin ||
+        paymentSettings.publicShareOrigin ||
+        publicShareOrigin;
+
+      if (serverIosIpaAvailable && serverIosIpaUrl) {
+        const publicIpa = resolvePublicMobilePackageUrl(serverIosIpaUrl, effectiveOrigin);
+        if (isNative) {
+          await openExternalUrlInBrowser(publicIpa);
+          setResultMode('direct_download');
+          setStatusMessage(
+            `Opened QismatDraw iOS v${targetVersion} installer in Safari.`
+          );
+          return;
+        }
+        const ipaRes = await downloadVerifiedApkFile({
+          urls: [serverIosIpaUrl, publicIpa].filter(Boolean),
+          filename: `QismatDraw-v${targetVersion}.ipa`,
+          fallbackTotalBytes: serverIosIpaSizeBytes || undefined,
+          keepBlobUrl: true,
+        });
+        if (ipaRes.ok) {
+          if (ipaRes.blobUrl) {
+            if (readyBlobUrl && readyBlobUrl !== ipaRes.blobUrl) {
+              try { URL.revokeObjectURL(readyBlobUrl); } catch {}
+            }
+            setReadyBlobUrl(ipaRes.blobUrl);
+            setReadyFilename(ipaRes.filename);
+          }
+          setResultMode('direct_download');
+          setStatusMessage(
+            `QismatDraw iOS v${targetVersion} IPA package is ready.`
+          );
+          return;
+        }
+      }
+
+      const relProfile = serverIosProfileUrl || '/downloads/qismatdraw-ios.mobileconfig';
+      const pubProfile = resolvePublicMobilePackageUrl(relProfile, effectiveOrigin);
+      let isInIframe = false;
+      try {
+        isInIframe = window.self !== window.top;
+      } catch {
+        isInIframe = true;
+      }
+
+      if (isNative) {
+        await openExternalUrlInBrowser(pubProfile || buildCurrentOriginDownloadUrl(false));
+        setResultMode('direct_download');
+        setStatusMessage(
+          'Opened QismatDraw iOS install profile in Safari. Tap Allow, then Settings -> Profile Downloaded -> Install.'
+        );
+        return;
+      }
+
+      if (!isInIframe) {
+        try {
+          const probe = await fetch(relProfile, {
+            method: 'HEAD',
+            credentials: 'include',
+            cache: 'no-store',
+          });
+          const ct = (probe.headers.get('content-type') || '').toLowerCase();
+          if (probe.ok && !ct.includes('text/html')) {
+            window.location.assign(relProfile);
+            setResultMode('direct_download');
+            setStatusMessage(
+              `QismatDraw iOS v${targetVersion} profile started — tap Allow, then Settings -> Profile Downloaded -> Install.`
+            );
+            return;
+          }
+        } catch {
+          // Fall through to verified plist blob download
+        }
+      }
+
+      const profileRes = await downloadVerifiedIosProfileFile({
+        urls: [relProfile, '/downloads/qismatdraw-ios.mobileconfig', pubProfile].filter(Boolean),
+        filename: 'QismatDraw-iOS.mobileconfig',
+        keepBlobUrl: true,
+      });
+
+      if (profileRes.ok) {
+        if (profileRes.blobUrl) {
+          if (readyBlobUrl && readyBlobUrl !== profileRes.blobUrl) {
+            try { URL.revokeObjectURL(readyBlobUrl); } catch {}
+          }
+          setReadyBlobUrl(profileRes.blobUrl);
+          setReadyFilename(profileRes.filename);
+        }
+        setResultMode('direct_download');
+        setStatusMessage(
+          `Verified QismatDraw iOS v${targetVersion} profile downloaded! Tap "Save ${profileRes.filename} Now", then Settings -> Profile Downloaded -> Install.`
+        );
+      } else {
+        setResultMode('cookie_blocked');
+        setFallbackUrl(buildCurrentOriginDownloadUrl(false));
+        setCookieBlocked(true);
+        setStatusMessage(
+          'This preview window needs one tap in Safari to download the iOS install profile cleanly.'
+        );
+      }
+      return;
+    }
+
+    const targetFilename = `QismatDraw-v${targetVersion}.apk`;
+
+    if (saveToDownloadsOnly && isNative && !isNativeDownloadsFolderSaverAvailable()) {
+      const backendOrigin = resolveMobileBackendOrigin();
+      const chromeDownloadPage = backendOrigin
+        ? `${backendOrigin}/download?autodownload=1`
+        : buildCurrentOriginDownloadUrl(true);
+      await openExternalUrlInBrowser(chromeDownloadPage);
+      setDownloadProgress(null);
+      setResultMode('direct_download');
+      setReadyFilename(targetFilename);
+      setReadyDirectUrl(appendRequestedFilename(updateInfo.directApkUrl, targetFilename));
+      setStatusMessage(
+        `Opened Chrome to download ${targetFilename} automatically into your mobile Downloads folder.`
+      );
+      return;
+    }
+
     setDownloadProgress({
       receivedBytes: 0,
       totalBytes: serverApkSizeBytes || 0,
       percent: 0,
     });
-    setStatusMessage('');
 
     const res = await startSameWindowApkUpdate({
       updateInfo,
       isNative,
       overrideUrls,
       targetVersionOverride: targetVersion,
+      saveToDownloadsOnly,
       fallbackTotalBytes: serverApkSizeBytes || undefined,
       keepBlobUrl: true,
       onProgress: (progress) => setDownloadProgress(progress),
@@ -285,6 +448,7 @@ export function AboutAppModal({
 
     setResultMode(res.mode);
     setFallbackUrl(res.fallbackUrl);
+    setReadyDirectUrl(res.directUrl || '');
 
     if (res.blobUrl) {
       if (readyBlobUrl && readyBlobUrl !== res.blobUrl) {
@@ -296,9 +460,15 @@ export function AboutAppModal({
       }
       setReadyBlobUrl(res.blobUrl);
       setReadyFilename(res.filename);
+    } else if (res.directUrl) {
+      setReadyFilename(res.filename);
     }
 
-    if (res.mode === 'native_installer_launched') {
+    if (res.mode === 'saved_to_downloads') {
+      setStatusMessage(
+        res.message || `Saved ${res.filename} directly to your mobile Downloads folder!`
+      );
+    } else if (res.mode === 'native_installer_launched') {
       setStatusMessage(
         `QismatDraw v${targetVersion} downloaded! Tap Install to replace the old version automatically — old installer files are deleted automatically.`
       );
@@ -308,12 +478,14 @@ export function AboutAppModal({
       );
     } else if (res.mode === 'direct_download') {
       setStatusMessage(
-        `Verified QismatDraw v${targetVersion} APK downloaded and old cache cleared! Tap the file in Downloads or tap "Save ${res.filename} Now" below to install.`
+        saveToDownloadsOnly
+          ? `Downloading ${res.filename} — saving automatically to your mobile Downloads folder. Tap "Save ${res.filename} Now" below if Chrome asks.`
+          : `QismatDraw v${targetVersion} APK download started! Tap the file in Chrome Downloads or tap "Save ${res.filename} Now" below to install.`
       );
     } else {
       setCookieBlocked(true);
       setStatusMessage(
-        'This preview session needs one tap in Chrome to start the direct APK download cleanly.'
+        'Tap "Open Download Page in New Tab" below to download and save cleanly in Chrome.'
       );
     }
   };
@@ -322,7 +494,7 @@ export function AboutAppModal({
     if (updating || downloadingCurrent) return;
     setUpdating(true);
     try {
-      await runSameWindowInstall(updateInfo.latestVersion);
+      await runSameWindowInstall(updateInfo.latestVersion, undefined, false);
     } finally {
       setUpdating(false);
     }
@@ -334,7 +506,8 @@ export function AboutAppModal({
     try {
       await runSameWindowInstall(
         INSTALLED_MOBILE_APP_VERSION,
-        ['/downloads/qismatdraw.apk', serverApkUrl].filter(Boolean)
+        ['/downloads/qismatdraw.apk', serverApkUrl].filter(Boolean),
+        true
       );
     } finally {
       setDownloadingCurrent(false);
@@ -386,17 +559,44 @@ export function AboutAppModal({
         <div className="p-5 space-y-4 overflow-y-auto">
           {/* App Version Summary */}
           <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-600">
-                <Smartphone className="w-4 h-4 text-[#312ECB]" />
-                <span>{t('about.installedVersion')}</span>
+            <button
+              type="button"
+              disabled={isBusyDownloading}
+              onClick={() => void handleDownloadCurrentVersion()}
+              title={`Tap to download v${INSTALLED_MOBILE_APP_VERSION} directly to mobile Downloads`}
+              className="w-full flex items-center justify-between gap-2 text-left rounded-xl px-2 py-1.5 -mx-2 hover:bg-indigo-50/90 active:bg-indigo-100/80 transition-colors cursor-pointer disabled:opacity-65 group"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700 group-hover:text-[#0B227A]">
+                  <Smartphone className="w-4 h-4 text-[#312ECB] shrink-0" />
+                  <span>{t('about.installedVersion')}</span>
+                </div>
+                <div className="text-[10px] text-[#312ECB] font-semibold pl-6">
+                  {downloadingCurrent
+                    ? t('about.downloadingCurrent')
+                    : 'Tap version to save to mobile Downloads'}
+                </div>
               </div>
-              <span className="font-mono-tabular text-sm font-extrabold text-zinc-900">
-                v{INSTALLED_MOBILE_APP_VERSION}
+              <span className="font-mono-tabular text-xs font-extrabold text-white bg-[#312ECB] group-hover:bg-[#2522B4] px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 shrink-0 shadow-xs">
+                {downloadingCurrent ? (
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Download className="w-3 h-3" />
+                )}
+                <span>v{INSTALLED_MOBILE_APP_VERSION}</span>
               </span>
-            </div>
+            </button>
 
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/80">
+            <button
+              type="button"
+              disabled={checking || isBusyDownloading}
+              onClick={() =>
+                void (updateInfo.hasUpdate
+                  ? handleStartUpdateDownload()
+                  : handleDownloadCurrentVersion())
+              }
+              className="w-full flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-200/80 text-left hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-65"
+            >
               <span className="text-xs font-semibold text-zinc-600">{t('about.latestRelease')}</span>
               <span className="font-mono-tabular text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5">
                 {checking ? (
@@ -419,12 +619,29 @@ export function AboutAppModal({
                   </>
                 )}
               </span>
-            </div>
+            </button>
 
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/80 text-xs">
               <span className="font-semibold text-zinc-600">{t('about.platform')}</span>
-              <span className="text-zinc-800 font-medium">
-                {isNative ? t('about.androidNative') : t('about.mobileWebApk')}
+              <span className="text-zinc-800 font-medium text-right">
+                {isIOSDevice
+                  ? isNative
+                    ? t('about.iosNative')
+                    : t('about.iosWebProfile')
+                  : isNative
+                    ? t('about.androidNative')
+                    : t('about.mobileWebApk')}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/80 text-xs">
+              <span className="font-semibold text-zinc-600">{t('about.supportedOs')}</span>
+              <span className="text-zinc-800 font-medium text-right">
+                {isIOSDevice
+                  ? `iOS ${minIosVersion}+ – Latest`
+                  : device.isAndroid
+                    ? `Android ${minAndroidVersion}+ – Latest`
+                    : `Android ${minAndroidVersion}+ & iOS ${minIosVersion}+`}
               </span>
             </div>
           </div>
@@ -456,9 +673,11 @@ export function AboutAppModal({
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
                     <span>
-                      {downloadProgress && downloadProgress.percent !== null
-                        ? `${t('about.downloadingApk')} ${downloadProgress.percent}%`
-                        : t('about.downloadingApk')}
+                      {isIOSDevice
+                        ? t('about.downloadingIos')
+                        : downloadProgress && downloadProgress.percent !== null
+                          ? `${t('about.downloadingApk')} ${downloadProgress.percent}%`
+                          : t('about.downloadingApk')}
                     </span>
                   </>
                 ) : (
@@ -498,7 +717,7 @@ export function AboutAppModal({
 
               <div className="flex items-start gap-1.5 text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
-                <span>{t('about.updateSafeNote')}</span>
+                <span>{isIOSDevice ? t('about.iosSafeNote') : t('about.updateSafeNote')}</span>
               </div>
             </div>
           ) : (
@@ -559,7 +778,9 @@ export function AboutAppModal({
               <div className="flex items-center justify-between text-xs font-bold text-[#0B227A]">
                 <span>
                   {downloadProgress.percent === 100
-                    ? 'Opening Installer...'
+                    ? downloadingCurrent
+                      ? 'Saving to Downloads Folder...'
+                      : 'Opening Installer...'
                     : 'Downloading Package...'}
                 </span>
                 <span className="font-mono-tabular">
@@ -612,9 +833,9 @@ export function AboutAppModal({
                   Allow &amp; Complete Install
                 </button>
               )}
-              {readyBlobUrl && readyFilename && (
+              {(readyBlobUrl || readyDirectUrl) && readyFilename && (
                 <a
-                  href={readyBlobUrl}
+                  href={readyBlobUrl || readyDirectUrl}
                   download={readyFilename}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors"
                 >

@@ -52,12 +52,137 @@
     <link rel="preconnect" href="https://sandbox.api.getsafepay.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="/assets/index-CrSeJOAL.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CBx9EhSJ.css">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        if (typeof globalThis === 'undefined' && typeof window !== 'undefined') {
+          window.globalThis = window;
+        }
+        if (typeof Object.hasOwn !== 'function') {
+          Object.hasOwn = function (obj, prop) {
+            return obj != null && Object.prototype.hasOwnProperty.call(Object(obj), prop);
+          };
+        }
+        if (typeof Object.fromEntries !== 'function') {
+          Object.fromEntries = function (entries) {
+            var res = {};
+            if (!entries) return res;
+            var arr = Array.from ? Array.from(entries) : entries;
+            for (var i = 0; i < arr.length; i++) {
+              if (arr[i] && arr[i].length >= 2) res[arr[i][0]] = arr[i][1];
+            }
+            return res;
+          };
+        }
+        if (typeof String.prototype.replaceAll !== 'function') {
+          String.prototype.replaceAll = function (search, replacement) {
+            if (search instanceof RegExp) {
+              if (!search.global) throw new TypeError('replaceAll called with non-global RegExp');
+              return this.replace(search, replacement);
+            }
+            return this.split(String(search)).join(String(replacement));
+          };
+        }
+        if (typeof Array.prototype.at !== 'function') {
+          Array.prototype.at = function (n) {
+            var len = this.length >>> 0;
+            var k = Math.trunc(Number(n) || 0);
+            if (k < 0) k += len;
+            return k >= 0 && k < len ? this[k] : undefined;
+          };
+        }
+        if (typeof Array.prototype.flat !== 'function') {
+          Array.prototype.flat = function (depth) {
+            var d = depth === undefined ? 1 : Number(depth) || 0;
+            var flatten = function (arr, lvl) {
+              var out = [];
+              for (var i = 0; i < arr.length; i++) {
+                if (Object.prototype.hasOwnProperty.call(arr, i)) {
+                  var v = arr[i];
+                  if (Array.isArray(v) && lvl > 0) {
+                    out = out.concat(flatten(v, lvl - 1));
+                  } else {
+                    out.push(v);
+                  }
+                }
+              }
+              return out;
+            };
+            return flatten(this, d);
+          };
+        }
+        if (typeof Array.prototype.flatMap !== 'function') {
+          Array.prototype.flatMap = function (callback, thisArg) {
+            var mapped = [];
+            for (var i = 0; i < this.length; i++) {
+              if (Object.prototype.hasOwnProperty.call(this, i)) {
+                var res = callback.call(thisArg, this[i], i, this);
+                if (Array.isArray(res)) {
+                  for (var j = 0; j < res.length; j++) mapped.push(res[j]);
+                } else {
+                  mapped.push(res);
+                }
+              }
+            }
+            return mapped;
+          };
+        }
+        if (typeof Promise !== 'undefined' && typeof Promise.allSettled !== 'function') {
+          Promise.allSettled = function (promises) {
+            var list = Array.from(promises || []);
+            return Promise.all(
+              list.map(function (p) {
+                return Promise.resolve(p).then(
+                  function (value) {
+                    return { status: 'fulfilled', value: value };
+                  },
+                  function (reason) {
+                    return { status: 'rejected', reason: reason };
+                  }
+                );
+              })
+            );
+          };
+        }
+        function showBootFallback(msg) {
+          if (window.__QISMAT_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;background:#04145E;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">' +
+            '<div style="max-width:420px;width:100%;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);border-radius:20px;padding:24px;">' +
+            '<div style="font-size:20px;font-weight:800;margin-bottom:8px;">Qismat<span style="color:#FCD34D;">Draw</span></div>' +
+            '<p style="font-size:13px;color:#CBD5E1;line-height:1.5;margin:0 0 14px;">Unable to start the app on this device view. Please tap Reload below.</p>' +
+            '<pre style="font-size:11px;background:rgba(0,0,0,0.35);padding:10px;border-radius:10px;overflow:auto;text-align:left;color:#FCA5A5;margin:0 0 16px;white-space:pre-wrap;word-break:break-word;">' +
+            String(msg || 'Startup error').replace(/[<>&]/g, '') +
+            '</pre>' +
+            '<button onclick="window.location.reload()" style="background:#FCD34D;color:#0F172A;border:0;border-radius:999px;padding:10px 20px;font-weight:700;font-size:13px;cursor:pointer;">Reload App</button>' +
+            '</div></div>';
+        }
+        window.addEventListener('error', function (ev) {
+          if (!window.__QISMAT_MOUNTED__) {
+            showBootFallback((ev && ev.message) || 'Script load error');
+          }
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (!window.__QISMAT_MOUNTED__) {
+            var reason = ev && ev.reason;
+            showBootFallback(reason && reason.message ? reason.message : String(reason || 'Startup rejection'));
+          }
+        });
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-eT-62eHS.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DRtPeDQs.css">
   <link rel="manifest" href="/manifest.webmanifest"></head>
   <body class="bg-[#FAFAF9] text-zinc-900 antialiased selection:bg-emerald-900 selection:text-white">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;background:#04145E;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
+        <img src="/pwa-192x192.png?v=2" alt="QismatDraw" style="width:84px;height:84px;border-radius:22px;object-fit:cover;box-shadow:0 16px 40px rgba(0,0,0,0.35);margin-bottom:16px;" />
+        <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;">Qismat<span style="color:#FCD34D;">Draw</span></div>
+        <div style="font-size:12px;color:#C7D2FE;margin-top:6px;">Loading Verified PKR Draws...</div>
+      </div>
+    </div>
   </body>
 </html>
 

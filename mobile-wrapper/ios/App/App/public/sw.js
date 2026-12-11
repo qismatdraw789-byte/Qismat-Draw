@@ -97,7 +97,7 @@ define(['./workbox-7d3ee283'], (function (workbox) { 'use strict';
     "revision": "8462aceac5ca564785b79d36f45a1a50"
   }, {
     "url": "favicon.ico",
-    "revision": "78520eb6b573f3ebe16c7c308ad8753f"
+    "revision": "7e19fc5e102c8591dcf84e32506736a8"
   }, {
     "url": "favicon-48x48.png",
     "revision": "5c8ae632c6df5ba5047ef3bef9d40458"
@@ -126,10 +126,19 @@ define(['./workbox-7d3ee283'], (function (workbox) { 'use strict';
     "url": "src/assets/images/hero_luxury_draw_showcase_1794929357817.jpg",
     "revision": "c0bd6a4cd44583af98617425deec7fe5"
   }, {
-    "url": "assets/index-CrSeJOAL.js",
+    "url": "assets/index-eT-62eHS.js",
     "revision": null
   }, {
-    "url": "assets/index-CBx9EhSJ.css",
+    "url": "assets/index-DRtPeDQs.css",
+    "revision": null
+  }, {
+    "url": "assets/download-ios.png",
+    "revision": null
+  }, {
+    "url": "assets/download-android.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_c7c5b456_2_5f90c2ec.jpg",
     "revision": null
   }, {
     "url": "assets/aistudio/image_948eb58e_5563b284.jpg",
@@ -148,7 +157,7 @@ define(['./workbox-7d3ee283'], (function (workbox) { 'use strict';
     "revision": "5c8ae632c6df5ba5047ef3bef9d40458"
   }, {
     "url": "favicon.ico",
-    "revision": "78520eb6b573f3ebe16c7c308ad8753f"
+    "revision": "7e19fc5e102c8591dcf84e32506736a8"
   }, {
     "url": "push-sw-handler.js",
     "revision": "f463acc39892cf8aca760233c0939279"

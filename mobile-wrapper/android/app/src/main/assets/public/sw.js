@@ -126,10 +126,10 @@ define(['./workbox-7d3ee283'], (function (workbox) { 'use strict';
     "url": "src/assets/images/hero_luxury_draw_showcase_1794929357817.jpg",
     "revision": "c0bd6a4cd44583af98617425deec7fe5"
   }, {
-    "url": "assets/index-xAwVF2tv.js",
+    "url": "assets/index-eT-62eHS.js",
     "revision": null
   }, {
-    "url": "assets/index-CbqgnsQQ.css",
+    "url": "assets/index-DRtPeDQs.css",
     "revision": null
   }, {
     "url": "assets/download-ios.png",

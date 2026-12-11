@@ -165,7 +165,7 @@ export default defineConfig(async ({ command }) => {
       entries: ['index.html'],
     },
     build: {
-      target: ['es2020', 'chrome80', 'safari14'],
+      target: ['es2018', 'chrome66', 'safari12'],
     },
     resolve: {
       alias: {

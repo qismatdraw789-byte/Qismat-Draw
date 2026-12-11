@@ -26,6 +26,16 @@ import {
   OperationType,
 } from './firebase';
 import {
+  DEFAULT_APP_FONT_STYLE,
+  DEFAULT_BUY_BUTTON_COLOR,
+  DEFAULT_TICKET_PRICE_COLOR,
+  DEFAULT_TICKET_PRICE_FONT_FAMILY,
+  DEFAULT_TICKET_PRICE_FONT_WEIGHT,
+  DEFAULT_TICKET_PRICE_ITALIC,
+  DEFAULT_TICKET_PRICE_SIZE,
+  resolveAppearanceSettings,
+} from './appearanceTheme';
+import {
   computeNextCalendarDayDrawIso,
   formatTicketNumber,
   generateId,
@@ -477,10 +487,17 @@ export const DEFAULT_PAYMENT_SETTINGS: Omit<PaymentSettings, 'updatedAt'> = {
   prizeCurrencyCustomRate: 0,
   showAllCountryCurrencies: true,
   publicShareOrigin: '',
-  androidLatestVersion: '1.0.6',
+  androidLatestVersion: '1.0.7',
   androidUpdateUrl: '',
   androidUpdateNotes: '',
   forceAndroidUpdate: false,
+  ticketPriceColor: DEFAULT_TICKET_PRICE_COLOR,
+  buyButtonColor: DEFAULT_BUY_BUTTON_COLOR,
+  ticketPriceFontFamily: DEFAULT_TICKET_PRICE_FONT_FAMILY,
+  ticketPriceFontWeight: DEFAULT_TICKET_PRICE_FONT_WEIGHT,
+  ticketPriceItalic: DEFAULT_TICKET_PRICE_ITALIC,
+  ticketPriceSize: DEFAULT_TICKET_PRICE_SIZE,
+  appFontStyle: DEFAULT_APP_FONT_STYLE,
 };
 
 export const DEFAULT_MAINTENANCE_SETTINGS: Omit<MaintenanceSettings, 'updatedAt'> = {
@@ -4663,56 +4680,76 @@ export async function syncDrawWinnerFullNameByAdmin(
   }
 }
 
+function sanitizePaymentSettingsPayload(
+  settings: Omit<PaymentSettings, 'updatedAt'>,
+  originOverride?: string
+) {
+  const appearance = resolveAppearanceSettings(settings);
+  return {
+    id: 'paymentConfig',
+    bankName: (settings.bankName || '').trim().slice(0, 100),
+    bankAccountTitle: (settings.bankAccountTitle || '').trim().slice(0, 100),
+    bankAccountNumber: (settings.bankAccountNumber || '').trim().slice(0, 60),
+    bankIban: (settings.bankIban || '').trim().slice(0, 60),
+    easypaisaTitle: (settings.easypaisaTitle || '').trim().slice(0, 100),
+    easypaisaNumber: (settings.easypaisaNumber || '').trim().slice(0, 30),
+    jazzcashTitle: (settings.jazzcashTitle || '').trim().slice(0, 100),
+    jazzcashNumber: (settings.jazzcashNumber || '').trim().slice(0, 30),
+    raastId: (settings.raastId || '').trim().slice(0, 60),
+    raastTitle: (settings.raastTitle || '').trim().slice(0, 100),
+    showCard: settings.showCard !== false,
+    showGooglePay: settings.showGooglePay !== false,
+    showEasypaisa: settings.showEasypaisa !== false,
+    showJazzcash: settings.showJazzcash !== false,
+    showBankTransfer: settings.showBankTransfer !== false,
+    showRaast: settings.showRaast !== false,
+    showWallet: settings.showWallet !== false,
+    showSafepay: settings.showSafepay !== false,
+    cardSettlementBank: '',
+    cardSettlementHolder: '',
+    cardSettlementIban: '',
+    cardSettlementAccountNo: '',
+    cardSettlementSwift: '',
+    prizeCurrencyEnabled: Boolean(settings.prizeCurrencyEnabled),
+    prizeCurrencyCode: (
+      (settings.prizeCurrencyCode || 'PKR').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) ||
+      'PKR'
+    )
+      .padEnd(3, 'R')
+      .slice(0, 3),
+    prizeCurrencyCustomRate:
+      typeof settings.prizeCurrencyCustomRate === 'number' &&
+      Number.isFinite(settings.prizeCurrencyCustomRate) &&
+      settings.prizeCurrencyCustomRate > 0
+        ? Math.min(100000, Math.max(0.001, Number(settings.prizeCurrencyCustomRate)))
+        : 0,
+    showAllCountryCurrencies: settings.showAllCountryCurrencies !== false,
+    publicShareOrigin: (originOverride ?? settings.publicShareOrigin ?? '').trim().slice(0, 200),
+    androidLatestVersion: (() => {
+      const v = (settings.androidLatestVersion || '').trim().replace(/^v/i, '').slice(0, 24);
+      return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(v) ? v : '';
+    })(),
+    androidUpdateUrl: (settings.androidUpdateUrl || '').trim().slice(0, 300),
+    androidUpdateNotes: (settings.androidUpdateNotes || '').trim().slice(0, 300),
+    forceAndroidUpdate: Boolean(settings.forceAndroidUpdate),
+    ticketPriceColor: appearance.ticketPriceColor,
+    buyButtonColor: appearance.buyButtonColor,
+    ticketPriceFontFamily: appearance.ticketPriceFontFamily,
+    ticketPriceFontWeight: appearance.ticketPriceFontWeight,
+    ticketPriceItalic: appearance.ticketPriceItalic,
+    ticketPriceSize: appearance.ticketPriceSize,
+    appFontStyle: appearance.appFontStyle,
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export async function savePaymentSettings(
   settings: Omit<PaymentSettings, 'updatedAt'>,
   adminUid: string,
   adminEmail: string
 ): Promise<void> {
   try {
-    const cleanPayload = {
-      id: 'paymentConfig',
-      bankName: (settings.bankName || '').trim().slice(0, 100),
-      bankAccountTitle: (settings.bankAccountTitle || '').trim().slice(0, 100),
-      bankAccountNumber: (settings.bankAccountNumber || '').trim().slice(0, 60),
-      bankIban: (settings.bankIban || '').trim().slice(0, 60),
-      easypaisaTitle: (settings.easypaisaTitle || '').trim().slice(0, 100),
-      easypaisaNumber: (settings.easypaisaNumber || '').trim().slice(0, 30),
-      jazzcashTitle: (settings.jazzcashTitle || '').trim().slice(0, 100),
-      jazzcashNumber: (settings.jazzcashNumber || '').trim().slice(0, 30),
-      raastId: (settings.raastId || '').trim().slice(0, 60),
-      raastTitle: (settings.raastTitle || '').trim().slice(0, 100),
-      showCard: settings.showCard !== false,
-      showGooglePay: settings.showGooglePay !== false,
-      showEasypaisa: settings.showEasypaisa !== false,
-      showJazzcash: settings.showJazzcash !== false,
-      showBankTransfer: settings.showBankTransfer !== false,
-      showRaast: settings.showRaast !== false,
-      showWallet: settings.showWallet !== false,
-      showSafepay: settings.showSafepay !== false,
-      cardSettlementBank: '',
-      cardSettlementHolder: '',
-      cardSettlementIban: '',
-      cardSettlementAccountNo: '',
-      cardSettlementSwift: '',
-      prizeCurrencyEnabled: Boolean(settings.prizeCurrencyEnabled),
-      prizeCurrencyCode: ((settings.prizeCurrencyCode || 'PKR').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'PKR').padEnd(3, 'R').slice(0, 3),
-      prizeCurrencyCustomRate:
-        typeof settings.prizeCurrencyCustomRate === 'number' &&
-        Number.isFinite(settings.prizeCurrencyCustomRate) &&
-        settings.prizeCurrencyCustomRate > 0
-          ? Math.min(100000, Math.max(0.001, Number(settings.prizeCurrencyCustomRate)))
-          : 0,
-      showAllCountryCurrencies: settings.showAllCountryCurrencies !== false,
-      publicShareOrigin: (settings.publicShareOrigin || '').trim().slice(0, 200),
-      androidLatestVersion: (() => {
-        const v = (settings.androidLatestVersion || '').trim().replace(/^v/i, '').slice(0, 24);
-        return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(v) ? v : '';
-      })(),
-      androidUpdateUrl: (settings.androidUpdateUrl || '').trim().slice(0, 300),
-      androidUpdateNotes: (settings.androidUpdateNotes || '').trim().slice(0, 300),
-      forceAndroidUpdate: Boolean(settings.forceAndroidUpdate),
-      updatedAt: serverTimestamp(),
-    };
+    const cleanPayload = sanitizePaymentSettingsPayload(settings);
     await setDoc(doc(db, 'settings', 'paymentConfig'), cleanPayload);
     const hiddenLabels = [
       !cleanPayload.showSafepay && 'Safepay Gateway',
@@ -4848,51 +4885,24 @@ export async function savePublicShareOriginSetting(
   currentSettings: Omit<PaymentSettings, 'updatedAt'>,
   publicShareOrigin: string
 ): Promise<void> {
-  const cleanOrigin = (publicShareOrigin || '').trim().slice(0, 200);
-  const cleanPayload = {
-    id: 'paymentConfig',
-    bankName: (currentSettings.bankName || DEFAULT_PAYMENT_SETTINGS.bankName).trim().slice(0, 100),
-    bankAccountTitle: (currentSettings.bankAccountTitle || DEFAULT_PAYMENT_SETTINGS.bankAccountTitle).trim().slice(0, 100),
-    bankAccountNumber: (currentSettings.bankAccountNumber || DEFAULT_PAYMENT_SETTINGS.bankAccountNumber).trim().slice(0, 60),
-    bankIban: (currentSettings.bankIban || DEFAULT_PAYMENT_SETTINGS.bankIban).trim().slice(0, 60),
-    easypaisaTitle: (currentSettings.easypaisaTitle || DEFAULT_PAYMENT_SETTINGS.easypaisaTitle).trim().slice(0, 100),
-    easypaisaNumber: (currentSettings.easypaisaNumber || DEFAULT_PAYMENT_SETTINGS.easypaisaNumber).trim().slice(0, 30),
-    jazzcashTitle: (currentSettings.jazzcashTitle || DEFAULT_PAYMENT_SETTINGS.jazzcashTitle).trim().slice(0, 100),
-    jazzcashNumber: (currentSettings.jazzcashNumber || DEFAULT_PAYMENT_SETTINGS.jazzcashNumber).trim().slice(0, 30),
-    raastId: (currentSettings.raastId || DEFAULT_PAYMENT_SETTINGS.raastId).trim().slice(0, 60),
-    raastTitle: (currentSettings.raastTitle || DEFAULT_PAYMENT_SETTINGS.raastTitle).trim().slice(0, 100),
-    showCard: currentSettings.showCard !== false,
-    showGooglePay: currentSettings.showGooglePay !== false,
-    showEasypaisa: currentSettings.showEasypaisa !== false,
-    showJazzcash: currentSettings.showJazzcash !== false,
-    showBankTransfer: currentSettings.showBankTransfer !== false,
-    showRaast: currentSettings.showRaast !== false,
-    showWallet: currentSettings.showWallet !== false,
-    showSafepay: currentSettings.showSafepay !== false,
-    cardSettlementBank: '',
-    cardSettlementHolder: '',
-    cardSettlementIban: '',
-    cardSettlementAccountNo: '',
-    cardSettlementSwift: '',
-    prizeCurrencyEnabled: Boolean(currentSettings.prizeCurrencyEnabled),
-    prizeCurrencyCode: ((currentSettings.prizeCurrencyCode || 'PKR').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'PKR').padEnd(3, 'R').slice(0, 3),
-    prizeCurrencyCustomRate:
-      typeof currentSettings.prizeCurrencyCustomRate === 'number' &&
-      Number.isFinite(currentSettings.prizeCurrencyCustomRate) &&
-      currentSettings.prizeCurrencyCustomRate > 0
-        ? Math.min(100000, Math.max(0.001, Number(currentSettings.prizeCurrencyCustomRate)))
-        : 0,
-    showAllCountryCurrencies: currentSettings.showAllCountryCurrencies !== false,
-    publicShareOrigin: cleanOrigin,
-    androidLatestVersion: (() => {
-      const v = (currentSettings.androidLatestVersion || '').trim().replace(/^v/i, '').slice(0, 24);
-      return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(v) ? v : '';
-    })(),
-    androidUpdateUrl: (currentSettings.androidUpdateUrl || '').trim().slice(0, 300),
-    androidUpdateNotes: (currentSettings.androidUpdateNotes || '').trim().slice(0, 300),
-    forceAndroidUpdate: Boolean(currentSettings.forceAndroidUpdate),
-    updatedAt: serverTimestamp(),
-  };
+  const cleanPayload = sanitizePaymentSettingsPayload(
+    {
+      ...DEFAULT_PAYMENT_SETTINGS,
+      ...currentSettings,
+      bankName: currentSettings.bankName || DEFAULT_PAYMENT_SETTINGS.bankName,
+      bankAccountTitle: currentSettings.bankAccountTitle || DEFAULT_PAYMENT_SETTINGS.bankAccountTitle,
+      bankAccountNumber:
+        currentSettings.bankAccountNumber || DEFAULT_PAYMENT_SETTINGS.bankAccountNumber,
+      bankIban: currentSettings.bankIban || DEFAULT_PAYMENT_SETTINGS.bankIban,
+      easypaisaTitle: currentSettings.easypaisaTitle || DEFAULT_PAYMENT_SETTINGS.easypaisaTitle,
+      easypaisaNumber: currentSettings.easypaisaNumber || DEFAULT_PAYMENT_SETTINGS.easypaisaNumber,
+      jazzcashTitle: currentSettings.jazzcashTitle || DEFAULT_PAYMENT_SETTINGS.jazzcashTitle,
+      jazzcashNumber: currentSettings.jazzcashNumber || DEFAULT_PAYMENT_SETTINGS.jazzcashNumber,
+      raastId: currentSettings.raastId || DEFAULT_PAYMENT_SETTINGS.raastId,
+      raastTitle: currentSettings.raastTitle || DEFAULT_PAYMENT_SETTINGS.raastTitle,
+    },
+    publicShareOrigin
+  );
   await setDoc(doc(db, 'settings', 'paymentConfig'), cleanPayload);
 }
 
@@ -4974,7 +4984,7 @@ export async function sendAppUpdateNotificationToUsers(params: {
     .replace(/^v/i, '')
     .slice(0, 24);
   if (!/^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleanVersion)) {
-    throw new Error('Please enter a valid version number (for example 1.0.6) before notifying users.');
+    throw new Error('Please enter a valid version number (for example 1.0.7) before notifying users.');
   }
   const uniqueUserIds = Array.from(new Set(params.userIds.filter(Boolean)));
   if (uniqueUserIds.length === 0) {

@@ -78,6 +78,7 @@ import {
   computeAndroidUpdateState,
   resolveSafeUpdateUrl,
 } from './lib/mobileAppConfig';
+import { resolveAppearanceSettings } from './lib/appearanceTheme';
 import {
   formatMoneyFromPkr,
   isValidCurrencyCode,
@@ -2081,6 +2082,16 @@ export default function App() {
       unsubMaintenance();
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const { appFontStyle } = resolveAppearanceSettings(paymentSettings);
+    if (appFontStyle === 'default') {
+      delete document.documentElement.dataset.appFont;
+    } else {
+      document.documentElement.dataset.appFont = appFontStyle;
+    }
+  }, [paymentSettings.appFontStyle]);
 
   // Automatically publish new bundled mobile app release version to Firestore when verified Admin loads
   useEffect(() => {
@@ -4548,6 +4559,7 @@ export default function App() {
                           key={prize.id}
                           prize={prize}
                           winnerDraw={drawByPrizeId.get(prize.id)}
+                          paymentSettings={paymentSettings}
                           formatMoney={formatMoney}
                           onBuyTicket={handleRequestBuyTicket}
                           onAddToCart={handleAddToCart}
@@ -4617,6 +4629,7 @@ export default function App() {
                                 key={prize.id}
                                 prize={prize}
                                 winnerDraw={drawByPrizeId.get(prize.id)}
+                                paymentSettings={paymentSettings}
                                 formatMoney={formatMoney}
                                 onBuyTicket={handleRequestBuyTicket}
                                 onAddToCart={handleAddToCart}
@@ -4666,6 +4679,7 @@ export default function App() {
                                 key={prize.id}
                                 prize={prize}
                                 winnerDraw={drawByPrizeId.get(prize.id)}
+                                paymentSettings={paymentSettings}
                                 formatMoney={formatMoney}
                                 onBuyTicket={(p) => {
                                   const completedDraw = drawByPrizeId.get(p.id);

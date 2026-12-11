@@ -5,15 +5,16 @@ import { detectDeviceInfo } from '../lib/deviceDetection';
 import {
   DEFAULT_MOBILE_APP_CONFIG,
   INSTALLED_MOBILE_APP_VERSION,
+  buildChromeIntentUrl,
   buildCurrentOriginDownloadUrl,
   downloadVerifiedApkFile,
   downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
   resolvePublicMobilePackageUrl,
-  triggerBlobApkSave,
   type ApkDownloadProgress,
   type MobileAppConfig,
 } from '../lib/mobileAppConfig';
+import { copyTextToClipboard } from '../lib/formatters';
 import {
   isRunningInsideNativeWrapper,
   openExternalUrlInBrowser,
@@ -32,8 +33,11 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
   const [statusMessage, setStatusMessage] = useState('');
   const [statusKind, setStatusKind] = useState<'info' | 'success' | 'warning'>('info');
   const [readyBlobUrl, setReadyBlobUrl] = useState('');
+  const [readyDirectUrl, setReadyDirectUrl] = useState('');
   const [readyFilename, setReadyFilename] = useState('');
   const [cookieBlocked, setCookieBlocked] = useState(false);
+  const [inAppBlockedPlatform, setInAppBlockedPlatform] = useState<'android' | 'ios' | null>(null);
+  const [copiedSafariLink, setCopiedSafariLink] = useState(false);
 
   const blobUrlRef = useRef('');
 
@@ -84,7 +88,9 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       blobUrlRef.current = '';
     }
     setReadyBlobUrl('');
+    setReadyDirectUrl('');
     setReadyFilename('');
+    setInAppBlockedPlatform(null);
   }, []);
 
   const isInIframe = (() => {
@@ -102,6 +108,17 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     clearPreviousBlob();
     setCookieBlocked(false);
     setAndroidProgress(null);
+
+    const device = detectDeviceInfo();
+    if (device.isInAppBrowser && !isRunningInsideNativeWrapper()) {
+      setInAppBlockedPlatform('android');
+      setStatusKind('warning');
+      setStatusMessage(
+        'In-app browsers (WhatsApp, Facebook, Instagram) block APK downloads. Tap "Open in Chrome" to download & install immediately.'
+      );
+      return;
+    }
+
     setDownloadingPlatform('android');
     setStatusKind('info');
     setStatusMessage(t('download.downloadingAndroid'));
@@ -139,10 +156,22 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       if (result.blobUrl) {
         blobUrlRef.current = result.blobUrl;
         setReadyBlobUrl(result.blobUrl);
-        setReadyFilename(result.filename);
       }
+      if (result.directUrl || relativeApk) {
+        setReadyDirectUrl(result.directUrl || relativeApk);
+      }
+      setReadyFilename(result.filename);
       setStatusKind('success');
       setStatusMessage(t('download.androidReady'));
+      return;
+    }
+
+    if (result.reason === 'in_app_browser') {
+      setInAppBlockedPlatform('android');
+      setStatusKind('warning');
+      setStatusMessage(
+        'In-app browsers block APK downloads. Tap "Open in Chrome" to download & install immediately.'
+      );
       return;
     }
 
@@ -157,12 +186,22 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     clearPreviousBlob();
     setCookieBlocked(false);
     setAndroidProgress(null);
-    setDownloadingPlatform('ios');
-    setStatusKind('info');
-    setStatusMessage(t('download.downloadingIos'));
 
     const device = detectDeviceInfo();
     const isNative = isRunningInsideNativeWrapper();
+
+    if (device.platform === 'ios' && !isNative && (device.isInAppBrowser || device.browserHint !== 'safari')) {
+      setInAppBlockedPlatform('ios');
+      setStatusKind('warning');
+      setStatusMessage(
+        'iPhone requires Safari to install the QismatDraw iOS app profile. Copy or open this link in Safari to install.'
+      );
+      return;
+    }
+
+    setDownloadingPlatform('ios');
+    setStatusKind('info');
+    setStatusMessage(t('download.downloadingIos'));
 
     // If an enterprise .ipa package is explicitly configured on server, download it directly
     if (config.iosIpaAvailable && config.iosIpaUrl) {
@@ -185,8 +224,11 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
         if (ipaResult.blobUrl) {
           blobUrlRef.current = ipaResult.blobUrl;
           setReadyBlobUrl(ipaResult.blobUrl);
-          setReadyFilename(ipaResult.filename);
         }
+        if (ipaResult.directUrl || config.iosIpaUrl) {
+          setReadyDirectUrl(ipaResult.directUrl || config.iosIpaUrl);
+        }
+        setReadyFilename(ipaResult.filename);
         setStatusKind('success');
         setStatusMessage(t('download.iosReady'));
         return;
@@ -204,28 +246,6 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       return;
     }
 
-    // On top-level iOS Safari, direct navigation to application/x-apple-aspen-config
-    // invokes Apple's native "This website is trying to download a configuration profile" sheet.
-    if (device.platform === 'ios' && !isInIframe) {
-      try {
-        const probe = await fetch(relativeProfile, {
-          method: 'HEAD',
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        const ct = (probe.headers.get('content-type') || '').toLowerCase();
-        if (probe.ok && !ct.includes('text/html')) {
-          window.location.assign(relativeProfile);
-          setDownloadingPlatform(null);
-          setStatusKind('success');
-          setStatusMessage(t('download.iosReady'));
-          return;
-        }
-      } catch {
-        // Fall through to verified Blob download
-      }
-    }
-
     const profileResult = await downloadVerifiedIosProfileFile({
       urls: [relativeProfile, '/downloads/qismatdraw-ios.mobileconfig', publicProfile].filter(Boolean),
       filename: 'QismatDraw-iOS.mobileconfig',
@@ -238,8 +258,11 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       if (profileResult.blobUrl) {
         blobUrlRef.current = profileResult.blobUrl;
         setReadyBlobUrl(profileResult.blobUrl);
-        setReadyFilename(profileResult.filename);
       }
+      if (profileResult.directUrl || relativeProfile) {
+        setReadyDirectUrl(profileResult.directUrl || relativeProfile);
+      }
+      setReadyFilename(profileResult.filename);
       setStatusKind('success');
       setStatusMessage(t('download.iosReady'));
       return;
@@ -248,7 +271,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     setCookieBlocked(true);
     setStatusKind('warning');
     setStatusMessage('Tap below to open the direct iOS download in a new browser tab.');
-  }, [clearPreviousBlob, config, downloadingPlatform, isInIframe, publicShareOrigin, t]);
+  }, [clearPreviousBlob, config, downloadingPlatform, publicShareOrigin, t]);
 
   if (isMobileAppShell) {
     return null;
@@ -356,14 +379,41 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                   <span>{statusMessage}</span>
                 </span>
 
-                {readyBlobUrl && readyFilename && (
-                  <button
-                    type="button"
-                    onClick={() => triggerBlobApkSave(readyBlobUrl, readyFilename)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0B1B7D] hover:bg-[#1629A8] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                {(readyBlobUrl || readyDirectUrl) && readyFilename && (
+                  <a
+                    href={readyBlobUrl || readyDirectUrl}
+                    download={readyFilename}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0B1B7D] hover:bg-[#1629A8] text-white text-xs font-bold whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t('download.saveNow')}
+                  </a>
+                )}
+
+                {inAppBlockedPlatform === 'android' && (
+                  <a
+                    href={buildChromeIntentUrl(buildCurrentOriginDownloadUrl(true))}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Open in Chrome
+                  </a>
+                )}
+
+                {inAppBlockedPlatform === 'ios' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyTextToClipboard(buildCurrentOriginDownloadUrl(false));
+                      if (ok) {
+                        setCopiedSafariLink(true);
+                        window.setTimeout(() => setCopiedSafariLink(false), 2200);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    {copiedSafariLink ? 'Link Copied for Safari' : 'Copy Link for Safari'}
                   </button>
                 )}
 

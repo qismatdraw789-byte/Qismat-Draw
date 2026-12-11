@@ -9,10 +9,10 @@
 		"iosScheme": "capacitor",
 		"allowNavigation": [
 			"localhost",
-			"localhost",
 			"*.qismatdraw.app",
 			"*.run.app",
 			"*.firebaseapp.com",
+			"*.web.app",
 			"accounts.google.com",
 			"*.googleapis.com",
 			"*.getsafepay.com",
@@ -35,9 +35,9 @@
 	},
 	"plugins": {
 		"SplashScreen": {
-			"launchShowDuration": 1800,
+			"launchShowDuration": 900,
 			"launchAutoHide": true,
-			"launchFadeOutDuration": 350,
+			"launchFadeOutDuration": 300,
 			"backgroundColor": "#04145E",
 			"androidSplashResourceName": "splash",
 			"androidScaleType": "CENTER_CROP",

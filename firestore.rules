@@ -695,6 +695,8 @@ service cloud.firestore {
           'prizeCurrencyEnabled', 'prizeCurrencyCode', 'prizeCurrencyCustomRate', 'showAllCountryCurrencies',
           'publicShareOrigin',
           'androidLatestVersion', 'androidUpdateUrl', 'androidUpdateNotes', 'forceAndroidUpdate',
+          'ticketPriceColor', 'buyButtonColor', 'ticketPriceFontFamily', 'ticketPriceFontWeight',
+          'ticketPriceItalic', 'ticketPriceSize', 'appFontStyle',
           'updatedAt'
         ])
         && isValidId(data.id)
@@ -730,6 +732,13 @@ service cloud.firestore {
         && (!('androidUpdateUrl' in data) || (data.androidUpdateUrl is string && data.androidUpdateUrl.size() <= 300))
         && (!('androidUpdateNotes' in data) || (data.androidUpdateNotes is string && data.androidUpdateNotes.size() <= 300))
         && (!('forceAndroidUpdate' in data) || data.forceAndroidUpdate is bool)
+        && (!('ticketPriceColor' in data) || (data.ticketPriceColor is string && data.ticketPriceColor.size() == 7 && data.ticketPriceColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('buyButtonColor' in data) || (data.buyButtonColor is string && data.buyButtonColor.size() == 7 && data.buyButtonColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('ticketPriceFontFamily' in data) || (data.ticketPriceFontFamily is string && data.ticketPriceFontFamily.size() <= 20 && data.ticketPriceFontFamily in ['mono', 'sans', 'display', 'serif', 'condensed']))
+        && (!('ticketPriceFontWeight' in data) || (data.ticketPriceFontWeight is string && data.ticketPriceFontWeight.size() <= 20 && data.ticketPriceFontWeight in ['semibold', 'bold', 'extrabold', 'black']))
+        && (!('ticketPriceItalic' in data) || data.ticketPriceItalic is bool)
+        && (!('ticketPriceSize' in data) || (data.ticketPriceSize is string && data.ticketPriceSize.size() <= 20 && data.ticketPriceSize in ['normal', 'large']))
+        && (!('appFontStyle' in data) || (data.appFontStyle is string && data.appFontStyle.size() <= 20 && data.appFontStyle in ['default', 'outfit', 'editorial', 'condensed']))
         && data.updatedAt is timestamp;
     }
 

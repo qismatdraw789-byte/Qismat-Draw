@@ -16,6 +16,7 @@ import {
   Link2,
   Mail,
   Minus,
+  Palette,
   Phone,
   Plus,
   Power,
@@ -24,13 +25,34 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Ticket as TicketIcon,
   Trash2,
   Trophy,
+  Type,
   Upload,
   Wallet,
   Wrench,
   XCircle,
 } from 'lucide-react';
+import {
+  APP_FONT_STYLE_OPTIONS,
+  BUY_BUTTON_COLOR_PRESETS,
+  DEFAULT_APP_FONT_STYLE,
+  DEFAULT_BUY_BUTTON_COLOR,
+  DEFAULT_TICKET_PRICE_COLOR,
+  DEFAULT_TICKET_PRICE_FONT_FAMILY,
+  DEFAULT_TICKET_PRICE_FONT_WEIGHT,
+  DEFAULT_TICKET_PRICE_ITALIC,
+  DEFAULT_TICKET_PRICE_SIZE,
+  getTicketPriceClassName,
+  isLightHexColor,
+  normalizeHexColor,
+  resolveAppearanceSettings,
+  TICKET_PRICE_COLOR_PRESETS,
+  TICKET_PRICE_FONT_FAMILY_OPTIONS,
+  TICKET_PRICE_FONT_WEIGHT_OPTIONS,
+  TICKET_PRICE_SIZE_OPTIONS,
+} from '../lib/appearanceTheme';
 import {
   detectDefaultCountryIso,
   parsePhoneToCountryAndNational,
@@ -179,6 +201,7 @@ type AdminTab =
   | 'draws'
   | 'customers'
   | 'gateways'
+  | 'appearance'
   | 'security'
   | 'audit';
 
@@ -351,7 +374,7 @@ export function AdminDashboard({
   const [confirmPaymentsSafepayClearScope, setConfirmPaymentsSafepayClearScope] =
     useState<SafepayClearScope | null>(null);
 
-  // Payment Gateway & Currency Settings Form
+  // Payment Gateway, Currency & Appearance Settings Form
   const [gwForm, setGwForm] = useState<Omit<PaymentSettings, 'updatedAt'>>({
     ...DEFAULT_PAYMENT_SETTINGS,
     ...paymentSettings,
@@ -372,6 +395,7 @@ export function AdminDashboard({
     prizeCurrencyCode: (paymentSettings.prizeCurrencyCode || 'PKR').toUpperCase(),
     prizeCurrencyCustomRate: paymentSettings.prizeCurrencyCustomRate || 0,
     showAllCountryCurrencies: paymentSettings.showAllCountryCurrencies !== false,
+    ...resolveAppearanceSettings(paymentSettings),
   });
   const [revealReceivingNumbers, setRevealReceivingNumbers] = useState(true);
 
@@ -396,6 +420,7 @@ export function AdminDashboard({
       prizeCurrencyCode: (paymentSettings.prizeCurrencyCode || 'PKR').toUpperCase(),
       prizeCurrencyCustomRate: paymentSettings.prizeCurrencyCustomRate || 0,
       showAllCountryCurrencies: paymentSettings.showAllCountryCurrencies !== false,
+      ...resolveAppearanceSettings(paymentSettings),
     });
   }, [paymentSettings]);
 
@@ -1354,11 +1379,55 @@ export function AdminDashboard({
     }
   };
 
+  const handleSaveAppearance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyId('appearance');
+    setFeedback('');
+    try {
+      const normalized = {
+        ...gwForm,
+        ...resolveAppearanceSettings(gwForm),
+      };
+      setGwForm(normalized);
+      await savePaymentSettings(normalized, admin.uid, admin.email);
+      setFeedback('Colors and font styles saved and applied live for all users.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to save theme colors and fonts.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleResetAppearanceDefaults = async () => {
+    setBusyId('appearance_reset');
+    setFeedback('');
+    const resetForm: Omit<PaymentSettings, 'updatedAt'> = {
+      ...gwForm,
+      ticketPriceColor: DEFAULT_TICKET_PRICE_COLOR,
+      buyButtonColor: DEFAULT_BUY_BUTTON_COLOR,
+      ticketPriceFontFamily: DEFAULT_TICKET_PRICE_FONT_FAMILY,
+      ticketPriceFontWeight: DEFAULT_TICKET_PRICE_FONT_WEIGHT,
+      ticketPriceItalic: DEFAULT_TICKET_PRICE_ITALIC,
+      ticketPriceSize: DEFAULT_TICKET_PRICE_SIZE,
+      appFontStyle: DEFAULT_APP_FONT_STYLE,
+    };
+    setGwForm(resetForm);
+    try {
+      await savePaymentSettings(resetForm, admin.uid, admin.email);
+      setFeedback('Theme colors and font styles reset to default (Bold Red Ticket Price).');
+    } catch (err) {
+      setGwForm(gwForm);
+      setFeedback(err instanceof Error ? err.message : 'Unable to reset theme settings.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const handleSendAppUpdateNotification = async () => {
     const version = normalizeAppVersion(gwForm.androidLatestVersion);
     if (!version) {
       setFeedback(
-        'Enter a Latest Android Version (for example 1.0.6) above before sending an update notification.'
+        'Enter a Latest Android Version (for example 1.0.7) above before sending an update notification.'
       );
       return;
     }
@@ -2309,6 +2378,7 @@ export function AdminDashboard({
           { id: 'prizes', label: `Prizes (${prizes.length})` },
           { id: 'draws', label: `Draws & Winners (${draws.length})` },
           { id: 'gateways', label: 'Payment Accounts' },
+          { id: 'appearance', label: 'Theme & Fonts' },
           { id: 'customers', label: `Customers (${customers.length})` },
           { id: 'security', label: 'Security & Password Reset' },
           { id: 'audit', label: `Audit & Alerts (${notifications.length})` },
@@ -5129,7 +5199,7 @@ export function AdminDashboard({
                       androidLatestVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
                     })
                   }
-                  placeholder="e.g. 1.0.6"
+                  placeholder="e.g. 1.0.7"
                   className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
                 />
               </div>
@@ -5221,6 +5291,409 @@ export function AdminDashboard({
           </div>
         </form>
       )}
+
+      {/* 4B. Theme Colors & Font Styles */}
+      {tab === 'appearance' && (() => {
+        const previewAppearance = resolveAppearanceSettings(gwForm);
+        const previewPriceClass = getTicketPriceClassName(previewAppearance);
+        const previewBtnIsLight = isLightHexColor(previewAppearance.buyButtonColor);
+        const previewHeadingFontStyle =
+          previewAppearance.appFontStyle === 'outfit'
+            ? { fontFamily: "'Outfit', sans-serif" }
+            : previewAppearance.appFontStyle === 'editorial'
+              ? { fontFamily: "'Playfair Display', Georgia, serif" }
+              : previewAppearance.appFontStyle === 'condensed'
+                ? { fontFamily: "'Oswald', sans-serif" }
+                : { fontFamily: "'Plus Jakarta Sans', sans-serif" };
+
+        return (
+          <form
+            onSubmit={handleSaveAppearance}
+            className="bg-white border border-zinc-200 rounded-xl p-6 max-w-4xl space-y-6"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
+              <div>
+                <h2 className="text-base font-bold text-zinc-900 inline-flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-[#312ECB]" />
+                  <span>Ticket Price Color, Button Color &amp; Font Styles</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Customize the ticket price text color, Buy button color, ticket price font style, and overall app typography for all visitors in real time.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyId === 'appearance' || busyId === 'appearance_reset'}
+                onClick={() => void handleResetAppearanceDefaults()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-zinc-800 rounded-lg self-start sm:self-auto shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {busyId === 'appearance_reset' ? 'Resetting...' : 'Reset Default'}
+              </button>
+            </div>
+
+            {/* Live Preview Card */}
+            <div className="p-4 sm:p-5 rounded-2xl border border-zinc-200 bg-zinc-50/70 space-y-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                Live Preview
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 max-w-sm mx-auto text-center space-y-3 shadow-xs">
+                <div>
+                  <div
+                    style={previewHeadingFontStyle}
+                    className="text-xl font-extrabold text-zinc-900 tracking-tight"
+                  >
+                    {(formatMoney || formatPkr)(100000)}
+                  </div>
+                  <div className="text-xs font-semibold text-zinc-600 mt-0.5">
+                    Sample Campaign Headline Preview
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  style={{
+                    backgroundColor: previewAppearance.buyButtonColor,
+                    color: previewBtnIsLight ? '#18181B' : '#FFFFFF',
+                  }}
+                  className="w-full min-h-[48px] px-4 py-3 text-xs sm:text-sm font-extrabold tracking-wide rounded-full flex items-center justify-center gap-2 shadow-sm"
+                >
+                  <TicketIcon className="w-4 h-4 shrink-0" />
+                  <span>
+                    BUY 1 TICKET ·{' '}
+                    <strong
+                      className={previewPriceClass}
+                      style={{ color: previewAppearance.ticketPriceColor }}
+                    >
+                      {(formatMoney || formatPkr)(100)}
+                    </strong>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Ticket Price Text Color & Buy Button Color */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {/* Ticket Price Highlight Color */}
+              <div className="p-4 rounded-xl border border-zinc-200 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-900">Ticket Price Color</h3>
+                  <p className="text-xs text-zinc-500">
+                    Highlight color for the ticket price text inside the Buy button.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {TICKET_PRICE_COLOR_PRESETS.map((preset) => {
+                    const active =
+                      previewAppearance.ticketPriceColor.toUpperCase() === preset.hex.toUpperCase();
+                    return (
+                      <button
+                        key={preset.hex}
+                        type="button"
+                        title={preset.label}
+                        onClick={() =>
+                          setGwForm({ ...gwForm, ticketPriceColor: preset.hex.toUpperCase() })
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
+                          active
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-zinc-300 shrink-0"
+                          style={{ backgroundColor: preset.hex }}
+                        />
+                        <span>{preset.label.replace(' (Default)', '')}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2.5 pt-1">
+                  <input
+                    type="color"
+                    aria-label="Pick custom ticket price color"
+                    value={previewAppearance.ticketPriceColor}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        ticketPriceColor: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-10 h-9 p-0.5 rounded-lg border border-zinc-300 bg-white cursor-pointer shrink-0"
+                  />
+                  <input
+                    type="text"
+                    maxLength={7}
+                    aria-label="Ticket price hex color"
+                    value={gwForm.ticketPriceColor || DEFAULT_TICKET_PRICE_COLOR}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().replace(/[^#0-9A-F]/g, '').slice(0, 7);
+                      setGwForm({ ...gwForm, ticketPriceColor: val });
+                    }}
+                    onBlur={() =>
+                      setGwForm((prev) => ({
+                        ...prev,
+                        ticketPriceColor: normalizeHexColor(
+                          prev.ticketPriceColor,
+                          DEFAULT_TICKET_PRICE_COLOR
+                        ),
+                      }))
+                    }
+                    className="w-28 px-2.5 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                  <span className="text-[11px] text-zinc-500">Custom Hex</span>
+                </div>
+              </div>
+
+              {/* Buy Button Background Color */}
+              <div className="p-4 rounded-xl border border-zinc-200 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-900">Buy Button Color</h3>
+                  <p className="text-xs text-zinc-500">
+                    Background color of the prize card Buy Ticket button.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {BUY_BUTTON_COLOR_PRESETS.map((preset) => {
+                    const active =
+                      previewAppearance.buyButtonColor.toUpperCase() === preset.hex.toUpperCase();
+                    return (
+                      <button
+                        key={preset.hex}
+                        type="button"
+                        title={preset.label}
+                        onClick={() =>
+                          setGwForm({ ...gwForm, buyButtonColor: preset.hex.toUpperCase() })
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
+                          active
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-zinc-300 shrink-0"
+                          style={{ backgroundColor: preset.hex }}
+                        />
+                        <span>{preset.label.replace(' (Default)', '')}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2.5 pt-1">
+                  <input
+                    type="color"
+                    aria-label="Pick custom buy button color"
+                    value={previewAppearance.buyButtonColor}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        buyButtonColor: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-10 h-9 p-0.5 rounded-lg border border-zinc-300 bg-white cursor-pointer shrink-0"
+                  />
+                  <input
+                    type="text"
+                    maxLength={7}
+                    aria-label="Buy button hex color"
+                    value={gwForm.buyButtonColor || DEFAULT_BUY_BUTTON_COLOR}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().replace(/[^#0-9A-F]/g, '').slice(0, 7);
+                      setGwForm({ ...gwForm, buyButtonColor: val });
+                    }}
+                    onBlur={() =>
+                      setGwForm((prev) => ({
+                        ...prev,
+                        buyButtonColor: normalizeHexColor(
+                          prev.buyButtonColor,
+                          DEFAULT_BUY_BUTTON_COLOR
+                        ),
+                      }))
+                    }
+                    className="w-28 px-2.5 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                  <span className="text-[11px] text-zinc-500">Custom Hex</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Ticket Price Font Style */}
+            <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                  <Type className="w-4 h-4 text-[#312ECB]" />
+                  <span>Ticket Price Font Style</span>
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Choose the font family, boldness, italic style, and emphasis size for the ticket price text.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-2">
+                  Price Font Family
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {TICKET_PRICE_FONT_FAMILY_OPTIONS.map((opt) => {
+                    const active = previewAppearance.ticketPriceFontFamily === opt.value;
+                    const sampleFontStyle =
+                      opt.value === 'mono'
+                        ? { fontFamily: "'JetBrains Mono', monospace" }
+                        : opt.value === 'display'
+                          ? { fontFamily: "'Plus Jakarta Sans', sans-serif" }
+                          : opt.value === 'serif'
+                            ? { fontFamily: "'Playfair Display', Georgia, serif" }
+                            : opt.value === 'condensed'
+                              ? { fontFamily: "'Oswald', sans-serif" }
+                              : { fontFamily: "'DM Sans', sans-serif" };
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setGwForm({ ...gwForm, ticketPriceFontFamily: opt.value })}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#312ECB] bg-indigo-50/70 ring-1 ring-[#312ECB]'
+                            : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                        }`}
+                      >
+                        <div style={sampleFontStyle} className="text-sm font-bold text-zinc-900">
+                          PKR 100 · {opt.label}
+                        </div>
+                        <div className="text-[11px] text-zinc-500 mt-0.5">{opt.description}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+                    Font Weight
+                  </label>
+                  <select
+                    value={previewAppearance.ticketPriceFontWeight}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        ticketPriceFontWeight: e.target.value as PaymentSettings['ticketPriceFontWeight'],
+                      })
+                    }
+                    className="w-full px-3 py-2 text-xs font-semibold bg-white border border-zinc-300 rounded-lg"
+                  >
+                    {TICKET_PRICE_FONT_WEIGHT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+                    Text Emphasis Size
+                  </label>
+                  <select
+                    value={previewAppearance.ticketPriceSize}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        ticketPriceSize: e.target.value as PaymentSettings['ticketPriceSize'],
+                      })
+                    }
+                    className="w-full px-3 py-2 text-xs font-semibold bg-white border border-zinc-300 rounded-lg"
+                  >
+                    {TICKET_PRICE_SIZE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+                    Slant Style
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGwForm({ ...gwForm, ticketPriceItalic: !previewAppearance.ticketPriceItalic })
+                    }
+                    className={`w-full px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                      previewAppearance.ticketPriceItalic
+                        ? 'bg-[#312ECB] border-[#312ECB] text-white italic'
+                        : 'bg-white border-zinc-300 text-zinc-800 hover:bg-zinc-50'
+                    }`}
+                  >
+                    {previewAppearance.ticketPriceItalic ? 'Italic (ON)' : 'Normal (Upright)'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Global App Font Style */}
+            <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">Overall App Font Theme</h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Change the heading and body font pairing used across QismatDraw pages and prize cards.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {APP_FONT_STYLE_OPTIONS.map((opt) => {
+                  const active = previewAppearance.appFontStyle === opt.value;
+                  const sampleStyle =
+                    opt.value === 'outfit'
+                      ? { fontFamily: "'Outfit', sans-serif" }
+                      : opt.value === 'editorial'
+                        ? { fontFamily: "'Playfair Display', Georgia, serif" }
+                        : opt.value === 'condensed'
+                          ? { fontFamily: "'Oswald', sans-serif" }
+                          : { fontFamily: "'Plus Jakarta Sans', sans-serif" };
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setGwForm({ ...gwForm, appFontStyle: opt.value })}
+                      className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        active
+                          ? 'border-[#312ECB] bg-indigo-50/70 ring-1 ring-[#312ECB]'
+                          : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                      }`}
+                    >
+                      <div style={sampleStyle} className="text-base font-extrabold text-zinc-900">
+                        {opt.label}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5">{opt.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={busyId === 'appearance' || busyId === 'appearance_reset'}
+                className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                {busyId === 'appearance' ? 'Saving...' : 'Save Colors & Font Styles'}
+              </button>
+              <button
+                type="button"
+                disabled={busyId === 'appearance' || busyId === 'appearance_reset'}
+                onClick={() => void handleResetAppearanceDefaults()}
+                className="px-4 py-2.5 bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                Reset to Red Bold Default
+              </button>
+            </div>
+          </form>
+        );
+      })()}
 
       {/* 5. Registered Customers */}
       {tab === 'customers' && (() => {

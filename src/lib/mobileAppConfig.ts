@@ -14,10 +14,13 @@ export interface MobileAppConfig {
   iosProfileUrl?: string;
   iosProfileAvailable?: boolean;
   iosProfileSizeBytes?: number;
+  iosAppVersion?: string;
+  minAndroidVersion?: string;
+  minIosVersion?: string;
   downloadPath: string;
 }
 
-export const INSTALLED_MOBILE_APP_VERSION = '1.0.6';
+export const INSTALLED_MOBILE_APP_VERSION = '1.0.7';
 
 export function normalizeAppVersion(raw?: string): string {
   const cleaned = String(raw || '')
@@ -131,7 +134,7 @@ export function computeAndroidUpdateState(params: {
 
   const releaseNotes =
     (params.androidUpdateNotes || '').trim() ||
-    'Includes the latest JazzCash & Easypaisa mobile payment improvements, performance upgrades, and security enhancements.';
+    'Includes the 1-week draw announcement schedule, payment method visibility updates, connection reliability fixes, and full Android & iOS support.';
 
   return {
     hasUpdate,
@@ -154,16 +157,18 @@ export interface ApkDownloadProgress {
 export interface ApkDownloadResult {
   ok: boolean;
   blobUrl?: string;
+  directUrl?: string;
   filename: string;
   sizeBytes?: number;
-  mode?: 'blob_download' | 'external_open';
-  reason?: 'cookie_blocked' | 'network_error';
+  mode?: 'blob_download' | 'direct_http' | 'external_open';
+  reason?: 'cookie_blocked' | 'in_app_browser' | 'network_error';
 }
 
 export type NativeApkUpdatePhase =
   | 'downloading'
   | 'installing'
   | 'installer_launched'
+  | 'saved_to_downloads'
   | 'permission_needed'
   | 'cookie_blocked'
   | 'error';
@@ -179,6 +184,7 @@ export interface NativeApkUpdateEvent {
 interface QismatNativeUpdaterBridge {
   isSupported?: () => boolean;
   downloadAndInstall?: (apkUrl: string, version: string) => boolean;
+  downloadToDownloadsFolder?: (apkUrl: string, filename: string) => boolean;
   triggerPendingInstall?: () => boolean;
   cleanupUpdateFiles?: () => boolean;
 }
@@ -196,6 +202,20 @@ export function isNativeApkUpdaterAvailable(): boolean {
     return Boolean(
       window.QismatNativeUpdater &&
         typeof window.QismatNativeUpdater.downloadAndInstall === 'function' &&
+        (typeof window.QismatNativeUpdater.isSupported !== 'function' ||
+          window.QismatNativeUpdater.isSupported())
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isNativeDownloadsFolderSaverAvailable(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(
+      window.QismatNativeUpdater &&
+        typeof window.QismatNativeUpdater.downloadToDownloadsFolder === 'function' &&
         (typeof window.QismatNativeUpdater.isSupported !== 'function' ||
           window.QismatNativeUpdater.isSupported())
     );
@@ -274,6 +294,26 @@ function isSameOriginCandidate(url: string): boolean {
   }
 }
 
+export function appendRequestedFilename(url: string, filename?: string): string {
+  const cleanUrl = String(url || '').trim();
+  const cleanFile = String(filename || '').trim();
+  if (!cleanUrl || !cleanFile) return cleanUrl;
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
+    const parsed = new URL(cleanUrl, base);
+    if (!parsed.pathname.startsWith('/downloads/')) {
+      return cleanUrl;
+    }
+    parsed.searchParams.set('filename', cleanFile);
+    if (cleanUrl.startsWith('/')) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.toString();
+  } catch {
+    return cleanUrl;
+  }
+}
+
 export function triggerBlobApkSave(blobUrl: string, filename: string): void {
   const link = document.createElement('a');
   link.href = blobUrl;
@@ -283,6 +323,148 @@ export function triggerBlobApkSave(blobUrl: string, filename: string): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+function isInsideEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isInAppRestrictedBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /fban|fbav|instagram|whatsapp|snapchat|tiktok|musical_ly|micromessenger|line\/|twitter|telegram|\bwv\b|wv\)/i.test(
+    ua
+  );
+}
+
+export function buildChromeIntentUrl(targetUrl: string): string {
+  try {
+    const parsed = new URL(targetUrl);
+    const scheme = parsed.protocol.replace(/:$/, '') || 'https';
+    return `intent://${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+  } catch {
+    return targetUrl;
+  }
+}
+
+function isAiStudioProxyHostUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : 'https://localhost');
+    const host = parsed.hostname.toLowerCase();
+    return host.startsWith('ais-dev-') || host.startsWith('ais-pre-');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifies with a tiny 4-byte Range request that a same-origin APK URL delivers real
+ * PK/ZIP bytes (not a cookie-check HTML redirect), allowing top-level Chrome / Custom Tabs
+ * to hand the download directly to Android's native DownloadManager without buffering 21 MB in RAM.
+ */
+async function tryVerifiedDirectBrowserApkDownload(params: {
+  url: string;
+  filename: string;
+  fallbackTotalBytes?: number;
+  onProgress?: (progress: ApkDownloadProgress) => void;
+}): Promise<ApkDownloadResult | null> {
+  const { url, filename, fallbackTotalBytes = 0, onProgress } = params;
+  if (typeof window === 'undefined' || !isSameOriginCandidate(url)) {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Range: 'bytes=0-3' },
+      signal: controller.signal,
+    });
+
+    if (!resp.ok) {
+      return null;
+    }
+
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    if (
+      contentType.includes('text/html') ||
+      contentType.includes('application/json') ||
+      contentType.includes('text/plain')
+    ) {
+      return null;
+    }
+
+    let isZipApk = false;
+    if (resp.body && typeof resp.body.getReader === 'function') {
+      const reader = resp.body.getReader();
+      const probe: number[] = [];
+      try {
+        while (probe.length < 4) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          for (let i = 0; i < value.byteLength && probe.length < 4; i++) {
+            probe.push(value[i]);
+          }
+        }
+      } finally {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancel cleanup
+        }
+      }
+      isZipApk =
+        probe.length >= 4 &&
+        probe[0] === 0x50 &&
+        probe[1] === 0x4b &&
+        (probe[2] === 0x03 || probe[2] === 0x05 || probe[2] === 0x07);
+    } else if (resp.status === 206) {
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      isZipApk =
+        buf.byteLength >= 4 &&
+        buf[0] === 0x50 &&
+        buf[1] === 0x4b &&
+        (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07);
+    }
+    if (!isZipApk) {
+      return null;
+    }
+
+    const rangeHeader = resp.headers.get('content-range') || '';
+    const totalMatch = rangeHeader.match(/\/(\d+)$/);
+    const totalBytes = totalMatch
+      ? Number(totalMatch[1])
+      : Number(resp.headers.get('content-length') || 0) || fallbackTotalBytes;
+
+    onProgress?.({
+      receivedBytes: totalBytes || fallbackTotalBytes,
+      totalBytes: totalBytes || fallbackTotalBytes,
+      percent: 100,
+    });
+
+    const namedDownloadUrl = appendRequestedFilename(url, filename);
+    triggerBlobApkSave(namedDownloadUrl, filename);
+
+    return {
+      ok: true,
+      directUrl: namedDownloadUrl,
+      filename,
+      sizeBytes: totalBytes || undefined,
+      mode: 'direct_http',
+    };
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 /**
@@ -312,9 +494,35 @@ export async function downloadVerifiedApkFile(params: {
   uniqueUrls.sort((a, b) => Number(isSameOriginCandidate(b)) - Number(isSameOriginCandidate(a)));
 
   let sawCookieOrHtmlBlock = false;
+  const inAppBrowser = isInAppRestrictedBrowser();
+  const canUseDirectHttpDownload = !isInsideEmbeddedIframe() && !inAppBrowser;
+
+  // Android in-app WebViews (WhatsApp/Facebook/Instagram/TikTok) block blob: downloads silently;
+  // fail fast so UI immediately offers "Open in Chrome" instead of falsely reporting success.
+  if (inAppBrowser && typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '')) {
+    return {
+      ok: false,
+      directUrl: uniqueUrls[0],
+      filename,
+      reason: 'in_app_browser',
+    };
+  }
 
   for (const candidate of uniqueUrls) {
     const sameOrigin = isSameOriginCandidate(candidate);
+
+    if (sameOrigin && canUseDirectHttpDownload) {
+      const directRes = await tryVerifiedDirectBrowserApkDownload({
+        url: candidate,
+        filename,
+        fallbackTotalBytes,
+        onProgress,
+      });
+      if (directRes) {
+        return directRes;
+      }
+    }
+
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 120_000);
 
@@ -454,6 +662,9 @@ export async function downloadVerifiedApkFile(params: {
         mode: 'blob_download',
       };
     } catch {
+      if (!sameOrigin && isAiStudioProxyHostUrl(candidate)) {
+        sawCookieOrHtmlBlock = true;
+      }
       // Only allow external direct open if caller permits escaping current window
       if (!suppressExternalOpenFallback && !sameOrigin && /^https?:\/\//i.test(candidate)) {
         try {
@@ -467,6 +678,7 @@ export async function downloadVerifiedApkFile(params: {
           document.body.removeChild(link);
           return {
             ok: true,
+            directUrl: candidate,
             filename,
             mode: 'external_open',
           };
@@ -501,6 +713,11 @@ export async function downloadVerifiedIosProfileFile(params: {
   uniqueUrls.sort((a, b) => Number(isSameOriginCandidate(b)) - Number(isSameOriginCandidate(a)));
 
   let sawCookieOrHtmlBlock = false;
+  const canUseDirectHttpProfile = !isInsideEmbeddedIframe() && !isInAppRestrictedBrowser();
+  const isIosUa =
+    typeof navigator !== 'undefined' &&
+    (/iphone|ipad|ipod/i.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1));
 
   for (const candidate of uniqueUrls) {
     const sameOrigin = isSameOriginCandidate(candidate);
@@ -508,6 +725,36 @@ export async function downloadVerifiedIosProfileFile(params: {
     const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
 
     try {
+      if (sameOrigin && canUseDirectHttpProfile) {
+        try {
+          const headResp = await fetch(candidate, {
+            method: 'HEAD',
+            credentials: 'include',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          const headCt = (headResp.headers.get('content-type') || '').toLowerCase();
+          if (headResp.ok && !headCt.includes('text/html') && !headCt.includes('application/json')) {
+            const namedProfileUrl = appendRequestedFilename(candidate, filename);
+            if (isIosUa) {
+              window.location.assign(namedProfileUrl);
+            } else {
+              triggerBlobApkSave(namedProfileUrl, filename);
+            }
+            const sizeBytes = Number(headResp.headers.get('content-length') || 0) || undefined;
+            return {
+              ok: true,
+              directUrl: namedProfileUrl,
+              filename,
+              sizeBytes,
+              mode: 'direct_http',
+            };
+          }
+        } catch {
+          // Fall through to full GET verification
+        }
+      }
+
       const resp = await fetch(candidate, {
         method: 'GET',
         credentials: sameOrigin ? 'include' : 'omit',
@@ -536,6 +783,20 @@ export async function downloadVerifiedIosProfileFile(params: {
         continue;
       }
 
+      // On iOS Safari, Blob URLs cannot trigger the native Configuration Profile dialog;
+      // prefer direct HTTP navigation whenever same-origin succeeded cleanly.
+      if (isIosUa && sameOrigin && !isInsideEmbeddedIframe()) {
+        const namedProfileUrl = appendRequestedFilename(candidate, filename);
+        window.location.assign(namedProfileUrl);
+        return {
+          ok: true,
+          directUrl: namedProfileUrl,
+          filename,
+          sizeBytes: text.length,
+          mode: 'direct_http',
+        };
+      }
+
       const profileBlob = new Blob([text], {
         type: 'application/x-apple-aspen-config',
       });
@@ -555,11 +816,15 @@ export async function downloadVerifiedIosProfileFile(params: {
       return {
         ok: true,
         blobUrl,
+        directUrl: sameOrigin ? candidate : undefined,
         filename,
         sizeBytes: profileBlob.size,
         mode: 'blob_download',
       };
     } catch {
+      if (!sameOrigin && isAiStudioProxyHostUrl(candidate)) {
+        sawCookieOrHtmlBlock = true;
+      }
       if (!sameOrigin && /^https?:\/\//i.test(candidate)) {
         try {
           const link = document.createElement('a');
@@ -572,6 +837,7 @@ export async function downloadVerifiedIosProfileFile(params: {
           document.body.removeChild(link);
           return {
             ok: true,
+            directUrl: candidate,
             filename,
             mode: 'external_open',
           };
@@ -594,6 +860,7 @@ export async function downloadVerifiedIosProfileFile(params: {
 export type SameWindowUpdateMode =
   | 'native_installer_launched'
   | 'native_permission_needed'
+  | 'saved_to_downloads'
   | 'direct_download'
   | 'cookie_blocked'
   | 'error';
@@ -602,6 +869,7 @@ export interface SameWindowUpdateResult {
   started: boolean;
   mode: SameWindowUpdateMode;
   blobUrl?: string;
+  directUrl?: string;
   filename: string;
   sizeBytes?: number;
   fallbackUrl: string;
@@ -642,20 +910,19 @@ function buildPublicDirectApkCandidates(
 }
 
 /**
- * Starts the automatic update inside the SAME modal window:
- * 1. When native `QismatNativeUpdater` is present (Android APK build), streams the APK in the
- *    background with live progress events, verifies its PK header, launches Android's
- *    FileProvider PackageInstaller directly in-place (replacing the old version while keeping user data),
- *    and clears old downloaded APK files & outdated app caches automatically.
- * 2. In browser / PWA / prebuilt WebView fallback, downloads the verified APK right inside the
- *    same dialog with live progress, clears outdated app caches, triggers immediate APK save,
- *    and keeps all controls inside the same modal without opening external tabs automatically.
+ * Starts the automatic update or direct mobile Downloads save inside the SAME modal window:
+ * 1. When native `QismatNativeUpdater` is present (Android APK build), either streams straight
+ *    into the mobile's public Downloads folder (`saveToDownloadsOnly`) or downloads & launches
+ *    Android's FileProvider PackageInstaller in-place.
+ * 2. In browser / PWA / embedded view, verifies the APK on the same page and starts the
+ *    native browser DownloadManager save straight into the mobile Downloads folder.
  */
 export async function startSameWindowApkUpdate(params: {
   updateInfo: AndroidUpdateState;
   isNative: boolean;
   overrideUrls?: string[];
   targetVersionOverride?: string;
+  saveToDownloadsOnly?: boolean;
   fallbackTotalBytes?: number;
   keepBlobUrl?: boolean;
   onProgress?: (progress: ApkDownloadProgress) => void;
@@ -666,6 +933,7 @@ export async function startSameWindowApkUpdate(params: {
     isNative,
     overrideUrls,
     targetVersionOverride,
+    saveToDownloadsOnly = false,
     fallbackTotalBytes,
     keepBlobUrl = true,
     onProgress,
@@ -680,9 +948,13 @@ export async function startSameWindowApkUpdate(params: {
   onPhaseChange?.('downloading', 'Starting download...');
   onProgress?.({ receivedBytes: 0, totalBytes: fallbackTotalBytes || 0, percent: 0 });
 
-  // 1. Native Android in-app OTA downloader -> FileProvider installer -> old APK cleanup
-  if (isNative && isNativeApkUpdaterAvailable() && window.QismatNativeUpdater?.downloadAndInstall) {
-    const primaryUrl = candidateUrls[0] || updateInfo.directApkUrl;
+  // 1. Native Android downloader (save to public Downloads folder OR launch in-place installer)
+  const useNativeDownloadsFolder = saveToDownloadsOnly && isNative && isNativeDownloadsFolderSaverAvailable();
+  const useNativeInstaller = !saveToDownloadsOnly && isNative && isNativeApkUpdaterAvailable();
+
+  if (useNativeDownloadsFolder || useNativeInstaller) {
+    const rawPrimaryUrl = candidateUrls[0] || updateInfo.directApkUrl;
+    const primaryUrl = appendRequestedFilename(rawPrimaryUrl, filename);
     const nativeResult = await new Promise<SameWindowUpdateResult>((resolve) => {
       let settled = false;
       const previousHandler = window.__onQismatNativeUpdateEvent;
@@ -695,7 +967,7 @@ export async function startSameWindowApkUpdate(params: {
           mode: 'error',
           filename,
           fallbackUrl,
-          message: 'Timed out while downloading APK update.',
+          message: 'Timed out while downloading APK.',
         });
       }, 150_000);
 
@@ -716,7 +988,17 @@ export async function startSameWindowApkUpdate(params: {
         });
         onPhaseChange?.(ev.phase, ev.message);
 
-        if (ev.phase === 'installer_launched') {
+        if (ev.phase === 'saved_to_downloads') {
+          finish({
+            started: true,
+            mode: 'saved_to_downloads',
+            directUrl: primaryUrl,
+            filename,
+            sizeBytes: ev.totalBytes || ev.receivedBytes,
+            fallbackUrl,
+            message: ev.message,
+          });
+        } else if (ev.phase === 'installer_launched') {
           void cleanupOutdatedAppStorage(targetVersion);
           finish({
             started: true,
@@ -739,6 +1021,7 @@ export async function startSameWindowApkUpdate(params: {
           finish({
             started: false,
             mode: 'cookie_blocked',
+            directUrl: primaryUrl,
             filename,
             fallbackUrl,
             message: ev.message,
@@ -755,14 +1038,16 @@ export async function startSameWindowApkUpdate(params: {
       };
 
       try {
-        const kickedOff = window.QismatNativeUpdater?.downloadAndInstall?.(primaryUrl, targetVersion);
+        const kickedOff = useNativeDownloadsFolder
+          ? window.QismatNativeUpdater?.downloadToDownloadsFolder?.(primaryUrl, filename)
+          : window.QismatNativeUpdater?.downloadAndInstall?.(primaryUrl, targetVersion);
         if (!kickedOff) {
           finish({
             started: false,
             mode: 'error',
             filename,
             fallbackUrl,
-            message: 'Native update downloader is already busy.',
+            message: 'Native downloader is already busy.',
           });
         }
       } catch {
@@ -776,13 +1061,29 @@ export async function startSameWindowApkUpdate(params: {
       }
     });
 
-    if (nativeResult.started || nativeResult.mode === 'native_permission_needed') {
+    if (
+      nativeResult.started ||
+      nativeResult.mode === 'native_permission_needed' ||
+      nativeResult.mode === 'saved_to_downloads'
+    ) {
       return nativeResult;
     }
-    // If native download failed solely on error/cookie, fall through to same-window fetch check if applicable
+    if (nativeResult.mode === 'cookie_blocked') {
+      onPhaseChange?.('cookie_blocked', nativeResult.message);
+      return {
+        started: false,
+        mode: 'cookie_blocked',
+        directUrl: primaryUrl,
+        filename,
+        fallbackUrl,
+        message:
+          nativeResult.message ||
+          'Tap "Open Direct Download & Install" below to download cleanly in Chrome.',
+      };
+    }
   }
 
-  // 2. Same-window verified APK stream + Blob install + outdated cache cleanup
+  // 2. Same-window verified APK download + outdated cache cleanup
   const dl = await downloadVerifiedApkFile({
     urls: candidateUrls,
     filename,
@@ -793,12 +1094,15 @@ export async function startSameWindowApkUpdate(params: {
   });
 
   if (dl.ok) {
-    onPhaseChange?.('installer_launched', 'Download complete! Opening installer...');
-    void cleanupOutdatedAppStorage(targetVersion);
+    onPhaseChange?.('installer_launched', 'Download started! Saving to your mobile Downloads folder...');
+    if (!saveToDownloadsOnly) {
+      void cleanupOutdatedAppStorage(targetVersion);
+    }
     return {
       started: true,
       mode: 'direct_download',
       blobUrl: dl.blobUrl,
+      directUrl: dl.directUrl,
       filename,
       sizeBytes: dl.sizeBytes,
       fallbackUrl,
@@ -813,8 +1117,8 @@ export async function startSameWindowApkUpdate(params: {
     fallbackUrl,
     message:
       dl.reason === 'cookie_blocked'
-        ? 'Direct file download needs a quick confirmation tap in your browser.'
-        : 'Could not finish downloading the update package.',
+        ? 'Tap "Open Direct Download & Install" below to download cleanly in Chrome.'
+        : 'Could not finish downloading the package.',
   };
 }
 
@@ -852,6 +1156,9 @@ export const DEFAULT_MOBILE_APP_CONFIG: MobileAppConfig = {
   iosProfileUrl: '/downloads/qismatdraw-ios.mobileconfig',
   iosProfileAvailable: true,
   iosProfileSizeBytes: 0,
+  iosAppVersion: INSTALLED_MOBILE_APP_VERSION,
+  minAndroidVersion: '6.0',
+  minIosVersion: '12.0',
   downloadPath: '/download',
 };
 

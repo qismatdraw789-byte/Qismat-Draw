@@ -9,9 +9,39 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
+  html[data-app-font="outfit"] {
+    --font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-app-font="editorial"] {
+    --font-display: 'Playfair Display', Georgia, serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-app-font="condensed"] {
+    --font-display: 'Oswald', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
   html[lang="ur"] {
     --font-display: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'Noto Sans Arabic', 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  html[lang="ur"][data-app-font="outfit"] {
+    --font-display: 'Noto Sans Arabic', 'Outfit', system-ui, -apple-system, sans-serif;
+    --font-body: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  html[lang="ur"][data-app-font="editorial"] {
+    --font-display: 'Noto Sans Arabic', 'Playfair Display', Georgia, serif;
+    --font-body: 'Noto Sans Arabic', 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  html[lang="ur"][data-app-font="condensed"] {
+    --font-display: 'Noto Sans Arabic', 'Oswald', system-ui, -apple-system, sans-serif;
+    --font-body: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 
   html, body {
@@ -39,6 +69,14 @@
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.font-price-serif {
+  font-family: 'Playfair Display', Georgia, serif;
+}
+
+.font-price-condensed {
+  font-family: 'Oswald', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
 .entry-ticket-notch {

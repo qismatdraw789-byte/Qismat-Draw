@@ -1,6 +1,6 @@
 {
   "name": "qismatdraw-mobile-wrapper",
-  "version": "1.0.0",
+  "version": "1.0.7",
   "private": true,
   "description": "Direct-install Android APK and Apple iOS mobile wrapper for QismatDraw",
   "scripts": {

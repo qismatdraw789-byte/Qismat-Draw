@@ -1,13 +1,20 @@
 package app.qismatdraw.mobile;
 
+import android.app.DownloadManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.URLUtil;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.core.content.FileProvider;
@@ -16,6 +23,7 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
@@ -58,7 +66,18 @@ public class MainActivity extends BridgeActivity {
             cookieManager.setAcceptCookie(true);
             cookieManager.setAcceptThirdPartyCookies(webView, true);
 
-            webView.addJavascriptInterface(new QismatNativeUpdaterBridge(), "QismatNativeUpdater");
+            QismatNativeUpdaterBridge updaterBridge = new QismatNativeUpdaterBridge();
+            webView.addJavascriptInterface(updaterBridge, "QismatNativeUpdater");
+            webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                if (url == null || url.trim().isEmpty()) return;
+                String guessed = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                if (guessed == null || guessed.trim().isEmpty()) {
+                    guessed = "QismatDraw.apk";
+                }
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    updaterBridge.downloadToDownloadsFolder(url, guessed);
+                }
+            });
         }
     }
 
@@ -230,8 +249,28 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
 
+        private void enqueueSystemDownloadManager(String url, String filename, String cookies) {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) {
+                throw new IllegalStateException("System DownloadManager is unavailable.");
+            }
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.setTitle(filename);
+            req.setDescription("Saving QismatDraw mobile package");
+            if (filename.toLowerCase().endsWith(".apk")) {
+                req.setMimeType("application/vnd.android.package-archive");
+            }
+            if (cookies != null && !cookies.isEmpty()) {
+                req.addRequestHeader("Cookie", cookies);
+            }
+            req.addRequestHeader("User-Agent", "QismatDraw-Android-Downloader/1.0");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
+            dm.enqueue(req);
+        }
+
         @JavascriptInterface
-        public boolean downloadAndInstall(String rawApkUrl, String rawVersion) {
+        public boolean downloadToDownloadsFolder(String rawApkUrl, String rawFilename) {
             if (rawApkUrl == null || rawApkUrl.trim().isEmpty()) {
                 emitUpdateEvent("error", 0, 0, 0, "Missing APK download URL.");
                 return false;
@@ -240,20 +279,18 @@ public class MainActivity extends BridgeActivity {
                 return false;
             }
 
-            final String safeVersion = (rawVersion == null ? "latest" : rawVersion.replaceAll("[^0-9A-Za-z._-]", ""));
+            final String cleanedName = (rawFilename == null ? "QismatDraw.apk" : rawFilename.replaceAll("[^0-9A-Za-z._-]", ""));
+            final String safeFilename = cleanedName.isEmpty() ? "QismatDraw.apk" : cleanedName;
             final String startUrl = rawApkUrl.trim();
 
             updateExecutor.execute(() -> {
                 HttpURLConnection conn = null;
-                File partFile = null;
+                Uri mediaUri = null;
                 try {
-                    cleanupOldUpdateApksSync();
-                    pendingInstallApk = null;
-                    waitingForInstallPermission = false;
-
-                    emitUpdateEvent("downloading", 0, 0, 0, "Connecting to update server...");
+                    emitUpdateEvent("downloading", 0, 0, 0, "Saving to mobile Downloads folder...");
 
                     String currentUrl = startUrl;
+                    CookieManager cookieManager = CookieManager.getInstance();
                     int redirects = 0;
                     while (redirects < 6) {
                         URL parsed = new URL(currentUrl);
@@ -266,8 +303,22 @@ public class MainActivity extends BridgeActivity {
                         conn.setConnectTimeout(20_000);
                         conn.setReadTimeout(60_000);
                         conn.setRequestMethod("GET");
-                        conn.setRequestProperty("User-Agent", "QismatDraw-Android-Updater/1.0");
+                        conn.setRequestProperty("User-Agent", "QismatDraw-Android-Downloader/1.0");
+                        String cookies = cookieManager.getCookie(currentUrl);
+                        if (cookies != null && !cookies.isEmpty()) {
+                            conn.setRequestProperty("Cookie", cookies);
+                        }
                         conn.connect();
+
+                        java.util.List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
+                        if (setCookies != null) {
+                            for (String sc : setCookies) {
+                                if (sc != null && !sc.isEmpty()) {
+                                    cookieManager.setCookie(currentUrl, sc);
+                                }
+                            }
+                            cookieManager.flush();
+                        }
 
                         int code = conn.getResponseCode();
                         if (
@@ -284,7 +335,7 @@ public class MainActivity extends BridgeActivity {
                                 throw new IllegalStateException("Redirect without Location header.");
                             }
                             if (location.toLowerCase().contains("__cookie_check")) {
-                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Preview cookie check prevented direct APK download.");
+                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Download Page in New Tab to save via Chrome.");
                                 return;
                             }
                             currentUrl = new URL(parsed, location).toString();
@@ -315,7 +366,246 @@ public class MainActivity extends BridgeActivity {
                         return;
                     }
 
+                    // On Android 6.0 - 9 (API < 29), delegate cleanly to system DownloadManager (saves to Downloads folder)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        String finalUrl = currentUrl;
+                        String cookies = cookieManager.getCookie(finalUrl);
+                        conn.disconnect();
+                        conn = null;
+                        enqueueSystemDownloadManager(finalUrl, safeFilename, cookies);
+                        emitUpdateEvent(
+                            "saved_to_downloads",
+                            100,
+                            0,
+                            0,
+                            "Started saving " + safeFilename + " into your mobile Downloads folder."
+                        );
+                        return;
+                    }
+
+                    // On Android 10+ (API 29+), stream directly into MediaStore.Downloads (public Downloads folder)
                     long totalBytes = conn.getContentLengthLong();
+                    ContentResolver resolver = getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeFilename);
+                    values.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                    mediaUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (mediaUri == null) {
+                        String finalUrl = currentUrl;
+                        String cookies = cookieManager.getCookie(finalUrl);
+                        conn.disconnect();
+                        conn = null;
+                        enqueueSystemDownloadManager(finalUrl, safeFilename, cookies);
+                        emitUpdateEvent(
+                            "saved_to_downloads",
+                            100,
+                            0,
+                            0,
+                            "Started saving " + safeFilename + " into your mobile Downloads folder."
+                        );
+                        return;
+                    }
+
+                    byte[] buffer = new byte[16384];
+                    byte[] headerProbe = new byte[4];
+                    int headerProbeLen = 0;
+                    long receivedBytes = 0;
+                    long lastEmitMs = 0;
+                    boolean magicChecked = false;
+
+                    try (
+                        InputStream in = new BufferedInputStream(conn.getInputStream());
+                        OutputStream out = resolver.openOutputStream(mediaUri)
+                    ) {
+                        if (out == null) {
+                            throw new IllegalStateException("Could not open Downloads output stream.");
+                        }
+                        int bytesRead;
+                        while ((bytesRead = in.read(buffer)) != -1) {
+                            if (!magicChecked) {
+                                int copyCount = Math.min(4 - headerProbeLen, bytesRead);
+                                System.arraycopy(buffer, 0, headerProbe, headerProbeLen, copyCount);
+                                headerProbeLen += copyCount;
+                                if (headerProbeLen >= 4) {
+                                    boolean isZipApk =
+                                        headerProbe[0] == 0x50 &&
+                                        headerProbe[1] == 0x4B &&
+                                        (headerProbe[2] == 0x03 || headerProbe[2] == 0x05 || headerProbe[2] == 0x07);
+                                    if (!isZipApk) {
+                                        emitUpdateEvent("cookie_blocked", 0, 0, 0, "Downloaded file is not a valid APK.");
+                                        resolver.delete(mediaUri, null, null);
+                                        mediaUri = null;
+                                        return;
+                                    }
+                                    magicChecked = true;
+                                }
+                            }
+                            out.write(buffer, 0, bytesRead);
+                            receivedBytes += bytesRead;
+
+                            long now = System.currentTimeMillis();
+                            if (now - lastEmitMs >= 120) {
+                                lastEmitMs = now;
+                                int pct = totalBytes > 0
+                                    ? (int) Math.min(99, Math.round((receivedBytes * 100.0) / totalBytes))
+                                    : 0;
+                                emitUpdateEvent("downloading", pct, receivedBytes, Math.max(totalBytes, 0), "");
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    if (!magicChecked || receivedBytes < 50_000 || (totalBytes > 0 && receivedBytes < totalBytes)) {
+                        resolver.delete(mediaUri, null, null);
+                        mediaUri = null;
+                        emitUpdateEvent("error", 0, receivedBytes, Math.max(totalBytes, 0), "Incomplete APK download.");
+                        return;
+                    }
+
+                    ContentValues publishValues = new ContentValues();
+                    publishValues.put(MediaStore.Downloads.IS_PENDING, 0);
+                    resolver.update(mediaUri, publishValues, null, null);
+                    mediaUri = null;
+
+                    emitUpdateEvent(
+                        "saved_to_downloads",
+                        100,
+                        receivedBytes,
+                        receivedBytes,
+                        "Saved " + safeFilename + " to your mobile Downloads folder!"
+                    );
+                } catch (Throwable err) {
+                    if (mediaUri != null) {
+                        try {
+                            getContentResolver().delete(mediaUri, null, null);
+                        } catch (Throwable ignored) {
+                            // Ignore cleanup error
+                        }
+                    }
+                    emitUpdateEvent(
+                        "error",
+                        0,
+                        0,
+                        0,
+                        err.getMessage() != null ? err.getMessage() : "Could not save APK to Downloads folder."
+                    );
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                    updateInProgress.set(false);
+                }
+            });
+
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean downloadAndInstall(String rawApkUrl, String rawVersion) {
+            if (rawApkUrl == null || rawApkUrl.trim().isEmpty()) {
+                emitUpdateEvent("error", 0, 0, 0, "Missing APK download URL.");
+                return false;
+            }
+            if (!updateInProgress.compareAndSet(false, true)) {
+                return false;
+            }
+
+            final String safeVersion = (rawVersion == null ? "latest" : rawVersion.replaceAll("[^0-9A-Za-z._-]", ""));
+            final String startUrl = rawApkUrl.trim();
+
+            updateExecutor.execute(() -> {
+                HttpURLConnection conn = null;
+                File partFile = null;
+                try {
+                    cleanupOldUpdateApksSync();
+                    pendingInstallApk = null;
+                    waitingForInstallPermission = false;
+
+                    emitUpdateEvent("downloading", 0, 0, 0, "Connecting to update server...");
+
+                    String currentUrl = startUrl;
+                    CookieManager cookieManager = CookieManager.getInstance();
+                    int redirects = 0;
+                    while (redirects < 6) {
+                        URL parsed = new URL(currentUrl);
+                        String proto = parsed.getProtocol() == null ? "" : parsed.getProtocol().toLowerCase();
+                        if (!"https".equals(proto) && !"http".equals(proto)) {
+                            throw new IllegalArgumentException("Unsupported download URL protocol.");
+                        }
+                        conn = (HttpURLConnection) parsed.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(20_000);
+                        conn.setReadTimeout(60_000);
+                        conn.setRequestMethod("GET");
+                        conn.setRequestProperty("User-Agent", "QismatDraw-Android-Updater/1.0");
+                        String cookies = cookieManager.getCookie(currentUrl);
+                        if (cookies != null && !cookies.isEmpty()) {
+                            conn.setRequestProperty("Cookie", cookies);
+                        }
+                        conn.connect();
+
+                        java.util.List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
+                        if (setCookies != null) {
+                            for (String sc : setCookies) {
+                                if (sc != null && !sc.isEmpty()) {
+                                    cookieManager.setCookie(currentUrl, sc);
+                                }
+                            }
+                            cookieManager.flush();
+                        }
+
+                        int code = conn.getResponseCode();
+                        if (
+                            code == HttpURLConnection.HTTP_MOVED_PERM ||
+                            code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                            code == HttpURLConnection.HTTP_SEE_OTHER ||
+                            code == 307 ||
+                            code == 308
+                        ) {
+                            String location = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (location == null || location.isEmpty()) {
+                                throw new IllegalStateException("Redirect without Location header.");
+                            }
+                            if (location.toLowerCase().contains("__cookie_check")) {
+                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to download the update in Chrome.");
+                                return;
+                            }
+                            currentUrl = new URL(parsed, location).toString();
+                            redirects++;
+                            continue;
+                        }
+                        if (code != HttpURLConnection.HTTP_OK) {
+                            if (code == 401 || code == 403) {
+                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Server requires browser session verification.");
+                                return;
+                            }
+                            throw new IllegalStateException("HTTP " + code);
+                        }
+                        break;
+                    }
+
+                    if (conn == null) {
+                        throw new IllegalStateException("Too many redirects while downloading APK.");
+                    }
+
+                    String contentType = conn.getContentType() != null ? conn.getContentType().toLowerCase() : "";
+                    if (
+                        contentType.contains("text/html") ||
+                        contentType.contains("application/json") ||
+                        contentType.contains("text/plain")
+                    ) {
+                        emitUpdateEvent("cookie_blocked", 0, 0, 0, "Server returned HTML instead of APK package.");
+                        return;
+                    }
+
+                    long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                        ? conn.getContentLengthLong()
+                        : conn.getContentLength();
                     File updatesDir = getUpdatesDirectory();
                     String targetName = "QismatDraw-v" + (safeVersion.isEmpty() ? "latest" : safeVersion) + ".apk";
                     partFile = new File(updatesDir, targetName + ".part");

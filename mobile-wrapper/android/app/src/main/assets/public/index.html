@@ -91,6 +91,59 @@
             return k >= 0 && k < len ? this[k] : undefined;
           };
         }
+        if (typeof Array.prototype.flat !== 'function') {
+          Array.prototype.flat = function (depth) {
+            var d = depth === undefined ? 1 : Number(depth) || 0;
+            var flatten = function (arr, lvl) {
+              var out = [];
+              for (var i = 0; i < arr.length; i++) {
+                if (Object.prototype.hasOwnProperty.call(arr, i)) {
+                  var v = arr[i];
+                  if (Array.isArray(v) && lvl > 0) {
+                    out = out.concat(flatten(v, lvl - 1));
+                  } else {
+                    out.push(v);
+                  }
+                }
+              }
+              return out;
+            };
+            return flatten(this, d);
+          };
+        }
+        if (typeof Array.prototype.flatMap !== 'function') {
+          Array.prototype.flatMap = function (callback, thisArg) {
+            var mapped = [];
+            for (var i = 0; i < this.length; i++) {
+              if (Object.prototype.hasOwnProperty.call(this, i)) {
+                var res = callback.call(thisArg, this[i], i, this);
+                if (Array.isArray(res)) {
+                  for (var j = 0; j < res.length; j++) mapped.push(res[j]);
+                } else {
+                  mapped.push(res);
+                }
+              }
+            }
+            return mapped;
+          };
+        }
+        if (typeof Promise !== 'undefined' && typeof Promise.allSettled !== 'function') {
+          Promise.allSettled = function (promises) {
+            var list = Array.from(promises || []);
+            return Promise.all(
+              list.map(function (p) {
+                return Promise.resolve(p).then(
+                  function (value) {
+                    return { status: 'fulfilled', value: value };
+                  },
+                  function (reason) {
+                    return { status: 'rejected', reason: reason };
+                  }
+                );
+              })
+            );
+          };
+        }
         function showBootFallback(msg) {
           if (window.__QISMAT_MOUNTED__) return;
           var root = document.getElementById('root');
@@ -119,8 +172,8 @@
         });
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-xAwVF2tv.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CbqgnsQQ.css">
+    <script type="module" crossorigin src="/assets/index-eT-62eHS.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DRtPeDQs.css">
   <link rel="manifest" href="/manifest.webmanifest"></head>
   <body class="bg-[#FAFAF9] text-zinc-900 antialiased selection:bg-emerald-900 selection:text-white">
     <div id="root">

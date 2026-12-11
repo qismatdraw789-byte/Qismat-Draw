@@ -2,17 +2,23 @@ import { useEffect, useMemo, useState } from 'react';
 import { Minus, Plus, Share2, ShoppingBag, Ticket as TicketIcon, Trophy } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
+  getTicketPriceClassName,
+  isLightHexColor,
+  resolveAppearanceSettings,
+} from '../lib/appearanceTheme';
+import {
   computeNextCalendarDayDrawIso,
   formatPkr,
   formatPktDateTime,
 } from '../lib/formatters';
-import type { DrawResult, Prize } from '../types/draw';
+import type { DrawResult, PaymentSettings, Prize } from '../types/draw';
 import { CountdownTimer } from './CountdownTimer';
 import { PrizePhotoFrame } from './PrizePhotoFrame';
 
 interface PrizeCardProps {
   prize: Prize;
   winnerDraw?: DrawResult;
+  paymentSettings?: Partial<PaymentSettings>;
   formatMoney?: (amountPkr: number) => string;
   onBuyTicket: (prize: Prize, quantity: number) => void;
   onAddToCart: (prize: Prize, quantity: number) => void;
@@ -23,6 +29,7 @@ interface PrizeCardProps {
 export function PrizeCard({
   prize,
   winnerDraw,
+  paymentSettings,
   formatMoney = formatPkr,
   onBuyTicket,
   onAddToCart,
@@ -30,6 +37,9 @@ export function PrizeCard({
   onSharePrize,
 }: PrizeCardProps) {
   const { isUrdu, t, translateCategory } = useLanguage();
+  const appearance = resolveAppearanceSettings(paymentSettings);
+  const priceHighlightClass = getTicketPriceClassName(appearance);
+  const buyButtonIsLight = isLightHexColor(appearance.buyButtonColor);
 
   const isCompleted = prize.status === 'completed' || prize.drawStatus === 'completed';
   const isActuallySoldOut =
@@ -238,7 +248,11 @@ export function PrizeCard({
                   <div className="text-[11px] font-bold text-zinc-700">{t('prize.ticketsToBuy')}</div>
                   <div className="text-[11px] font-mono-tabular text-zinc-500">
                     {formatMoney(prize.ticketPricePkr)} {t('prize.each')} · {t('prize.total')}{' '}
-                    <strong className="text-[#312ECB]">
+                    <strong
+                      style={{
+                        color: buyButtonIsLight ? '#312ECB' : appearance.buyButtonColor,
+                      }}
+                    >
                       {formatMoney(selectedQty * prize.ticketPricePkr)}
                     </strong>
                   </div>
@@ -289,12 +303,25 @@ export function PrizeCard({
                 <button
                   type="button"
                   onClick={() => onBuyTicket(prize, selectedQty)}
-                  className="flex-1 min-h-[48px] px-4 py-3 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.99] text-white text-xs sm:text-sm font-extrabold tracking-wide rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-sm"
+                  style={{
+                    backgroundColor: appearance.buyButtonColor,
+                    color: buyButtonIsLight ? '#18181B' : '#FFFFFF',
+                  }}
+                  className="flex-1 min-h-[48px] px-4 py-3 hover:brightness-90 active:scale-[0.99] text-xs sm:text-sm font-extrabold tracking-wide rounded-full transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-sm"
                 >
                   <TicketIcon className="w-4 h-4 shrink-0" />
-                  {isUrdu
-                    ? `${selectedQty} ${selectedQty === 1 ? t('prize.ticket') : t('prize.tickets')} ${t('prize.buy')} · ${formatMoney(selectedQty * prize.ticketPricePkr)}`
-                    : `${t('prize.buy')} ${selectedQty} ${selectedQty === 1 ? t('prize.ticket') : t('prize.tickets')} · ${formatMoney(selectedQty * prize.ticketPricePkr)}`}
+                  <span>
+                    {isUrdu
+                      ? `${selectedQty} ${selectedQty === 1 ? t('prize.ticket') : t('prize.tickets')} ${t('prize.buy')}`
+                      : `${t('prize.buy')} ${selectedQty} ${selectedQty === 1 ? t('prize.ticket') : t('prize.tickets')}`}{' '}
+                    ·{' '}
+                    <strong
+                      className={priceHighlightClass}
+                      style={{ color: appearance.ticketPriceColor }}
+                    >
+                      {formatMoney(selectedQty * prize.ticketPricePkr)}
+                    </strong>
+                  </span>
                 </button>
                 <button
                   type="button"

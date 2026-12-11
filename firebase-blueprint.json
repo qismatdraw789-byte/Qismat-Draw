@@ -270,6 +270,13 @@
         "androidUpdateUrl": { "type": "string", "maxLength": 300 },
         "androidUpdateNotes": { "type": "string", "maxLength": 300 },
         "forceAndroidUpdate": { "type": "boolean" },
+        "ticketPriceColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "buyButtonColor": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "ticketPriceFontFamily": { "type": "string", "enum": ["mono", "sans", "display", "serif", "condensed"] },
+        "ticketPriceFontWeight": { "type": "string", "enum": ["semibold", "bold", "extrabold", "black"] },
+        "ticketPriceItalic": { "type": "boolean" },
+        "ticketPriceSize": { "type": "string", "enum": ["normal", "large"] },
+        "appFontStyle": { "type": "string", "enum": ["default", "outfit", "editorial", "condensed"] },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

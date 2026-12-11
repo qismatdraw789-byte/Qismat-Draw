@@ -70,6 +70,7 @@ export function AppUpdatePrompt({
   const [resultMode, setResultMode] = useState<SameWindowUpdateMode | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [readyBlobUrl, setReadyBlobUrl] = useState('');
+  const [readyDirectUrl, setReadyDirectUrl] = useState('');
   const [readyFilename, setReadyFilename] = useState('');
   const [fallbackUrl, setFallbackUrl] = useState('');
   const [pushState, setPushState] = useState<PushPermissionState>(() => getPushPermissionState());
@@ -208,6 +209,7 @@ export function AppUpdatePrompt({
 
       setResultMode(res.mode);
       setFallbackUrl(res.fallbackUrl);
+      setReadyDirectUrl(res.directUrl || '');
 
       if (res.blobUrl) {
         if (readyBlobUrl && readyBlobUrl !== res.blobUrl) {
@@ -218,6 +220,8 @@ export function AppUpdatePrompt({
           }
         }
         setReadyBlobUrl(res.blobUrl);
+        setReadyFilename(res.filename);
+      } else if (res.directUrl) {
         setReadyFilename(res.filename);
       }
 
@@ -231,15 +235,15 @@ export function AppUpdatePrompt({
         );
       } else if (res.mode === 'direct_download') {
         setStatusMessage(
-          `QismatDraw v${updateInfo.latestVersion} downloaded and old app cache cleared! Open the downloaded APK notification or tap Install APK below to replace the old version.`
+          `QismatDraw v${updateInfo.latestVersion} download started! Open the downloaded APK notification or tap Install APK below to replace the old version.`
         );
       } else if (res.mode === 'cookie_blocked') {
         setStatusMessage(
-          'This preview session needs one tap in Chrome to start the direct APK download and install.'
+          'Tap "Open Direct Download & Install" below to download and install the latest APK directly in Chrome.'
         );
       } else {
         setStatusMessage(
-          res.message || 'Could not download automatically in this window. Tap Retry or Open Direct Installer.'
+          res.message || 'Could not download automatically in this window. Tap Retry or Open Direct Download & Install.'
         );
       }
     } finally {
@@ -426,9 +430,9 @@ export function AppUpdatePrompt({
                 </button>
               )}
 
-              {readyBlobUrl && readyFilename && (
+              {(readyBlobUrl || readyDirectUrl) && readyFilename && (
                 <a
-                  href={readyBlobUrl}
+                  href={readyBlobUrl || readyDirectUrl}
                   download={readyFilename}
                   className="w-full py-2 px-3 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
                 >

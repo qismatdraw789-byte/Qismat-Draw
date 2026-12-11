@@ -27,6 +27,7 @@ const config = {
       '*.firebaseapp.com',
       '*.web.app',
       'accounts.google.com',
+      '*.googleapis.com',
       '*.getsafepay.com',
       'sandbox.api.getsafepay.com',
       'api.getsafepay.com',

@@ -187,6 +187,11 @@ export interface AuditLogEntry {
   createdAt?: Timestamp;
 }
 
+export type TicketPriceFontFamily = 'mono' | 'sans' | 'display' | 'serif' | 'condensed';
+export type TicketPriceFontWeight = 'semibold' | 'bold' | 'extrabold' | 'black';
+export type TicketPriceSize = 'normal' | 'large';
+export type AppFontStylePreset = 'default' | 'outfit' | 'editorial' | 'condensed';
+
 export interface PaymentSettings {
   id: string;
   bankName: string;
@@ -221,6 +226,13 @@ export interface PaymentSettings {
   androidUpdateUrl?: string;
   androidUpdateNotes?: string;
   forceAndroidUpdate?: boolean;
+  ticketPriceColor?: string;
+  buyButtonColor?: string;
+  ticketPriceFontFamily?: TicketPriceFontFamily;
+  ticketPriceFontWeight?: TicketPriceFontWeight;
+  ticketPriceItalic?: boolean;
+  ticketPriceSize?: TicketPriceSize;
+  appFontStyle?: AppFontStylePreset;
   updatedAt?: Timestamp;
 }
 
