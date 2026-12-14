@@ -36,23 +36,35 @@ if (fs.existsSync(distDownloadsDir)) {
   fs.rmSync(distDownloadsDir, { recursive: true, force: true });
 }
 
+const isExcludedNativeAsset = (src) => {
+  const base = path.basename(src);
+  if (src.includes(`${path.sep}downloads${path.sep}`) || src.endsWith(`${path.sep}downloads`)) {
+    return true;
+  }
+  if (src.includes(`${path.sep}aistudio${path.sep}`) && /^Screenshot_/i.test(base)) {
+    return true;
+  }
+  if (base === 'sw.js' || /^workbox-[^/\\]+\.js$/i.test(base) || base === 'registerSW.js') {
+    return true;
+  }
+  return false;
+};
+
+const stripNativeServiceWorkers = (targetDir) => {
+  if (!fs.existsSync(targetDir)) return;
+  for (const entry of fs.readdirSync(targetDir)) {
+    if (entry === 'sw.js' || /^workbox-[^/\\]+\.js$/i.test(entry) || entry === 'registerSW.js') {
+      fs.rmSync(path.join(targetDir, entry), { force: true });
+    }
+  }
+};
+
 const copyDistToTarget = (targetDir) => {
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
   fs.cpSync(distDir, targetDir, {
     recursive: true,
-    filter: (src) => {
-      if (src.includes(`${path.sep}downloads${path.sep}`) || src.endsWith(`${path.sep}downloads`)) {
-        return false;
-      }
-      if (
-        src.includes(`${path.sep}aistudio${path.sep}`) &&
-        /^Screenshot_/i.test(path.basename(src))
-      ) {
-        return false;
-      }
-      return true;
-    },
+    filter: (src) => !isExcludedNativeAsset(src),
   });
 };
 
@@ -62,13 +74,32 @@ if (fs.existsSync(capBin)) {
   console.log('Running official Capacitor Android & iOS sync (`npx cap sync`)...');
   execSync('npx cap sync', { cwd: wrapperDir, stdio: 'inherit' });
 } else {
-  // Safe direct sync of assets/public into both Android and iOS native wrappers
+  // Safe direct sync of assets/public and capacitor.config.json into both Android and iOS native wrappers
   console.log('Syncing latest dist/ web assets into Android assets/public and iOS App/public...');
   copyDistToTarget(androidPublicDir);
   if (fs.existsSync(path.dirname(iosPublicDir))) {
     copyDistToTarget(iosPublicDir);
   }
+  try {
+    const { createRequire } = await import('node:module');
+    const require = createRequire(import.meta.url);
+    const capConfig = require(path.join(wrapperDir, 'capacitor.config.js'));
+    const configJson = `${JSON.stringify(capConfig, null, '\t')}\n`;
+    const androidCapConfigPath = path.join(path.dirname(androidPublicDir), 'capacitor.config.json');
+    if (fs.existsSync(path.dirname(androidCapConfigPath))) {
+      fs.writeFileSync(androidCapConfigPath, configJson, 'utf8');
+    }
+    const iosCapConfigPath = path.join(path.dirname(iosPublicDir), 'capacitor.config.json');
+    if (fs.existsSync(path.dirname(iosCapConfigPath))) {
+      fs.writeFileSync(iosCapConfigPath, configJson, 'utf8');
+    }
+  } catch (cfgErr) {
+    console.warn('Warning: could not sync capacitor.config.json:', cfgErr instanceof Error ? cfgErr.message : cfgErr);
+  }
 }
+
+stripNativeServiceWorkers(androidPublicDir);
+stripNativeServiceWorkers(iosPublicDir);
 
 for (const [label, targetDir] of [
   ['Android', androidPublicDir],

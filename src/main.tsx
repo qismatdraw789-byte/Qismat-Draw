@@ -8,12 +8,17 @@ import {
   initMobileSessionAndApiBridge,
   isRunningInsideNativeWrapper,
 } from './lib/mobileSessionBridge.ts';
-import { cleanupOutdatedAppStorage } from './lib/mobileAppConfig.ts';
+import {
+  cleanupOutdatedAppStorage,
+  clearStaleCachesOnStartupSync,
+} from './lib/mobileAppConfig.ts';
 import './index.css';
 
+let appJustUpgraded = false;
 try {
   initMobileSessionAndApiBridge();
-  void cleanupOutdatedAppStorage();
+  appJustUpgraded = clearStaleCachesOnStartupSync();
+  void cleanupOutdatedAppStorage(undefined, appJustUpgraded);
 } catch (err) {
   console.error('Mobile bridge init error:', err);
 }

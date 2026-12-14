@@ -20,7 +20,10 @@ export interface MobileAppConfig {
   downloadPath: string;
 }
 
-export const INSTALLED_MOBILE_APP_VERSION = '1.0.7';
+export const INSTALLED_MOBILE_APP_VERSION = '1.0.8';
+export const APP_BUILD_ID = String(
+  import.meta.env.VITE_APP_BUILD_ID || INSTALLED_MOBILE_APP_VERSION
+).trim();
 
 export function normalizeAppVersion(raw?: string): string {
   const cleaned = String(raw || '')
@@ -234,13 +237,44 @@ export function triggerPendingNativeApkInstall(): boolean {
 }
 
 const VERSION_MARKER_STORAGE_KEY = 'qismatdraw_installed_version_marker';
+const BUILD_ID_MARKER_STORAGE_KEY = 'qismatdraw_build_id_marker';
+
+/**
+ * Synchronously purges stale cached theme/update markers when a new app build starts
+ * so Android WebView and mobile browsers never paint stale theme CSS/JS/localStorage.
+ * Preserves Firebase Auth persistence, language, and currency preferences.
+ */
+export function clearStaleCachesOnStartupSync(): boolean {
+  if (typeof window === 'undefined') return false;
+  let didUpgrade = false;
+  try {
+    const previousVersion = window.localStorage.getItem(VERSION_MARKER_STORAGE_KEY) || '';
+    const previousBuildId = window.localStorage.getItem(BUILD_ID_MARKER_STORAGE_KEY) || '';
+    if (
+      previousVersion !== INSTALLED_MOBILE_APP_VERSION ||
+      previousBuildId !== APP_BUILD_ID
+    ) {
+      didUpgrade = Boolean(previousVersion || previousBuildId);
+      // Always purge cached theme/appearance & update banners on version or build change
+      window.localStorage.removeItem('qismatdraw_cached_appearance_v1');
+      window.localStorage.removeItem('qismatdraw_notified_update_version');
+      window.sessionStorage.removeItem('qismatdraw_dismissed_update_version');
+      window.localStorage.setItem(VERSION_MARKER_STORAGE_KEY, INSTALLED_MOBILE_APP_VERSION);
+      window.localStorage.setItem(BUILD_ID_MARKER_STORAGE_KEY, APP_BUILD_ID);
+    }
+  } catch {
+    // Ignore restricted storage errors
+  }
+  return didUpgrade;
+}
 
 /**
  * Automatically purges old version temporary files, stale APK update dismissal keys,
- * and legacy runtime caches when a new app version starts or completes downloading.
+ * and legacy runtime caches when a new app version/build starts or completes downloading.
  */
 export async function cleanupOutdatedAppStorage(
-  activeVersion = INSTALLED_MOBILE_APP_VERSION
+  activeVersion = INSTALLED_MOBILE_APP_VERSION,
+  forceClearAllCaches = false
 ): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
@@ -249,23 +283,32 @@ export async function cleanupOutdatedAppStorage(
     // Non-blocking native cleanup
   }
 
+  let versionChanged = forceClearAllCaches;
   try {
     const previousMarker = window.localStorage.getItem(VERSION_MARKER_STORAGE_KEY) || '';
-    if (previousMarker && previousMarker !== activeVersion) {
+    const previousBuildId = window.localStorage.getItem(BUILD_ID_MARKER_STORAGE_KEY) || '';
+    if (previousMarker !== activeVersion || previousBuildId !== APP_BUILD_ID) {
+      versionChanged = true;
+      window.localStorage.removeItem('qismatdraw_cached_appearance_v1');
       window.sessionStorage.removeItem('qismatdraw_dismissed_update_version');
       window.localStorage.removeItem('qismatdraw_notified_update_version');
     }
     window.localStorage.setItem(VERSION_MARKER_STORAGE_KEY, activeVersion);
+    window.localStorage.setItem(BUILD_ID_MARKER_STORAGE_KEY, APP_BUILD_ID);
   } catch {
     // Ignore restricted storage errors
   }
 
   try {
+    const isNativeCap = Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
     if ('caches' in window && typeof window.caches?.keys === 'function') {
       const cacheNames = await window.caches.keys();
       await Promise.all(
         cacheNames
           .filter((name) => {
+            if (isNativeCap || versionChanged) return true;
             const lower = name.toLowerCase();
             if (lower.includes(activeVersion.toLowerCase())) return false;
             return (

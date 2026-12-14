@@ -56,29 +56,26 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install root web dependencies & run typecheck
-        run: |
-          npm ci || npm install
-          npm run lint
-
       - name: Build latest production web bundle
         env:
           VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+          VITE_APP_BUILD_ID: 1.1.${{ github.run_number }}-${{ github.sha }}
         run: |
+          npm ci || npm install
+          npm run lint
+          rm -rf dist mobile-wrapper/android/app/src/main/assets/public
           npm run build
           rm -rf dist/downloads
           test -f dist/index.html
+          BUILT_JS=$(grep -oE 'assets/index-[^"'\'']+\.js' dist/index.html | head -n 1 || true)
+          echo "Built web bundle: $BUILT_JS"
+          test -n "$BUILT_JS"
           ls -la dist/assets
 
-      - name: Install Capacitor wrapper dependencies & sync Android project
+      - name: Install Capacitor wrapper dependencies
         working-directory: mobile-wrapper
-        env:
-          QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
         run: |
           npm ci --legacy-peer-deps || npm install --legacy-peer-deps
-          node scripts/prepare-assets.mjs
-          npx cap sync android
-          test -f android/app/src/main/assets/public/index.html
 
       - name: Configure Android signing (Release via GitHub Secrets or automatic Debug fallback)
         id: signing
@@ -105,17 +102,35 @@ jobs:
             echo "::notice::Release signing secrets are not configured. Building an installable Debug APK automatically."
           fi
 
-      - name: Build Android APK (Release or Debug)
-        working-directory: mobile-wrapper/android
+      - name: Sync latest dist into Android & compile APK with Gradle
         env:
+          VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+          VITE_APP_BUILD_ID: 1.1.${{ github.run_number }}-${{ github.sha }}
+          QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
           ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
           ANDROID_VERSION_NAME: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
           BUILD_VARIANT: ${{ steps.signing.outputs.build_variant }}
         run: |
+          # Always run fresh web build + npx cap sync android immediately before Gradle compilation
+          rm -rf dist mobile-wrapper/android/app/src/main/assets/public
+          npm run build
+          rm -rf dist/downloads
+
+          cd mobile-wrapper
+          node scripts/prepare-assets.mjs
+          npx cap sync android
+          rm -f android/app/src/main/assets/public/sw.js android/app/src/main/assets/public/workbox-*.js android/app/src/main/assets/public/registerSW.js
+          test -f android/app/src/main/assets/public/index.html
+          cmp -s ../dist/index.html android/app/src/main/assets/public/index.html
+
+          # Keep versionCode strictly higher than legacy 10007 so upgrades never fail with VERSION_DOWNGRADE
+          export ANDROID_VERSION_CODE=$((10100 + ${GITHUB_RUN_NUMBER:-1}))
+          echo "Building Android APK versionName=$ANDROID_VERSION_NAME versionCode=$ANDROID_VERSION_CODE"
+
+          cd android
           chmod +x ./gradlew
           if [ "$BUILD_VARIANT" = "release" ]; then
             echo "Building signed Release APK..."
@@ -146,11 +161,16 @@ jobs:
           cp "$APK_SOURCE" "artifacts/qismatdraw.apk"
           cp "$APK_SOURCE" "artifacts/qismatdraw-${BUILD_VARIANT}-v1.1.${{ github.run_number }}.apk"
 
-          # Verify latest web bundle is packaged inside the APK
+          # Verify latest web bundle is packaged inside the APK and matches dist/index.html
           unzip -l "artifacts/qismatdraw.apk" | grep -q "assets/public/index.html"
+          DIST_JS=$(grep -oE 'assets/index-[^"'\'']+\.js' dist/index.html | head -n 1 || true)
           BUNDLED_JS=$(unzip -l "artifacts/qismatdraw.apk" | grep -oE 'assets/public/assets/index-[^[:space:]]+\.js' | head -n 1 || true)
-          if [ -z "$BUNDLED_JS" ]; then
-            echo "::error::Compiled JS bundle missing from APK!"
+          if [ -z "$BUNDLED_JS" ] || [ -z "$DIST_JS" ]; then
+            echo "::error::Compiled JS bundle missing from APK or dist!"
+            exit 1
+          fi
+          if ! echo "$BUNDLED_JS" | grep -qF "$DIST_JS"; then
+            echo "::error::APK bundle mismatch! Expected $DIST_JS inside APK, found $BUNDLED_JS"
             exit 1
           fi
 
@@ -167,7 +187,7 @@ jobs:
           {
             echo "## QismatDraw Android APK Build Summary"
             echo "- **Build Type:** \`$BUILD_VARIANT\`"
-            echo "- **Version:** \`${{ inputs.version_name || format('1.1.{0}', github.run_number) }}\` (code \`${{ github.run_number }}\`)"
+            echo "- **Version:** \`${{ inputs.version_name || format('1.1.{0}', github.run_number) }}\` (code \`$((10100 + ${{ github.run_number }}))\`)"
             echo "- **APK File:** \`qismatdraw.apk\` (\`$APK_SIZE\`)"
             echo "- **Bundled Web Bundle:** \`$BUNDLED_JS\`"
             if [ "$BUILD_VARIANT" = "debug" ]; then

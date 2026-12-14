@@ -57,12 +57,5 @@
 				"alert"
 			]
 		}
-	},
-	"packageClassList": [
-		"AppPlugin",
-		"CAPBrowserPlugin",
-		"PushNotificationsPlugin",
-		"SplashScreenPlugin",
-		"StatusBarPlugin"
-	]
+	}
 }

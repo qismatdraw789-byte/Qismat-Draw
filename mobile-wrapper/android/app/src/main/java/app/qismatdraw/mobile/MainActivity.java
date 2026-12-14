@@ -5,6 +5,8 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -48,6 +50,7 @@ public class MainActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
             webView.setBackgroundColor(Color.parseColor("#04145E"));
+            clearStaleWebViewCacheIfApkUpdated(webView);
 
             WebSettings settings = webView.getSettings();
             settings.setJavaScriptEnabled(true);
@@ -155,6 +158,27 @@ public class MainActivity extends BridgeActivity {
 
     private void cleanupOldUpdateApksAsync() {
         updateExecutor.execute(this::cleanupOldUpdateApksSync);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void clearStaleWebViewCacheIfApkUpdated(WebView webView) {
+        try {
+            PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long vCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? pkgInfo.getLongVersionCode()
+                : (long) pkgInfo.versionCode;
+            String vName = pkgInfo.versionName == null ? "" : pkgInfo.versionName;
+            String currentSig = vCode + ":" + vName + ":" + pkgInfo.lastUpdateTime;
+            SharedPreferences prefs = getSharedPreferences("qismatdraw_webview_prefs", Context.MODE_PRIVATE);
+            String previousSig = prefs.getString("last_apk_build_signature", "");
+            if (!currentSig.equals(previousSig)) {
+                webView.clearCache(true);
+                webView.clearFormData();
+                prefs.edit().putString("last_apk_build_signature", currentSig).apply();
+            }
+        } catch (Throwable ignored) {
+            // Non-blocking fallback
+        }
     }
 
     private void emitUpdateEvent(

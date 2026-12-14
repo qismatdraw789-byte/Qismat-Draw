@@ -1,3 +1,5 @@
+// Bundles local web build from ../dist into android/app/src/main/assets/public by default.
+// Set QISMATDRAW_APP_URL only when building a live-hosted remote WebView shell.
 const liveAppUrl = (process.env.QISMATDRAW_APP_URL || '').trim().replace(/\/+$/, '');
 let appHostname = 'localhost';
 if (liveAppUrl) {
@@ -19,7 +21,7 @@ const config = {
     cleartext: false,
     androidScheme: 'https',
     iosScheme: 'capacitor',
-    allowNavigation: [
+    allowNavigation: Array.from(new Set([
       appHostname,
       'localhost',
       '*.qismatdraw.app',
@@ -31,7 +33,7 @@ const config = {
       '*.getsafepay.com',
       'sandbox.api.getsafepay.com',
       'api.getsafepay.com',
-    ],
+    ])),
   },
   android: {
     allowMixedContent: false,

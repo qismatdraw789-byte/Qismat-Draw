@@ -8,6 +8,9 @@ import { defineConfig } from 'vite';
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(async ({ command }) => {
+  const appBuildId =
+    (process.env.VITE_APP_BUILD_ID || '').trim() ||
+    `${process.env.npm_package_version || '1.0.8'}-${Date.now()}`;
   const pwaPlugins =
     command === 'build'
       ? [
@@ -161,6 +164,9 @@ export default defineConfig(async ({ command }) => {
         },
       },
     ],
+    define: {
+      'import.meta.env.VITE_APP_BUILD_ID': JSON.stringify(appBuildId),
+    },
     optimizeDeps: {
       entries: ['index.html'],
     },

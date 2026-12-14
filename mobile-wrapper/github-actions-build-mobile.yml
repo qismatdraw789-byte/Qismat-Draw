@@ -41,21 +41,21 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build production web app
+      - name: Build production web app & sync Capacitor Android
         env:
           VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
-        run: |
-          npm ci || npm install
-          npm run build
-          rm -rf dist/downloads
-      - name: Sync Capacitor Android project
-        working-directory: mobile-wrapper
-        env:
+          VITE_APP_BUILD_ID: 1.1.${{ github.run_number }}-${{ github.sha }}
           QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
         run: |
+          npm ci || npm install
+          rm -rf dist mobile-wrapper/android/app/src/main/assets/public
+          npm run build
+          rm -rf dist/downloads
+          cd mobile-wrapper
           npm ci --legacy-peer-deps || npm install --legacy-peer-deps
           node scripts/prepare-assets.mjs
           npx cap sync android
+          rm -f android/app/src/main/assets/public/sw.js android/app/src/main/assets/public/workbox-*.js android/app/src/main/assets/public/registerSW.js
       - name: Configure signing or debug fallback
         id: signing
         env:
@@ -81,10 +81,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
           ANDROID_VERSION_NAME: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
           BUILD_VARIANT: ${{ steps.signing.outputs.build_variant }}
         run: |
+          export ANDROID_VERSION_CODE=$((10100 + ${GITHUB_RUN_NUMBER:-1}))
           chmod +x ./gradlew
           if [ "$BUILD_VARIANT" = "release" ]; then
             ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --stacktrace

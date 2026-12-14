@@ -20,6 +20,7 @@ if [ ! -d "node_modules" ]; then
 fi
 
 echo "Building web assets in root..."
+rm -rf "$ROOT_DIR/dist" "$WRAPPER_DIR/android/app/src/main/assets/public"
 (cd "$ROOT_DIR" && npm run build)
 
 if [ ! -d "android" ]; then
@@ -30,6 +31,9 @@ fi
 node scripts/prepare-assets.mjs
 rm -rf "$ROOT_DIR/dist/downloads"
 npx cap sync android
+rm -f "$WRAPPER_DIR/android/app/src/main/assets/public/sw.js" \
+  "$WRAPPER_DIR/android/app/src/main/assets/public/workbox-"*.js \
+  "$WRAPPER_DIR/android/app/src/main/assets/public/registerSW.js"
 
 cd "$WRAPPER_DIR/android"
 chmod +x ./gradlew
