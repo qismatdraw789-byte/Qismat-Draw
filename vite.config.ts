@@ -8,9 +8,13 @@ import { defineConfig } from 'vite';
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(async ({ command }) => {
+  const mobileAppVersion =
+    (process.env.VITE_MOBILE_APP_VERSION || process.env.ANDROID_VERSION_NAME || '1.0.8')
+      .trim()
+      .replace(/^v/i, '') || '1.0.8';
   const appBuildId =
     (process.env.VITE_APP_BUILD_ID || '').trim() ||
-    `${process.env.npm_package_version || '1.0.8'}-${Date.now()}`;
+    `${process.env.npm_package_version || mobileAppVersion}-${Date.now()}`;
   const pwaPlugins =
     command === 'build'
       ? [
@@ -166,6 +170,7 @@ export default defineConfig(async ({ command }) => {
     ],
     define: {
       'import.meta.env.VITE_APP_BUILD_ID': JSON.stringify(appBuildId),
+      'import.meta.env.VITE_MOBILE_APP_VERSION': JSON.stringify(mobileAppVersion),
     },
     optimizeDeps: {
       entries: ['index.html'],

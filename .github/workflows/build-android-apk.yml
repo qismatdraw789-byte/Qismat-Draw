@@ -59,6 +59,7 @@ jobs:
       - name: Build latest production web bundle
         env:
           VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+          VITE_MOBILE_APP_VERSION: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
           VITE_APP_BUILD_ID: 1.1.${{ github.run_number }}-${{ github.sha }}
         run: |
           npm ci || npm install
@@ -105,6 +106,7 @@ jobs:
       - name: Sync latest dist into Android & compile APK with Gradle
         env:
           VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+          VITE_MOBILE_APP_VERSION: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
           VITE_APP_BUILD_ID: 1.1.${{ github.run_number }}-${{ github.sha }}
           QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
           ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}

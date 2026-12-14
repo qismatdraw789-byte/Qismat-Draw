@@ -23,6 +23,7 @@ import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -204,6 +205,28 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private static boolean isAuthOrCookieInterstitialUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        String lower = rawUrl.toLowerCase();
+        return lower.contains("__cookie_check")
+            || lower.contains("applet-auth-bridge")
+            || lower.contains("accounts.google.com")
+            || lower.contains("servicelogin")
+            || lower.contains("aistudio.google.com/");
+    }
+
+    private static void copyFileStream(File src, File dst) throws Exception {
+        try (InputStream in = new BufferedInputStream(new FileInputStream(src));
+             OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16384];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
+            out.flush();
+        }
+    }
+
     private void launchApkInstaller(File apkFile) {
         if (apkFile == null || !apkFile.exists()) {
             emitUpdateEvent("error", 0, 0, 0, "Downloaded APK file was not found.");
@@ -316,7 +339,11 @@ public class MainActivity extends BridgeActivity {
                     String currentUrl = startUrl;
                     CookieManager cookieManager = CookieManager.getInstance();
                     int redirects = 0;
-                    while (redirects < 6) {
+                    while (redirects < 10) {
+                        if (isAuthOrCookieInterstitialUrl(currentUrl)) {
+                            emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to save cleanly in Chrome.");
+                            return;
+                        }
                         URL parsed = new URL(currentUrl);
                         String proto = parsed.getProtocol() == null ? "" : parsed.getProtocol().toLowerCase();
                         if (!"https".equals(proto) && !"http".equals(proto)) {
@@ -358,11 +385,12 @@ public class MainActivity extends BridgeActivity {
                             if (location == null || location.isEmpty()) {
                                 throw new IllegalStateException("Redirect without Location header.");
                             }
-                            if (location.toLowerCase().contains("__cookie_check")) {
-                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Download Page in New Tab to save via Chrome.");
+                            String resolvedLocation = new URL(parsed, location).toString();
+                            if (isAuthOrCookieInterstitialUrl(location) || isAuthOrCookieInterstitialUrl(resolvedLocation)) {
+                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to save cleanly in Chrome.");
                                 return;
                             }
-                            currentUrl = new URL(parsed, location).toString();
+                            currentUrl = resolvedLocation;
                             redirects++;
                             continue;
                         }
@@ -380,8 +408,10 @@ public class MainActivity extends BridgeActivity {
                         throw new IllegalStateException("Too many redirects while downloading APK.");
                     }
 
+                    String resolvedUrlAfterConnect = conn.getURL() != null ? conn.getURL().toString() : currentUrl;
                     String contentType = conn.getContentType() != null ? conn.getContentType().toLowerCase() : "";
                     if (
+                        isAuthOrCookieInterstitialUrl(resolvedUrlAfterConnect) ||
                         contentType.contains("text/html") ||
                         contentType.contains("application/json") ||
                         contentType.contains("text/plain")
@@ -553,7 +583,11 @@ public class MainActivity extends BridgeActivity {
                     String currentUrl = startUrl;
                     CookieManager cookieManager = CookieManager.getInstance();
                     int redirects = 0;
-                    while (redirects < 6) {
+                    while (redirects < 10) {
+                        if (isAuthOrCookieInterstitialUrl(currentUrl)) {
+                            emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to download the update in Chrome.");
+                            return;
+                        }
                         URL parsed = new URL(currentUrl);
                         String proto = parsed.getProtocol() == null ? "" : parsed.getProtocol().toLowerCase();
                         if (!"https".equals(proto) && !"http".equals(proto)) {
@@ -595,11 +629,12 @@ public class MainActivity extends BridgeActivity {
                             if (location == null || location.isEmpty()) {
                                 throw new IllegalStateException("Redirect without Location header.");
                             }
-                            if (location.toLowerCase().contains("__cookie_check")) {
+                            String resolvedLocation = new URL(parsed, location).toString();
+                            if (isAuthOrCookieInterstitialUrl(location) || isAuthOrCookieInterstitialUrl(resolvedLocation)) {
                                 emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to download the update in Chrome.");
                                 return;
                             }
-                            currentUrl = new URL(parsed, location).toString();
+                            currentUrl = resolvedLocation;
                             redirects++;
                             continue;
                         }
@@ -617,8 +652,10 @@ public class MainActivity extends BridgeActivity {
                         throw new IllegalStateException("Too many redirects while downloading APK.");
                     }
 
+                    String resolvedUrlAfterConnect = conn.getURL() != null ? conn.getURL().toString() : currentUrl;
                     String contentType = conn.getContentType() != null ? conn.getContentType().toLowerCase() : "";
                     if (
+                        isAuthOrCookieInterstitialUrl(resolvedUrlAfterConnect) ||
                         contentType.contains("text/html") ||
                         contentType.contains("application/json") ||
                         contentType.contains("text/plain")
@@ -689,7 +726,9 @@ public class MainActivity extends BridgeActivity {
                     }
 
                     if (!partFile.renameTo(finalFile)) {
-                        throw new IllegalStateException("Could not finalize downloaded APK file.");
+                        copyFileStream(partFile, finalFile);
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
                     }
 
                     pendingInstallApk = finalFile;

@@ -180,6 +180,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       filename,
       fallbackTotalBytes: config.androidApkSizeBytes || 0,
       keepBlobUrl: true,
+      preferDirectNavigation: true,
       onProgress: (p) => setAndroidProgress(p),
     });
 

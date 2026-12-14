@@ -222,7 +222,7 @@ export function AppDownloadOptions({
   const publicApkUrl = resolvePublicMobilePackageUrl(config.androidApkUrl, publicShareOrigin);
   const apkFilename = `QismatDraw-v${config.androidApkVersion}.apk`;
 
-  const handleDownloadAndroidApk = useCallback(async () => {
+  const handleDownloadAndroidApk = useCallback(async (preferDirectNavigation = false) => {
     if (!config.androidApkUrl || apkDownloading) return;
 
     if (isInsideNativeApp) {
@@ -263,6 +263,7 @@ export function AppDownloadOptions({
         filename: apkFilename,
         fallbackTotalBytes: config.androidApkSizeBytes,
         keepBlobUrl: true,
+        preferDirectNavigation,
         onProgress: (progress) => setDownloadProgress(progress),
       });
 
@@ -425,7 +426,7 @@ export function AppDownloadOptions({
       } catch {
         // Ignore history restrictions
       }
-      void handleDownloadAndroidApk();
+      void handleDownloadAndroidApk(true);
     }
   }, [
     config.androidApkAvailable,
@@ -474,7 +475,7 @@ export function AppDownloadOptions({
             <button
               type="button"
               disabled={apkDownloading}
-              onClick={handleDownloadAndroidApk}
+              onClick={() => void handleDownloadAndroidApk(true)}
               title={`Tap to download QismatDraw v${config.androidApkVersion} APK`}
               className="text-[11px] font-mono-tabular font-extrabold px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
             >
@@ -548,7 +549,7 @@ export function AppDownloadOptions({
             <button
               type="button"
               disabled={apkDownloading}
-              onClick={handleDownloadAndroidApk}
+              onClick={() => void handleDownloadAndroidApk(true)}
               className="w-full py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
             >
               {apkDownloading ? (

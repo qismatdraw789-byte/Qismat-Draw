@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDownToLine,
   Bell,
   CheckCircle2,
@@ -398,13 +399,11 @@ export function AppUpdatePrompt({
               }`}
             >
               <div className="flex items-start gap-2 font-semibold">
-                <CheckCircle2
-                  className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    resultMode === 'cookie_blocked' || resultMode === 'error'
-                      ? 'text-amber-700'
-                      : 'text-emerald-700'
-                  }`}
-                />
+                {resultMode === 'cookie_blocked' || resultMode === 'error' ? (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                )}
                 <span>{statusMessage}</span>
               </div>
 
@@ -430,7 +429,7 @@ export function AppUpdatePrompt({
                 </button>
               )}
 
-              {(readyBlobUrl || readyDirectUrl) && readyFilename && (
+              {(readyBlobUrl || readyDirectUrl) && readyFilename && resultMode !== 'cookie_blocked' && resultMode !== 'error' && (
                 <a
                   href={readyBlobUrl || readyDirectUrl}
                   download={readyFilename}
@@ -445,7 +444,11 @@ export function AppUpdatePrompt({
                 <button
                   type="button"
                   onClick={() =>
-                    void openExternalUrlInBrowser(fallbackUrl || updateInfo.directApkUrl)
+                    void openExternalUrlInBrowser(
+                      updateInfo.hasCustomUpdateUrl
+                        ? updateInfo.updateUrl
+                        : fallbackUrl || updateInfo.updateUrl || updateInfo.directApkUrl
+                    )
                   }
                   className="w-full py-2 px-3 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >

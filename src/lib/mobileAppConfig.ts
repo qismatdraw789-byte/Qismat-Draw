@@ -20,7 +20,8 @@ export interface MobileAppConfig {
   downloadPath: string;
 }
 
-export const INSTALLED_MOBILE_APP_VERSION = '1.0.8';
+export const INSTALLED_MOBILE_APP_VERSION =
+  normalizeAppVersion(import.meta.env.VITE_MOBILE_APP_VERSION) || '1.0.8';
 export const APP_BUILD_ID = String(
   import.meta.env.VITE_APP_BUILD_ID || INSTALLED_MOBILE_APP_VERSION
 ).trim();
@@ -405,6 +406,17 @@ function isAiStudioProxyHostUrl(url: string): boolean {
   }
 }
 
+function isAuthOrCookieInterstitialUrl(url: string): boolean {
+  const lower = String(url || '').toLowerCase();
+  return (
+    lower.includes('__cookie_check') ||
+    lower.includes('applet-auth-bridge') ||
+    lower.includes('accounts.google.com') ||
+    lower.includes('aistudio.google.com/') ||
+    lower.includes('servicelogin')
+  );
+}
+
 /**
  * Verifies with a tiny 4-byte Range request that a same-origin APK URL delivers real
  * PK/ZIP bytes (not a cookie-check HTML redirect), allowing top-level Chrome / Custom Tabs
@@ -414,9 +426,10 @@ async function tryVerifiedDirectBrowserApkDownload(params: {
   url: string;
   filename: string;
   fallbackTotalBytes?: number;
+  preferDirectNavigation?: boolean;
   onProgress?: (progress: ApkDownloadProgress) => void;
 }): Promise<ApkDownloadResult | null> {
-  const { url, filename, fallbackTotalBytes = 0, onProgress } = params;
+  const { url, filename, fallbackTotalBytes = 0, preferDirectNavigation = false, onProgress } = params;
   if (typeof window === 'undefined' || !isSameOriginCandidate(url)) {
     return null;
   }
@@ -432,7 +445,7 @@ async function tryVerifiedDirectBrowserApkDownload(params: {
       signal: controller.signal,
     });
 
-    if (!resp.ok) {
+    if (!resp.ok || (resp.redirected && isAuthOrCookieInterstitialUrl(resp.url))) {
       return null;
     }
 
@@ -494,7 +507,11 @@ async function tryVerifiedDirectBrowserApkDownload(params: {
     });
 
     const namedDownloadUrl = appendRequestedFilename(url, filename);
-    triggerBlobApkSave(namedDownloadUrl, filename);
+    if (preferDirectNavigation && namedDownloadUrl.includes('/downloads/')) {
+      window.location.assign(namedDownloadUrl);
+    } else {
+      triggerBlobApkSave(namedDownloadUrl, filename);
+    }
 
     return {
       ok: true,
@@ -522,6 +539,7 @@ export async function downloadVerifiedApkFile(params: {
   fallbackTotalBytes?: number;
   keepBlobUrl?: boolean;
   suppressExternalOpenFallback?: boolean;
+  preferDirectNavigation?: boolean;
   onProgress?: (progress: ApkDownloadProgress) => void;
 }): Promise<ApkDownloadResult> {
   const {
@@ -530,6 +548,7 @@ export async function downloadVerifiedApkFile(params: {
     fallbackTotalBytes = 0,
     keepBlobUrl = false,
     suppressExternalOpenFallback = false,
+    preferDirectNavigation = false,
     onProgress,
   } = params;
   const uniqueUrls = Array.from(new Set(urls.map((u) => String(u || '').trim()).filter(Boolean)));
@@ -559,6 +578,7 @@ export async function downloadVerifiedApkFile(params: {
         url: candidate,
         filename,
         fallbackTotalBytes,
+        preferDirectNavigation,
         onProgress,
       });
       if (directRes) {
@@ -576,6 +596,12 @@ export async function downloadVerifiedApkFile(params: {
         cache: 'no-store',
         signal: controller.signal,
       });
+
+      if (resp.redirected && isAuthOrCookieInterstitialUrl(resp.url)) {
+        sawCookieOrHtmlBlock = true;
+        controller.abort();
+        continue;
+      }
 
       if (!resp.ok) {
         if (resp.status === 401 || resp.status === 403) {
@@ -705,8 +731,43 @@ export async function downloadVerifiedApkFile(params: {
         mode: 'blob_download',
       };
     } catch {
-      if (!sameOrigin && isAiStudioProxyHostUrl(candidate)) {
+      const onProxyHost =
+        isAiStudioProxyHostUrl(candidate) ||
+        (typeof window !== 'undefined' && isAiStudioProxyHostUrl(window.location.origin));
+      if (onProxyHost) {
         sawCookieOrHtmlBlock = true;
+      }
+      // For direct external APK URLs (GitHub Releases, Firebase Storage, CDN) where CORS blocks fetch(),
+      // hand the URL to the top-level browser DownloadManager instead of failing with network_error.
+      if (
+        !sameOrigin &&
+        !onProxyHost &&
+        canUseDirectHttpDownload &&
+        /^https?:\/\//i.test(candidate) &&
+        (/\.apk(?:[?#]|$)/i.test(candidate) || !suppressExternalOpenFallback)
+      ) {
+        try {
+          if (/\.apk(?:[?#]|$)/i.test(candidate)) {
+            window.location.assign(candidate);
+          } else {
+            const link = document.createElement('a');
+            link.href = candidate;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+          }
+          return {
+            ok: true,
+            directUrl: candidate,
+            filename,
+            mode: 'external_open',
+          };
+        } catch {
+          // Continue to next candidate
+        }
       }
       // Only allow external direct open if caller permits escaping current window
       if (!suppressExternalOpenFallback && !sameOrigin && /^https?:\/\//i.test(candidate)) {
@@ -736,6 +797,7 @@ export async function downloadVerifiedApkFile(params: {
 
   return {
     ok: false,
+    directUrl: uniqueUrls[0],
     filename,
     reason: sawCookieOrHtmlBlock ? 'cookie_blocked' : 'network_error',
   };
@@ -1111,7 +1173,11 @@ export async function startSameWindowApkUpdate(params: {
     ) {
       return nativeResult;
     }
-    if (nativeResult.mode === 'cookie_blocked') {
+    if (
+      nativeResult.mode === 'cookie_blocked' ||
+      isAiStudioProxyHostUrl(primaryUrl) ||
+      /cookie|auth|html|redirect|403|401/i.test(nativeResult.message || '')
+    ) {
       onPhaseChange?.('cookie_blocked', nativeResult.message);
       return {
         started: false,
@@ -1120,8 +1186,17 @@ export async function startSameWindowApkUpdate(params: {
         filename,
         fallbackUrl,
         message:
-          nativeResult.message ||
           'Tap "Open Direct Download & Install" below to download cleanly in Chrome.',
+      };
+    }
+
+    // Native Java downloader already fetched over raw HttpURLConnection (no CORS); if there are no
+    // non-proxy alternative URLs left, surface its specific result instead of overwriting via WebView fetch.
+    const remainingCandidates = candidateUrls.slice(1).filter((u) => !isAiStudioProxyHostUrl(u));
+    if (remainingCandidates.length === 0) {
+      return {
+        ...nativeResult,
+        directUrl: primaryUrl,
       };
     }
   }
@@ -1133,6 +1208,7 @@ export async function startSameWindowApkUpdate(params: {
     fallbackTotalBytes,
     keepBlobUrl,
     suppressExternalOpenFallback: true,
+    preferDirectNavigation: !isNative,
     onProgress,
   });
 
@@ -1152,16 +1228,19 @@ export async function startSameWindowApkUpdate(params: {
     };
   }
 
-  onPhaseChange?.(dl.reason === 'cookie_blocked' ? 'cookie_blocked' : 'error');
+  const resolvedMode: SameWindowUpdateMode =
+    dl.reason === 'cookie_blocked' ? 'cookie_blocked' : 'error';
+  onPhaseChange?.(resolvedMode);
   return {
     started: false,
-    mode: dl.reason === 'cookie_blocked' ? 'cookie_blocked' : 'error',
+    mode: resolvedMode,
+    directUrl: dl.directUrl || candidateUrls[0],
     filename,
     fallbackUrl,
     message:
       dl.reason === 'cookie_blocked'
         ? 'Tap "Open Direct Download & Install" below to download cleanly in Chrome.'
-        : 'Could not finish downloading the package.',
+        : 'Could not finish downloading the package. Tap "Open Direct Download & Install" below to download via Chrome.',
   };
 }
 
