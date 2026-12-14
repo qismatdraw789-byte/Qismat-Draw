@@ -197,8 +197,28 @@ const TRANSLATIONS = {
     'download.downloadingAndroid': 'Downloading Android APK...',
     'download.downloadingIos': 'Downloading iOS App Profile...',
     'download.androidReady': 'Android APK download started — open the file to install.',
+    'download.androidStepTitle': 'Complete Android Installation (2 Easy Ways)',
+    'download.androidStep1':
+      '1. Wait for the APK to save to Downloads, then tap Open (or open from Files / Chrome Downloads).',
+    'download.androidStep2':
+      '2. If Android asks, tap Settings → Allow from this source, then tap Install.',
+    'download.androidOrPwa':
+      'Or install directly with zero warning: tap Chrome menu (⋮) → Install app.',
+    'download.androidInstantInstall': 'Install App Directly',
+    'download.androidSecurityNote':
+      'Android security always requires tapping Allow & Install once when installing an APK from a browser.',
+    'download.androidRetryApk': 'Download APK Again',
     'download.iosReady':
-      'iOS app download started — tap Allow, then Settings → Profile Downloaded → Install.',
+      'iOS profile prompt opened — tap Allow, then Close, then open iPhone Settings → Profile Downloaded → Install.',
+    'download.iosReturnedReady':
+      'Profile downloaded! Open iPhone Settings → Profile Downloaded (near the top) → Install to add QismatDraw to your Home Screen.',
+    'download.iosStepTitle': 'Complete iPhone Installation (2 Easy Ways)',
+    'download.iosStep1': '1. Tap Allow on the popup, then tap Close when it says Profile Downloaded.',
+    'download.iosStep2': '2. Open iPhone Settings → tap Profile Downloaded at the top → tap Install.',
+    'download.iosOrShare': 'Or install directly without Settings: tap Safari Share → Add to Home Screen → Add.',
+    'download.iosSecurityNote':
+      'Apple iOS security always requires tapping Allow & Install (websites cannot silently auto-install on iPhone).',
+    'download.iosRetryProfile': 'Download Profile Again',
     'download.saveNow': 'Save File Now',
     'download.openDownloadTab': 'Open Download Page in New Tab',
   },
@@ -386,8 +406,28 @@ const TRANSLATIONS = {
     'download.downloadingAndroid': 'اینڈرائیڈ APK ڈاؤن لوڈ ہو رہی ہے...',
     'download.downloadingIos': 'iOS ایپ پروفائل ڈاؤن لوڈ ہو رہا ہے...',
     'download.androidReady': 'اینڈرائیڈ APK ڈاؤن لوڈ شروع ہو گیا — انسٹال کرنے کے لیے فائل کھولیں۔',
+    'download.androidStepTitle': 'اینڈرائیڈ انسٹالیشن مکمل کریں (2 آسان طریقے)',
+    'download.androidStep1':
+      '1. Downloads میں APK محفوظ ہونے کا انتظار کریں، پھر Open پر ٹیپ کریں (یا Files / Chrome Downloads سے کھولیں)۔',
+    'download.androidStep2':
+      '2. اگر اینڈرائیڈ پوچھے تو Settings → Allow from this source آن کریں، پھر Install پر ٹیپ کریں۔',
+    'download.androidOrPwa':
+      'یا بغیر کسی وارننگ کے فوری انسٹال کریں: Chrome مینو (⋮) → Install app پر ٹیپ کریں۔',
+    'download.androidInstantInstall': 'فوری ایپ انسٹال کریں',
+    'download.androidSecurityNote':
+      'اینڈرائیڈ سیکیورٹی کی وجہ سے براؤزر سے APK انسٹال کرتے وقت ایک بار Allow اور Install پر ٹیپ کرنا ضروری ہے۔',
+    'download.androidRetryApk': 'APK دوبارہ ڈاؤن لوڈ کریں',
     'download.iosReady':
-      'iOS ڈاؤن لوڈ شروع ہو گیا — Allow پر ٹیپ کریں، پھر Settings → Profile Downloaded → Install۔',
+      'iOS پروفائل پاپ اپ کھل گیا — Allow اور Close پر ٹیپ کریں، پھر iPhone Settings → Profile Downloaded → Install کھولیں۔',
+    'download.iosReturnedReady':
+      'پروفائل ڈاؤن لوڈ ہو گیا! ہوم اسکرین پر ایپ لگانے کے لیے iPhone Settings → Profile Downloaded → Install کھولیں۔',
+    'download.iosStepTitle': 'آئی فون انسٹالیشن مکمل کریں (2 آسان طریقے)',
+    'download.iosStep1': '1. پاپ اپ پر Allow پر ٹیپ کریں، پھر Profile Downloaded پر Close دبائیں۔',
+    'download.iosStep2': '2. iPhone Settings کھولیں → اوپر Profile Downloaded پر ٹیپ کریں → Install دبائیں۔',
+    'download.iosOrShare': 'یا بغیر Settings کے انسٹال کریں: سفاری Share → Add to Home Screen → Add۔',
+    'download.iosSecurityNote':
+      'Apple iOS سیکیورٹی کی وجہ سے Allow اور Install پر خود ٹیپ کرنا ضروری ہے (ویب سائٹ خودکار انسٹال نہیں کر سکتی)۔',
+    'download.iosRetryProfile': 'پروفائل دوبارہ ڈاؤن لوڈ کریں',
     'download.saveNow': 'ابھی فائل محفوظ کریں',
     'download.openDownloadTab': 'نئے ٹیب میں ڈاؤن لوڈ پیج کھولیں',
   },

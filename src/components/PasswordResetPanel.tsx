@@ -84,6 +84,9 @@ export function PasswordResetPanel({
   onConfirmOwnPhoneOtp,
 }: PasswordResetPanelProps) {
   const firebaseAuthEmail = (auth.currentUser?.email || '').trim();
+  const hasPasswordProvider = Boolean(
+    auth.currentUser?.providerData.some((p) => p.providerId === 'password')
+  );
   const hasRealFirebaseAuthEmail = Boolean(
     firebaseAuthEmail && !isSyntheticPhoneAuthEmail(firebaseAuthEmail)
   );
@@ -417,6 +420,11 @@ export function PasswordResetPanel({
               <input
                 type="email"
                 required
+                autoComplete="email"
+                inputMode="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="you@example.com"
@@ -437,11 +445,15 @@ export function PasswordResetPanel({
                 </button>
               )}
             </div>
-            {!hasRealFirebaseAuthEmail && (
+            {!hasRealFirebaseAuthEmail ? (
               <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 This account signs in using your Calling Number rather than an Email login. Switch to <strong>By Calling Number</strong> above to reset your password via 6-digit SMS OTP or Current Password.
               </p>
-            )}
+            ) : !hasPasswordProvider && authProvider === 'google' ? (
+              <p className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
+                You signed in with Google. You can click <strong>Send Reset Email Link</strong> above or enter a new password below and tap <strong>Reset Password via Email</strong> to set a password.
+              </p>
+            ) : null}
           </div>
         ) : (
           <div className="space-y-3">

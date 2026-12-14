@@ -23,7 +23,7 @@ import {
   type ApplicationVerifier,
   type ConfirmationResult,
 } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocFromServer, getDocs, onSnapshot, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -78,7 +78,12 @@ import {
   computeAndroidUpdateState,
   resolveSafeUpdateUrl,
 } from './lib/mobileAppConfig';
-import { resolveAppearanceSettings } from './lib/appearanceTheme';
+import {
+  loadCachedAppearanceSettings,
+  parseFirestoreAppearanceDoc,
+  resolveAppearanceSettings,
+  saveCachedAppearanceSettings,
+} from './lib/appearanceTheme';
 import {
   formatMoneyFromPkr,
   isValidCurrencyCode,
@@ -130,17 +135,22 @@ import {
   type VerifySafepayResult,
 } from './lib/safepayClient';
 import {
+  dispatchPasswordResetEmailWithAlias,
   resolveLoginEmailWithPassword,
   syncUserLoginAliases,
 } from './lib/loginAliasService';
 import { detectDeviceInfo } from './lib/deviceDetection';
 import { authenticateGoogleViaNativeBrowser } from './lib/mobileGoogleAuth';
-import { isRunningInsideNativeWrapper } from './lib/mobileSessionBridge';
+import {
+  isRunningInsideNativeWrapper,
+  subscribeNativeBrowserReturn,
+} from './lib/mobileSessionBridge';
 import { fetchEmailPasswordProviderStatus } from './lib/authOtpClient';
 import {
   auth,
   buildFirestoreError,
   db,
+  firebasePublicClientConfig,
   formatUserFriendlyFirebaseError,
   googleProvider,
   isFirestoreOfflineError,
@@ -309,9 +319,10 @@ export default function App() {
   const [draws, setDraws] = useState<DrawResult[]>([]);
   const [winnerMedia, setWinnerMedia] = useState<WinnerMediaItem[]>([]);
   const [publicConfirmedTickets, setPublicConfirmedTickets] = useState<Ticket[]>([]);
-  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>({
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(() => ({
     ...DEFAULT_PAYMENT_SETTINGS,
-  });
+    ...(loadCachedAppearanceSettings() || {}),
+  }));
   const [rawFirestoreAndroidVersion, setRawFirestoreAndroidVersion] = useState<string | null>(null);
   const syncedReleaseVersionRef = useRef('');
   const [maintenanceSettings, setMaintenanceSettings] = useState<MaintenanceSettings>({
@@ -2021,31 +2032,154 @@ export default function App() {
       (err) => reportSnapshotError(err, OperationType.LIST, 'tickets', false)
     );
 
+    let latestSettingsUpdatedAtMs = 0;
+    const applyIncomingPaymentSettings = (rawData: PaymentSettings, updatedMsHint = 0) => {
+      const docUpdatedMs =
+        typeof (rawData as { updatedAt?: { toMillis?: () => number } })?.updatedAt?.toMillis === 'function'
+          ? (rawData as { updatedAt: { toMillis: () => number } }).updatedAt.toMillis()
+          : updatedMsHint;
+      if (docUpdatedMs > 0) {
+        if (docUpdatedMs < latestSettingsUpdatedAtMs) {
+          return;
+        }
+        latestSettingsUpdatedAtMs = docUpdatedMs;
+      }
+      setRawFirestoreAndroidVersion(
+        typeof rawData.androidLatestVersion === 'string' ? rawData.androidLatestVersion : ''
+      );
+      const mergedSettings: PaymentSettings = {
+        ...DEFAULT_PAYMENT_SETTINGS,
+        ...rawData,
+      };
+      setPaymentSettings(mergedSettings);
+      saveCachedAppearanceSettings(mergedSettings);
+      const fromFirestoreOrigin = normalizeCustomPublicOrigin(mergedSettings.publicShareOrigin);
+      if (fromFirestoreOrigin) {
+        try {
+          const h = new URL(fromFirestoreOrigin).hostname.toLowerCase();
+          if (!h.startsWith('ais-dev-') && !h.startsWith('ais-pre-')) {
+            setPublicShareOrigin(fromFirestoreOrigin);
+            setSavedPublicShareOrigin(fromFirestoreOrigin);
+          }
+        } catch {
+          // Ignore invalid stored URL
+        }
+      }
+    };
+
+    const applyPartialAppearance = (
+      appearanceData?: (Partial<PaymentSettings> & { updatedAtMs?: number }) | null
+    ) => {
+      if (!active || !appearanceData) return;
+      const { updatedAtMs = 0, ...partial } = appearanceData;
+      if (updatedAtMs > 0 && updatedAtMs < latestSettingsUpdatedAtMs) {
+        return;
+      }
+      if (updatedAtMs > latestSettingsUpdatedAtMs) {
+        latestSettingsUpdatedAtMs = updatedAtMs;
+      }
+      setPaymentSettings((prev) => {
+        const next: PaymentSettings = {
+          ...prev,
+          ...(partial.ticketPriceColor !== undefined ? { ticketPriceColor: partial.ticketPriceColor } : {}),
+          ...(partial.buyButtonColor !== undefined ? { buyButtonColor: partial.buyButtonColor } : {}),
+          ...(partial.ticketPriceFontFamily !== undefined
+            ? { ticketPriceFontFamily: partial.ticketPriceFontFamily }
+            : {}),
+          ...(partial.ticketPriceFontWeight !== undefined
+            ? { ticketPriceFontWeight: partial.ticketPriceFontWeight }
+            : {}),
+          ...(partial.ticketPriceItalic !== undefined ? { ticketPriceItalic: partial.ticketPriceItalic } : {}),
+          ...(partial.ticketPriceSize !== undefined ? { ticketPriceSize: partial.ticketPriceSize } : {}),
+          ...(partial.appFontStyle !== undefined ? { appFontStyle: partial.appFontStyle } : {}),
+          ...(partial.prizeCurrencyEnabled !== undefined
+            ? { prizeCurrencyEnabled: partial.prizeCurrencyEnabled }
+            : {}),
+          ...(partial.prizeCurrencyCode !== undefined ? { prizeCurrencyCode: partial.prizeCurrencyCode } : {}),
+          ...(partial.prizeCurrencyCustomRate !== undefined
+            ? { prizeCurrencyCustomRate: partial.prizeCurrencyCustomRate }
+            : {}),
+          ...(partial.showAllCountryCurrencies !== undefined
+            ? { showAllCountryCurrencies: partial.showAllCountryCurrencies }
+            : {}),
+        };
+        saveCachedAppearanceSettings(next);
+        return next;
+      });
+    };
+
+    let lastAppearanceSyncAt = 0;
+    const refreshLiveAppearanceSettings = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastAppearanceSyncAt < 4000) {
+        return;
+      }
+      lastAppearanceSyncAt = now;
+
+      void getDocFromServer(doc(db, 'settings', 'paymentConfig'))
+        .then((snap) => {
+          if (!active) return;
+          if (snap.exists()) {
+            applyIncomingPaymentSettings(snap.data() as PaymentSettings);
+          } else {
+            setRawFirestoreAndroidVersion('');
+          }
+        })
+        .catch(() => {
+          // Fallback to plain HTTPS endpoints when mobile WebChannel/Firestore SDK check stalls
+        });
+
+      void fetch('/api/public/appearance', {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      })
+        .then((resp) => (resp.ok ? resp.json() : null))
+        .then((payload: { appearance?: Partial<PaymentSettings> & { updatedAtMs?: number } } | null) => {
+          applyPartialAppearance(payload?.appearance);
+        })
+        .catch(() => {
+          // Non-blocking fallback
+        });
+
+      // Direct Firestore REST HTTPS fallback: works inside Capacitor Android APK even if
+      // WebChannel streams stall OR the fallback backend server has not been republished yet.
+      if (firebasePublicClientConfig.projectId && firebasePublicClientConfig.apiKey) {
+        const firestoreRestUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          firebasePublicClientConfig.projectId
+        )}/databases/${encodeURIComponent(
+          firebasePublicClientConfig.databaseId || '(default)'
+        )}/documents/settings/paymentConfig?key=${encodeURIComponent(
+          firebasePublicClientConfig.apiKey
+        )}`;
+        void fetch(firestoreRestUrl, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        })
+          .then((resp) => (resp.ok ? resp.json() : null))
+          .then((docJson) => {
+            applyPartialAppearance(parseFirestoreAppearanceDoc(docJson));
+          })
+          .catch(() => {
+            // Non-blocking direct REST fallback
+          });
+      }
+    };
+
+    refreshLiveAppearanceSettings(true);
+    const unsubForegroundAppearance = subscribeNativeBrowserReturn(() => {
+      refreshLiveAppearanceSettings(false);
+    });
+    const appearancePollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshLiveAppearanceSettings(false);
+    }, 15000);
+
     const unsubSettings = onSnapshot(
       doc(db, 'settings', 'paymentConfig'),
       (snap) => {
         if (snap.exists()) {
-          const rawData = snap.data() as PaymentSettings;
-          setRawFirestoreAndroidVersion(
-            typeof rawData.androidLatestVersion === 'string' ? rawData.androidLatestVersion : ''
-          );
-          const mergedSettings: PaymentSettings = {
-            ...DEFAULT_PAYMENT_SETTINGS,
-            ...rawData,
-          };
-          setPaymentSettings(mergedSettings);
-          const fromFirestoreOrigin = normalizeCustomPublicOrigin(mergedSettings.publicShareOrigin);
-          if (fromFirestoreOrigin) {
-            try {
-              const h = new URL(fromFirestoreOrigin).hostname.toLowerCase();
-              if (!h.startsWith('ais-dev-') && !h.startsWith('ais-pre-')) {
-                setPublicShareOrigin(fromFirestoreOrigin);
-                setSavedPublicShareOrigin(fromFirestoreOrigin);
-              }
-            } catch {
-              // Ignore invalid stored URL
-            }
-          }
+          applyIncomingPaymentSettings(snap.data() as PaymentSettings);
         } else {
           setRawFirestoreAndroidVersion('');
         }
@@ -2074,6 +2208,8 @@ export default function App() {
     return () => {
       active = false;
       window.clearTimeout(slowTimer);
+      window.clearInterval(appearancePollInterval);
+      unsubForegroundAppearance();
       unsubPrizes();
       unsubDraws();
       unsubConfirmedTickets();
@@ -3122,14 +3258,21 @@ export default function App() {
     const cleanPhone = params.callingNumber.trim().slice(0, 24);
     const cleanEmail = params.email.trim().slice(0, 160);
     const cleanOptionalEmail = (params.optionalEmail || '').trim().slice(0, 160);
+    const hasRealOptionalEmail = Boolean(
+      cleanOptionalEmail &&
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanOptionalEmail) &&
+        !isSyntheticPhoneAuthEmail(cleanOptionalEmail)
+    );
     const targetAuthEmail =
       params.authMethod === 'email' && cleanEmail.includes('@')
         ? cleanEmail
-        : phoneToAuthEmail(cleanPhone);
+        : hasRealOptionalEmail
+          ? cleanOptionalEmail
+          : phoneToAuthEmail(cleanPhone);
     const storedEmail =
       params.authMethod === 'email' && cleanEmail.includes('@')
         ? cleanEmail
-        : cleanOptionalEmail.includes('@')
+        : hasRealOptionalEmail
           ? cleanOptionalEmail
           : targetAuthEmail;
 
@@ -3156,7 +3299,9 @@ export default function App() {
             throw new Error(
               params.authMethod === 'email'
                 ? 'This email address is already registered to another account. Please sign in instead.'
-                : 'An account with this calling number already exists. Please sign in instead.'
+                : hasRealOptionalEmail
+                  ? 'This calling number or recovery email is already registered. Please sign in instead, or leave Recovery Email blank for a mobile-only account.'
+                  : 'An account with this calling number already exists. Please sign in instead.'
             );
           }
           if (code !== 'auth/provider-already-linked') {
@@ -3182,7 +3327,7 @@ export default function App() {
         });
       }
       setUserProfile({ ...profile, displayName: cleanName, phone: cleanPhone, email: storedEmail });
-      void syncUserLoginAliases(cred.user, cleanPhone, storedEmail);
+      await syncUserLoginAliases(cred.user, cleanPhone, storedEmail);
       showToast('Mobile number verified via 6-digit OTP! Welcome to QismatDraw.');
     } finally {
       pendingRegDataRef.current = null;
@@ -3190,13 +3335,16 @@ export default function App() {
   };
 
   const handlePasswordReset = async (email: string) => {
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw new Error('Please enter a valid email address.');
     }
     if (isSyntheticPhoneAuthEmail(cleanEmail)) {
-      throw new Error(
-        'Calling Number accounts cannot receive email reset links. Switch to "By Calling Number" to reset via 6-digit SMS OTP or current password.'
+      throw Object.assign(
+        new Error(
+          'Calling Number accounts cannot receive email reset links. Switch to "By Calling Number" to reset via 6-digit SMS OTP or current password.'
+        ),
+        { code: 'auth/phone-only-account' }
       );
     }
 
@@ -3213,6 +3361,20 @@ export default function App() {
     }
 
     const safeContinueUrl = resolveSafeEmailActionContinueUrl();
+    const serverReset = await dispatchPasswordResetEmailWithAlias({
+      email: cleanEmail,
+      continueUrl: safeContinueUrl,
+    });
+    if (serverReset.handledByServer) {
+      if (serverReset.ok) {
+        return;
+      }
+      throw Object.assign(
+        new Error(serverReset.error || 'Could not send password reset email.'),
+        { code: serverReset.code || 'auth/internal-error' }
+      );
+    }
+
     if (safeContinueUrl) {
       try {
         await sendPasswordResetEmail(auth, cleanEmail, {
@@ -3572,7 +3734,7 @@ export default function App() {
         }.`;
       } catch (err) {
         const code = (err as { code?: string })?.code || '';
-        if (code !== 'auth/user-not-found') {
+        if (code !== 'auth/user-not-found' && code !== 'auth/phone-only-account') {
           throw err;
         }
       }
@@ -3588,7 +3750,7 @@ export default function App() {
     });
     return `Password reset alert sent to ${targetUser.displayName}'s dashboard notifications (${
       targetUser.phone || 'Calling Number account'
-    }). They can reset their password from Profile → Security & Password Reset.`;
+    }). They can reset their password from Profile → Security & Password Reset or Sign In → Forgot Password → By Mobile No.`;
   };
 
   const handleSignOut = async () => {

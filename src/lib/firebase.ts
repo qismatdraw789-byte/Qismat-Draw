@@ -21,6 +21,11 @@ import { getFunctions } from 'firebase/functions';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+export const firebasePublicClientConfig = {
+  projectId: firebaseConfig.projectId,
+  databaseId: firebaseConfig.firestoreDatabaseId,
+  apiKey: firebaseConfig.apiKey,
+};
 export const db = (() => {
   try {
     return initializeFirestore(

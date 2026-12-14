@@ -6,6 +6,7 @@ import {
   Download,
   Info,
   RefreshCw,
+  Share,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -80,6 +81,7 @@ export function AboutAppModal({
   const [readyBlobUrl, setReadyBlobUrl] = useState('');
   const [readyDirectUrl, setReadyDirectUrl] = useState('');
   const [readyFilename, setReadyFilename] = useState('');
+  const [iosProfilePromptOpened, setIosProfilePromptOpened] = useState(false);
   const [resultMode, setResultMode] = useState<SameWindowUpdateMode | null>(null);
   const [fallbackUrl, setFallbackUrl] = useState('');
   const [cookieBlocked, setCookieBlocked] = useState(false);
@@ -292,6 +294,7 @@ export function AboutAppModal({
     setStatusMessage('');
     setReadyDirectUrl('');
     setReadyFilename('');
+    setIosProfilePromptOpened(false);
     if (readyBlobUrl) {
       try {
         URL.revokeObjectURL(readyBlobUrl);
@@ -352,8 +355,9 @@ export function AboutAppModal({
       if (isNative) {
         await openExternalUrlInBrowser(pubProfile || buildCurrentOriginDownloadUrl(false));
         setResultMode('direct_download');
+        setIosProfilePromptOpened(true);
         setStatusMessage(
-          'Opened QismatDraw iOS install profile in Safari. Tap Allow, then Settings -> Profile Downloaded -> Install.'
+          'Opened QismatDraw iOS install profile in Safari. Tap Allow, Close, then Settings → Profile Downloaded → Install.'
         );
         return;
       }
@@ -367,35 +371,30 @@ export function AboutAppModal({
           });
           const ct = (probe.headers.get('content-type') || '').toLowerCase();
           if (probe.ok && !ct.includes('text/html')) {
-            window.location.assign(relProfile);
+            window.location.assign(appendRequestedFilename(relProfile, 'QismatDraw-iOS.mobileconfig'));
             setResultMode('direct_download');
+            setIosProfilePromptOpened(true);
             setStatusMessage(
-              `QismatDraw iOS v${targetVersion} profile started — tap Allow, then Settings -> Profile Downloaded -> Install.`
+              `QismatDraw iOS v${targetVersion} profile prompt opened — tap Allow, then Close, then iPhone Settings → Profile Downloaded → Install.`
             );
             return;
           }
         } catch {
-          // Fall through to verified plist blob download
+          // Fall through to verified plist verification
         }
       }
 
       const profileRes = await downloadVerifiedIosProfileFile({
         urls: [relProfile, '/downloads/qismatdraw-ios.mobileconfig', pubProfile].filter(Boolean),
         filename: 'QismatDraw-iOS.mobileconfig',
-        keepBlobUrl: true,
+        keepBlobUrl: false,
       });
 
       if (profileRes.ok) {
-        if (profileRes.blobUrl) {
-          if (readyBlobUrl && readyBlobUrl !== profileRes.blobUrl) {
-            try { URL.revokeObjectURL(readyBlobUrl); } catch {}
-          }
-          setReadyBlobUrl(profileRes.blobUrl);
-          setReadyFilename(profileRes.filename);
-        }
         setResultMode('direct_download');
+        setIosProfilePromptOpened(true);
         setStatusMessage(
-          `Verified QismatDraw iOS v${targetVersion} profile downloaded! Tap "Save ${profileRes.filename} Now", then Settings -> Profile Downloaded -> Install.`
+          `QismatDraw iOS v${targetVersion} profile ready — tap Allow, then Close, then open iPhone Settings → Profile Downloaded → Install.`
         );
       } else {
         setResultMode('cookie_blocked');
@@ -813,6 +812,20 @@ export function AboutAppModal({
               }`}
             >
               <p>{statusMessage}</p>
+              {iosProfilePromptOpened && (
+                <div className="rounded-lg bg-white border border-indigo-200 p-2.5 space-y-1.5 text-[11px] text-zinc-700">
+                  <div>
+                    <strong>1.</strong> Tap <strong>Allow</strong> on the iPhone popup, then tap <strong>Close</strong> when it says <em>Profile Downloaded</em>.
+                  </div>
+                  <div>
+                    <strong>2.</strong> Open iPhone <strong>Settings</strong> → tap <strong>Profile Downloaded</strong> near the top → tap <strong>Install</strong>.
+                  </div>
+                  <div className="pt-1 border-t border-zinc-100 text-[#0B227A] font-semibold flex items-start gap-1">
+                    <Share className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>Or without Settings: tap Safari <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</span>
+                  </div>
+                </div>
+              )}
               {resultMode === 'native_installer_launched' && (
                 <button
                   type="button"

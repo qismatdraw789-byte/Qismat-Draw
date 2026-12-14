@@ -128,6 +128,11 @@ import {
   type SafepayClearTimeframe,
   verifySafepayPayment,
 } from '../lib/safepayClient';
+import {
+  fetchGharKaDastarkhwanIntegrationStatus,
+  retryGharKaDastarkhwanWebhookEvent,
+  type GharKaDastarkhwanIntegrationSummary,
+} from '../lib/gharKaDastarkhwanClient';
 import { formatUserFriendlyFirebaseError } from '../lib/firebase';
 import { AdminWinnerDetailsPanel } from './AdminWinnerDetailsPanel';
 import { CallingNumberInput } from './CallingNumberInput';
@@ -447,6 +452,28 @@ export function AdminDashboard({
     void loadSafepayDashboardData();
   }, []);
 
+  // Ghar Ka Dastarkhwan Integration Status Log State
+  const [gkIntegrationStatus, setGkIntegrationStatus] =
+    useState<GharKaDastarkhwanIntegrationSummary | null>(null);
+  const [gkIntegrationLoading, setGkIntegrationLoading] = useState(false);
+  const [gkIntegrationError, setGkIntegrationError] = useState('');
+  const [gkRetryingPaymentId, setGkRetryingPaymentId] = useState<string | null>(null);
+
+  const loadGharKaDastarkhwanStatus = async () => {
+    setGkIntegrationLoading(true);
+    setGkIntegrationError('');
+    try {
+      const summary = await fetchGharKaDastarkhwanIntegrationStatus();
+      setGkIntegrationStatus(summary);
+    } catch (err) {
+      setGkIntegrationError(
+        err instanceof Error ? err.message : 'Unable to load Ghar Ka Dastarkhwan integration status.'
+      );
+    } finally {
+      setGkIntegrationLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (tab !== 'safepay') return;
     void loadSafepayDashboardData();
@@ -456,6 +483,11 @@ export function AdminDashboard({
         .catch(() => {});
     }, 15000);
     return () => window.clearInterval(intervalId);
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'gateways') return;
+    void loadGharKaDastarkhwanStatus();
   }, [tab]);
 
   useEffect(() => {
@@ -5288,6 +5320,207 @@ export function AdminDashboard({
                 ? 'Sending Update Alert...'
                 : `Send Update Notification to All Users (${customers.length})`}
             </button>
+          </div>
+
+          {/* Ghar Ka Dastarkhwan Integration Status & Webhook Delivery Log */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/60 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-[#312ECB]" />
+                  <span>Ghar Ka Dastarkhwan — Auto-Invoice Webhook Integration</span>
+                </div>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Automatically sends confirmed ticket payments (paid / verified only, HMAC-SHA256 signed) to Ghar Ka Dastarkhwan with duplicate prevention and retries.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={gkIntegrationLoading}
+                onClick={() => void loadGharKaDastarkhwanStatus()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-800 cursor-pointer disabled:opacity-60 self-start sm:self-auto shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${gkIntegrationLoading ? 'animate-spin' : ''}`} />
+                {gkIntegrationLoading ? 'Refreshing...' : 'Refresh Log'}
+              </button>
+            </div>
+
+            {gkIntegrationError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                {gkIntegrationError}
+              </div>
+            )}
+
+            {gkIntegrationStatus && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-lg bg-white border border-zinc-200">
+                    <div className="text-[11px] font-semibold text-zinc-500">Configuration Status</div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      {gkIntegrationStatus.configured ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Active &amp; Signed
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-bold">
+                          <ShieldAlert className="w-3.5 h-3.5" /> Env Setup Needed
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 text-[11px] text-zinc-600 break-all">
+                      {gkIntegrationStatus.maskedUrl ||
+                        gkIntegrationStatus.configError ||
+                        'Set GHAR_KA_DASTARKHWAN_WEBHOOK_URL & GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET in server secrets.'}
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-white border border-zinc-200">
+                    <div className="text-[11px] font-semibold text-zinc-500">Security Controls</div>
+                    <div className="mt-1 space-y-1 text-[11px] text-zinc-700">
+                      <div>
+                        HMAC Secret:{' '}
+                        <strong className={gkIntegrationStatus.secretConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                          {gkIntegrationStatus.secretConfigured ? 'Configured (Hidden)' : 'Missing'}
+                        </strong>
+                      </div>
+                      <div>
+                        API Key Header:{' '}
+                        <strong className="text-zinc-800">
+                          {gkIntegrationStatus.apiKeyConfigured ? 'Configured (Hidden)' : 'Optional / Not Set'}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-white border border-zinc-200">
+                    <div className="text-[11px] font-semibold text-zinc-500">Delivery Summary</div>
+                    <div className="mt-1 flex flex-wrap gap-2 text-[11px] font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        Delivered: {gkIntegrationStatus.counts.delivered}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                        Retrying: {gkIntegrationStatus.counts.retrying + gkIntegrationStatus.counts.pending}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-red-50 text-red-800 border border-red-200">
+                        Failed: {gkIntegrationStatus.counts.failed}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {gkIntegrationStatus.events.length === 0 ? (
+                  <div className="p-4 rounded-lg bg-white border border-zinc-200 text-xs text-zinc-500 text-center">
+                    No confirmed ticket purchase webhook events recorded yet. Pending, failed, cancelled, and refunded payments are excluded automatically.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto bg-white border border-zinc-200 rounded-lg">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-zinc-200 bg-zinc-50 text-[11px] text-zinc-600 uppercase tracking-wide">
+                          <th className="py-2.5 px-3 font-semibold">Order Ref</th>
+                          <th className="py-2.5 px-3 font-semibold">Customer</th>
+                          <th className="py-2.5 px-3 font-semibold">Ticket / Amount</th>
+                          <th className="py-2.5 px-3 font-semibold">Status</th>
+                          <th className="py-2.5 px-3 font-semibold">Time / Details</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {gkIntegrationStatus.events.slice(0, 40).map((evt) => {
+                          const isRetrying = gkRetryingPaymentId === evt.paymentId;
+                          return (
+                            <tr key={evt.id} className="hover:bg-zinc-50/70">
+                              <td className="py-2.5 px-3 align-top">
+                                <div className="font-mono-tabular font-semibold text-zinc-900">
+                                  {evt.orderReference}
+                                </div>
+                                <div className="text-[10px] text-zinc-500 mt-0.5">
+                                  Tx: {evt.transactionReference}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 align-top">
+                                <div className="font-semibold text-zinc-900">{evt.customerName}</div>
+                                <div className="text-[10px] text-zinc-500">
+                                  {[evt.customerEmail, evt.customerPhone].filter(Boolean).join(' · ') || 'No contact'}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 align-top">
+                                <div className="font-semibold text-zinc-900">
+                                  {evt.ticketNumber || evt.ticketId}
+                                  {evt.ticketCount > 1 ? ` (+${evt.ticketCount - 1})` : ''}
+                                </div>
+                                <div className="text-[10px] text-zinc-600 font-mono-tabular">
+                                  PKR {Number(evt.amountPkr || 0).toLocaleString('en-PK')}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 align-top">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                    evt.status === 'delivered'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : evt.status === 'failed'
+                                        ? 'bg-red-100 text-red-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {evt.status}
+                                </span>
+                                <div className="text-[10px] text-zinc-500 mt-0.5">
+                                  Attempts: {evt.attempts}/{evt.maxAttempts}
+                                  {evt.lastHttpStatus ? ` · HTTP ${evt.lastHttpStatus}` : ''}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 align-top max-w-[260px]">
+                                <div className="text-[11px] text-zinc-700">{evt.purchasedAtPkt}</div>
+                                {evt.lastError ? (
+                                  <div className="text-[10px] text-red-700 mt-0.5 break-words">
+                                    {evt.lastError}
+                                  </div>
+                                ) : evt.deliveredAt ? (
+                                  <div className="text-[10px] text-emerald-700 mt-0.5">
+                                    Delivered {formatPktDateTime(evt.deliveredAt)}
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="py-2.5 px-3 align-top text-right">
+                                {evt.status !== 'delivered' ? (
+                                  <button
+                                    type="button"
+                                    disabled={isRetrying}
+                                    onClick={async () => {
+                                      setGkRetryingPaymentId(evt.paymentId);
+                                      setGkIntegrationError('');
+                                      try {
+                                        await retryGharKaDastarkhwanWebhookEvent(evt.paymentId);
+                                        await loadGharKaDastarkhwanStatus();
+                                      } catch (retryErr) {
+                                        setGkIntegrationError(
+                                          retryErr instanceof Error
+                                            ? retryErr.message
+                                            : 'Unable to retry webhook.'
+                                        );
+                                      } finally {
+                                        setGkRetryingPaymentId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-[#312ECB] text-[#312ECB] hover:bg-indigo-50 disabled:opacity-60 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    {isRetrying ? 'Retrying...' : 'Retry'}
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-emerald-700">Synced</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </form>
       )}

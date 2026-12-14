@@ -206,6 +206,11 @@ function formatAuthError(
   if (code === 'auth/unauthorized-domain' || code === 'auth/unauthorized-continue-uri') {
     return 'Unable to complete verification from this address. Please refresh and try again.';
   }
+  if (code === 'auth/phone-only-account') {
+    return err instanceof Error && err.message
+      ? err.message
+      : 'This account signs in with Calling Number. Switch to "By Mobile No." to reset via 6-digit SMS OTP or Current Password.';
+  }
   if (code === 'auth/password-login-disabled' || code === 'auth/admin-only-operation') {
     return 'Email & Mobile Password sign-in/sign-up is not active yet. Please tap "Continue with Google" below for instant access.';
   }
@@ -344,6 +349,7 @@ export function AuthModal({
   const [emailResetCodeInput, setEmailResetCodeInput] = useState('');
   const [resetEmailCooldown, setResetEmailCooldown] = useState(0);
   const [resetEmailSentTo, setResetEmailSentTo] = useState('');
+  const [phoneOnlyResetHint, setPhoneOnlyResetHint] = useState(false);
 
   // Phone OTP reset state
   const [phoneResetFlow, setPhoneResetFlow] = useState<'otp' | 'password'>('password');
@@ -434,6 +440,7 @@ export function AuthModal({
       setPhoneOtpSentTo('');
       setPhoneOtpCode('');
       setResetEmailSentTo('');
+      setPhoneOnlyResetHint(false);
       setError('');
       setPassword('');
       setNewPassword('');
@@ -834,6 +841,7 @@ export function AuthModal({
     e.preventDefault();
     setError('');
     setNotice('');
+    setPhoneOnlyResetHint(false);
     setLoadingMethod('reset');
     const isOtpFlow = authMethod === 'phone' && phoneResetFlow === 'otp';
     try {
@@ -861,18 +869,19 @@ export function AuthModal({
           return;
         }
 
-        if (!email.trim() || !email.includes('@')) {
+        const cleanResetEmail = email.trim().toLowerCase();
+        if (!cleanResetEmail || !cleanResetEmail.includes('@')) {
           throw new Error('Please enter a valid email address to receive your reset link.');
         }
         if (resetEmailCooldown > 0) {
           throw new Error(`Please wait ${resetEmailCooldown}s before requesting another reset email (requesting too quickly invalidates the previous link).`);
         }
-        await onPasswordReset(email);
-        const sentTarget = email.trim();
-        setResetEmailSentTo(sentTarget);
+        await onPasswordReset(cleanResetEmail);
+        setEmail(cleanResetEmail);
+        setResetEmailSentTo(cleanResetEmail);
         setResetEmailCooldown(45);
         setNotice(
-          `Password reset email requested for ${sentTarget}. Check your Inbox, Spam/Junk, and Promotions folders.`
+          `Password reset email requested for ${cleanResetEmail}. Check your Inbox, Spam/Junk, and Promotions folders.`
         );
       } else if (phoneResetFlow === 'otp') {
         const { e164: validPhone } = validateInternationalCallingNumber(countryIso, callingNumber);
@@ -951,6 +960,13 @@ export function AuthModal({
         onClose();
       }
     } catch (err) {
+      const errCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (errCode === 'auth/phone-only-account') {
+        setPhoneOnlyResetHint(true);
+      }
       setError(formatAuthError(err, authMethod, isOtpFlow));
     } finally {
       setLoadingMethod(null);
@@ -1120,6 +1136,7 @@ export function AuthModal({
                 }
                 clearRecaptcha();
                 setPhoneOtpConfirmation(null);
+                setPhoneOnlyResetHint(false);
                 setError('');
                 setNotice('');
               }}
@@ -1140,6 +1157,7 @@ export function AuthModal({
                   setRegisterVerifyChannel(smsOtpAvailable ? 'mobile' : 'direct');
                   setEmailOtpUnavailable(false);
                 }
+                setPhoneOnlyResetHint(false);
                 setError('');
                 setNotice('');
               }}
@@ -1168,8 +1186,33 @@ export function AuthModal({
         )}
 
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed">
-            {error}
+          <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed space-y-2">
+            <div>{error}</div>
+            {phoneOnlyResetHint && mode === 'reset' && authMethod === 'email' && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMethod('phone');
+                    setPhoneResetFlow(fbProviders.phoneAuthEnabled ? 'otp' : 'password');
+                    setPhoneOnlyResetHint(false);
+                    setError('');
+                    setNotice('');
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Switch to By Mobile No.
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGoogleContinue}
+                  disabled={busy}
+                  className="px-2.5 py-1 rounded-md bg-white border border-red-300 hover:bg-red-100 text-red-800 text-[11px] font-bold cursor-pointer"
+                >
+                  Continue with Google
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1230,6 +1273,10 @@ export function AuthModal({
                         type="email"
                         required
                         autoComplete="email"
+                        inputMode="email"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="you@example.com"
@@ -1242,19 +1289,38 @@ export function AuthModal({
                   </div>
 
                   {resetEmailSentTo && (
-                    <div className="rounded-lg bg-zinc-50 border border-zinc-200 p-3 text-[11px] text-zinc-700 space-y-1.5">
-                      <p className="font-semibold text-zinc-900">Not seeing the email?</p>
+                    <div className="rounded-lg bg-zinc-50 border border-zinc-200 p-3 text-[11px] text-zinc-700 space-y-2">
+                      <p className="font-semibold text-zinc-900">Not seeing the email after 1–2 minutes?</p>
                       <ul className="list-disc pl-4 space-y-1 text-zinc-600">
                         <li>
-                          Check <strong>Spam / Junk</strong> and <strong>Promotions</strong> for your Qismat Draw password reset email.
+                          Check <strong>Spam / Junk</strong>, <strong>Promotions</strong>, and <strong>All Mail</strong> — search for <strong className="break-all">noreply@gen-lang-client-0388443457.firebaseapp.com</strong> or <strong>firebaseapp</strong>.
                         </li>
                         <li>
-                          If your account was created with <strong>Mobile Number</strong>, switch to <strong>By Mobile No.</strong> above to reset your password.
-                        </li>
-                        <li>
-                          If you signed up with <strong>Google</strong>, return to Sign In and tap <strong>Continue with Google</strong>.
+                          If your account was created with <strong>Mobile Number</strong> or <strong>Google</strong>, Firebase will not send an email password reset link. Use one of the instant options below instead:
                         </li>
                       </ul>
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMethod('phone');
+                            setPhoneResetFlow(fbProviders.phoneAuthEnabled ? 'otp' : 'password');
+                            setError('');
+                            setNotice('');
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          {fbProviders.phoneAuthEnabled ? 'Reset via 6-Digit SMS OTP' : 'Reset via Mobile No.'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleGoogleContinue}
+                          disabled={busy}
+                          className="px-2.5 py-1 rounded-md bg-white border border-zinc-300 hover:bg-zinc-100 text-zinc-800 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Sign In with Google
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1746,6 +1812,10 @@ export function AuthModal({
                           type="email"
                           required
                           autoComplete="email"
+                          inputMode="email"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder="you@example.com"
@@ -1794,6 +1864,10 @@ export function AuthModal({
                           type="email"
                           required={registerVerifyChannel === 'email'}
                           autoComplete="email"
+                          inputMode="email"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
                           value={optionalEmail}
                           onChange={(e) => setOptionalEmail(e.target.value)}
                           placeholder={

@@ -6,42 +6,50 @@
   :root {
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
   html[data-app-font="outfit"] {
     --font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
   }
 
   html[data-app-font="editorial"] {
     --font-display: 'Playfair Display', Georgia, serif;
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
   }
 
   html[data-app-font="condensed"] {
     --font-display: 'Oswald', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
   }
 
   html[lang="ur"] {
     --font-display: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'Noto Sans Arabic', 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
   }
 
   html[lang="ur"][data-app-font="outfit"] {
     --font-display: 'Noto Sans Arabic', 'Outfit', system-ui, -apple-system, sans-serif;
     --font-body: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
   }
 
   html[lang="ur"][data-app-font="editorial"] {
     --font-display: 'Noto Sans Arabic', 'Playfair Display', Georgia, serif;
     --font-body: 'Noto Sans Arabic', 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
   }
 
   html[lang="ur"][data-app-font="condensed"] {
     --font-display: 'Noto Sans Arabic', 'Oswald', system-ui, -apple-system, sans-serif;
     --font-body: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
   }
 
   html, body {
@@ -57,7 +65,7 @@
     padding-right: env(safe-area-inset-right);
   }
 
-  h1, h2, h3, h4, .font-display {
+  h1, h2, h3, h4 {
     font-family: var(--font-display);
   }
 
@@ -66,9 +74,17 @@
   }
 }
 
+.font-display {
+  font-family: var(--font-display);
+}
+
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.font-price-sans {
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
 }
 
 .font-price-serif {

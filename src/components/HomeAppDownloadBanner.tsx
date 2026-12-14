@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, ExternalLink, Loader2 } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, Loader2, MoreVertical, Share, ShieldCheck, X } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { detectDeviceInfo } from '../lib/deviceDetection';
 import {
   DEFAULT_MOBILE_APP_CONFIG,
@@ -38,6 +39,11 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
   const [cookieBlocked, setCookieBlocked] = useState(false);
   const [inAppBlockedPlatform, setInAppBlockedPlatform] = useState<'android' | 'ios' | null>(null);
   const [copiedSafariLink, setCopiedSafariLink] = useState(false);
+  const { isInstallable: isPwaInstallable, install: installPwa } = usePWAInstall();
+  const [iosGuideVisible, setIosGuideVisible] = useState(false);
+  const [iosReturnedFromPrompt, setIosReturnedFromPrompt] = useState(false);
+  const [androidGuideVisible, setAndroidGuideVisible] = useState(false);
+  const [installingPwa, setInstallingPwa] = useState(false);
 
   const blobUrlRef = useRef('');
 
@@ -91,7 +97,34 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     setReadyDirectUrl('');
     setReadyFilename('');
     setInAppBlockedPlatform(null);
+    setIosGuideVisible(false);
+    setIosReturnedFromPrompt(false);
+    setAndroidGuideVisible(false);
   }, []);
+
+  useEffect(() => {
+    if (!iosGuideVisible || typeof window === 'undefined') return;
+    let activated = false;
+    const markReturned = () => {
+      if (activated) return;
+      if (document.visibilityState === 'hidden') return;
+      activated = true;
+      setIosReturnedFromPrompt(true);
+      setStatusKind('success');
+      setStatusMessage(t('download.iosReturnedReady'));
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        markReturned();
+      }
+    };
+    window.addEventListener('focus', markReturned);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', markReturned);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [iosGuideVisible, t]);
 
   const isInIframe = (() => {
     if (typeof window === 'undefined') return false;
@@ -161,6 +194,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
         setReadyDirectUrl(result.directUrl || relativeApk);
       }
       setReadyFilename(result.filename);
+      setAndroidGuideVisible(true);
       setStatusKind('success');
       setStatusMessage(t('download.androidReady'));
       return;
@@ -243,18 +277,29 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       setDownloadingPlatform(null);
       setStatusKind('success');
       setStatusMessage(t('download.iosReady'));
+      if (device.platform === 'ios') {
+        setIosGuideVisible(true);
+      }
       return;
     }
 
     const profileResult = await downloadVerifiedIosProfileFile({
       urls: [relativeProfile, '/downloads/qismatdraw-ios.mobileconfig', publicProfile].filter(Boolean),
       filename: 'QismatDraw-iOS.mobileconfig',
-      keepBlobUrl: true,
+      keepBlobUrl: device.platform !== 'ios',
     });
 
     setDownloadingPlatform(null);
 
     if (profileResult.ok) {
+      if (device.platform === 'ios') {
+        // On iPhone Safari, Safari already presents the native "Allow" -> "Profile Downloaded"
+        // sheet directly; avoid showing a redundant "Save File Now" button that loops the dialog.
+        setIosGuideVisible(true);
+        setStatusKind('success');
+        setStatusMessage(t('download.iosReady'));
+        return;
+      }
       if (profileResult.blobUrl) {
         blobUrlRef.current = profileResult.blobUrl;
         setReadyBlobUrl(profileResult.blobUrl);
@@ -428,6 +473,132 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                     {t('download.openDownloadTab')}
                   </a>
                 )}
+              </div>
+            )}
+
+            {iosGuideVisible && (
+              <div className="rounded-2xl bg-white border border-indigo-200 shadow-xs p-3.5 sm:p-4 text-left space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs sm:text-sm font-extrabold text-[#0B1B7D] leading-snug">
+                    {iosReturnedFromPrompt ? '1 Step Left in iPhone Settings' : t('download.iosStepTitle')}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIosGuideVisible(false)}
+                    aria-label="Close iOS install instructions"
+                    className="w-6 h-6 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 text-xs text-zinc-700 leading-relaxed">
+                  <div className="flex items-start gap-2">
+                    <span className="w-4 h-4 rounded-full bg-[#0B1B7D] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <span>{t('download.iosStep1')}</span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="w-4 h-4 rounded-full bg-[#0B1B7D] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <span>{t('download.iosStep2')}</span>
+                  </div>
+                  <div className="flex items-start gap-2 pt-1 border-t border-zinc-100 text-[#0B1B7D] font-semibold">
+                    <Share className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{t('download.iosOrShare')}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+                  <span className="inline-flex items-start gap-1.5 text-[11px] text-zinc-500 leading-snug">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>{t('download.iosSecurityNote')}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleIosDirectDownload()}
+                    disabled={downloadingPlatform !== null}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 text-[#0B1B7D] text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>{t('download.iosRetryProfile')}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {androidGuideVisible && (
+              <div className="rounded-2xl bg-white border border-emerald-200 shadow-xs p-3.5 sm:p-4 text-left space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-xs sm:text-sm font-extrabold text-emerald-900 leading-snug">
+                    {t('download.androidStepTitle')}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAndroidGuideVisible(false)}
+                    aria-label="Close Android install instructions"
+                    className="w-6 h-6 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 text-xs text-zinc-700 leading-relaxed">
+                  <div className="flex items-start gap-2">
+                    <span className="w-4 h-4 rounded-full bg-emerald-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <span>{t('download.androidStep1')}</span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="w-4 h-4 rounded-full bg-emerald-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <span>{t('download.androidStep2')}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 text-[#0B1B7D] font-semibold">
+                    <span className="inline-flex items-start gap-1.5">
+                      <MoreVertical className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{t('download.androidOrPwa')}</span>
+                    </span>
+                    {isPwaInstallable && (
+                      <button
+                        type="button"
+                        disabled={installingPwa}
+                        onClick={async () => {
+                          setInstallingPwa(true);
+                          try {
+                            await installPwa();
+                          } finally {
+                            setInstallingPwa(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-[#0B1B7D] text-[11px] font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{t('download.androidInstantInstall')}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-zinc-100">
+                  <span className="inline-flex items-start gap-1.5 text-[11px] text-zinc-500 leading-snug">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>{t('download.androidSecurityNote')}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleAndroidDirectDownload()}
+                    disabled={downloadingPlatform !== null}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>{t('download.androidRetryApk')}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>

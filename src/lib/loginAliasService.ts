@@ -175,3 +175,107 @@ export async function resolveLoginEmailWithPassword(params: {
     };
   }
 }
+
+export interface AliasResetDispatchResult {
+  ok: boolean;
+  handledByServer: boolean;
+  code?: string;
+  error?: string;
+  senderAddress?: string;
+}
+
+/**
+ * Resolves any sealed login alias for the given email on the server and dispatches
+ * the Firebase password reset email securely without exposing PII or silently failing
+ * on Calling-Number-only accounts.
+ */
+export async function dispatchPasswordResetEmailWithAlias(params: {
+  email: string;
+  continueUrl?: string;
+}): Promise<AliasResetDispatchResult> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  const aliasId = await computeEmailAliasId(cleanEmail);
+
+  let sealedAuthEmail = '';
+  if (aliasId) {
+    try {
+      const snap = await getDoc(doc(db, 'loginAliases', aliasId));
+      if (snap.exists()) {
+        sealedAuthEmail = String(snap.data()?.sealedAuthEmail || '').trim();
+      }
+    } catch {
+      // Fall back to server mirror cache or direct email
+    }
+  }
+
+  try {
+    const resp = await fetch('/api/auth/password-reset/send', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        email: cleanEmail,
+        sealedAuthEmail: sealedAuthEmail || undefined,
+        continueUrl: params.continueUrl || undefined,
+        // Use the exact same client-side Firebase Auth sendPasswordResetEmail configuration
+        // on both Android and iPhone unless an encrypted alias maps to another Firebase email.
+        checkAliasOnly: true,
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      fallbackToClient?: boolean;
+      code?: string;
+      error?: string;
+      senderAddress?: string;
+    };
+    if (resp.ok && data.ok) {
+      return {
+        ok: true,
+        handledByServer: true,
+        senderAddress: data.senderAddress,
+      };
+    }
+    if (data.fallbackToClient || resp.status >= 500) {
+      return {
+        ok: false,
+        handledByServer: false,
+        code: data.code,
+        error: data.error,
+      };
+    }
+    const hardStopCodes = new Set([
+      'auth/phone-only-account',
+      'auth/too-many-requests',
+      'auth/password-login-disabled',
+      'auth/user-disabled',
+      'auth/invalid-email',
+    ]);
+    if (data.code && hardStopCodes.has(data.code)) {
+      return {
+        ok: false,
+        handledByServer: true,
+        code: data.code,
+        error: data.error || 'Could not send password reset email.',
+      };
+    }
+    // Any other non-fatal status falls back to the unified Firebase client SDK flow
+    return {
+      ok: false,
+      handledByServer: false,
+      code: data.code,
+      error: data.error,
+    };
+  } catch {
+    return {
+      ok: false,
+      handledByServer: false,
+      code: 'auth/network-request-failed',
+      error: 'Unable to reach authentication server.',
+    };
+  }
+}
+

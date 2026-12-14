@@ -338,21 +338,29 @@ export function AppDownloadOptions({
       const res = await downloadVerifiedIosProfileFile({
         urls: [relProfile, '/downloads/qismatdraw-ios.mobileconfig', pubProfile].filter(Boolean),
         filename: 'QismatDraw-iOS.mobileconfig',
-        keepBlobUrl: true,
+        keepBlobUrl: device.platform !== 'ios',
       });
       if (res.ok) {
-        if (res.blobUrl) {
-          if (iosReadyBlobUrlRef.current && iosReadyBlobUrlRef.current !== res.blobUrl) {
-            try { URL.revokeObjectURL(iosReadyBlobUrlRef.current); } catch {}
+        if (device.platform === 'ios') {
+          setIosStatus({
+            kind: 'ok',
+            message:
+              'iOS profile prompt opened — tap Allow, then Close, then open iPhone Settings → Profile Downloaded → Install.',
+          });
+        } else {
+          if (res.blobUrl) {
+            if (iosReadyBlobUrlRef.current && iosReadyBlobUrlRef.current !== res.blobUrl) {
+              try { URL.revokeObjectURL(iosReadyBlobUrlRef.current); } catch {}
+            }
+            iosReadyBlobUrlRef.current = res.blobUrl;
+            setIosReadyBlobUrl(res.blobUrl);
           }
-          iosReadyBlobUrlRef.current = res.blobUrl;
-          setIosReadyBlobUrl(res.blobUrl);
+          setIosReadyDirectUrl(res.directUrl || relProfile);
+          setIosStatus({
+            kind: 'ok',
+            message: 'Verified iOS app profile ready! Transfer to iPhone or open on iOS Safari to install.',
+          });
         }
-        setIosReadyDirectUrl(res.directUrl || relProfile);
-        setIosStatus({
-          kind: 'ok',
-          message: 'Verified iOS app profile ready! Tap Allow, then go to Settings -> Profile Downloaded -> Install.',
-        });
       } else {
         setIosStatus({
           kind: 'warn',
@@ -638,14 +646,28 @@ export function AppDownloadOptions({
               </div>
             )}
 
-            <div className="text-[11px] text-zinc-600 leading-relaxed bg-zinc-50 border border-zinc-200 rounded-xl p-3 space-y-1">
+            <div className="text-[11px] text-zinc-600 leading-relaxed bg-zinc-50 border border-zinc-200 rounded-xl p-3 space-y-1.5">
               <div>
                 <strong>1.</strong> Tap the downloaded <strong>{apkFilename}</strong> file in Chrome Downloads or your Files app.
               </div>
               <div>
                 <strong>2.</strong> Allow <strong>&ldquo;Install unknown apps&rdquo;</strong> if Android asks, then tap <strong>Install</strong>.
               </div>
-              <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-zinc-500">
+              <div className="pt-1 border-t border-zinc-200/80 text-[#0B1B7D] font-semibold flex flex-wrap items-center justify-between gap-2">
+                <span>Zero-warning option: tap Chrome menu (⋮) → Install app.</span>
+                {isInstallable && (
+                  <button
+                    type="button"
+                    disabled={installingPwa}
+                    onClick={handleInstallAndroidPwa}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>{installingPwa ? 'Installing...' : 'Install Directly'}</span>
+                  </button>
+                )}
+              </div>
+              <div className="pt-1 border-t border-zinc-200/80 flex flex-wrap items-center justify-between gap-2 text-zinc-500">
                 <span>Downloading on another phone?</span>
                 <div className="inline-flex items-center gap-3">
                   <button
@@ -799,8 +821,36 @@ export function AppDownloadOptions({
                     : 'bg-amber-50 border-amber-200 text-amber-900'
                 }`}
               >
-                <p>{iosStatus.message}</p>
-                {iosStatus.kind === 'ok' && (iosReadyBlobUrl || iosReadyDirectUrl) && (
+                <p className="font-semibold">{iosStatus.message}</p>
+                {iosStatus.kind === 'ok' && device.platform === 'ios' && (
+                  <div className="bg-white border border-indigo-200 rounded-lg p-2.5 space-y-1.5 text-[11px] text-zinc-700">
+                    <div>
+                      <strong>1.</strong> Tap <strong>Allow</strong> on the popup, then tap <strong>Close</strong> when it says <em>Profile Downloaded</em>.
+                    </div>
+                    <div>
+                      <strong>2.</strong> Open iPhone <strong>Settings</strong> → tap <strong>Profile Downloaded</strong> at the top → tap <strong>Install</strong>.
+                    </div>
+                    <div className="pt-1 border-t border-zinc-100 text-indigo-900 font-semibold flex items-start gap-1">
+                      <Share className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>No Settings needed? Tap Safari <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</span>
+                    </div>
+                    <div className="pt-1 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] text-zinc-500">
+                        Apple iOS requires user tap confirmation to finish installing.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={iosDownloading}
+                        onClick={() => void handleDownloadIosProfile()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        <Download className="w-3 h-3" />
+                        Download Profile Again
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {iosStatus.kind === 'ok' && device.platform !== 'ios' && (iosReadyBlobUrl || iosReadyDirectUrl) && (
                   <a
                     href={iosReadyBlobUrl || iosReadyDirectUrl}
                     download="QismatDraw-iOS.mobileconfig"

@@ -163,7 +163,7 @@ export function getTicketPriceClassName(appearance: ResolvedAppearanceSettings):
           ? 'font-price-serif tabular-nums'
           : appearance.ticketPriceFontFamily === 'condensed'
             ? 'font-price-condensed uppercase tracking-wider tabular-nums'
-            : 'font-sans tabular-nums';
+            : 'font-price-sans tabular-nums';
 
   const weightClass =
     appearance.ticketPriceFontWeight === 'semibold'
@@ -188,3 +188,91 @@ export function isLightHexColor(hex: string): boolean {
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   return luminance > 0.68;
 }
+
+const CACHED_APPEARANCE_STORAGE_KEY = 'qismatdraw_cached_appearance_v1';
+
+export function loadCachedAppearanceSettings(): Partial<PaymentSettings> | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CACHED_APPEARANCE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PaymentSettings>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return resolveAppearanceSettings(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedAppearanceSettings(
+  settings?: Partial<PaymentSettings> | null
+): void {
+  if (typeof window === 'undefined' || !settings) return;
+  try {
+    const resolved = resolveAppearanceSettings(settings);
+    window.localStorage.setItem(CACHED_APPEARANCE_STORAGE_KEY, JSON.stringify(resolved));
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+function readFirestoreFieldValue(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const field = raw as Record<string, unknown>;
+  if ('stringValue' in field) return String(field.stringValue ?? '');
+  if ('booleanValue' in field) return Boolean(field.booleanValue);
+  if ('integerValue' in field) return Number(field.integerValue);
+  if ('doubleValue' in field) return Number(field.doubleValue);
+  if ('timestampValue' in field) return String(field.timestampValue ?? '');
+  return undefined;
+}
+
+export function parseFirestoreAppearanceDoc(
+  docJson: unknown
+): (Partial<PaymentSettings> & { updatedAtMs?: number }) | null {
+  if (!docJson || typeof docJson !== 'object') return null;
+  const record = docJson as {
+    updateTime?: unknown;
+    fields?: Record<string, unknown>;
+  };
+  const f = record.fields;
+  if (!f || typeof f !== 'object') return null;
+
+  const pickStr = (key: string): string | undefined => {
+    const v = readFirestoreFieldValue(f[key]);
+    return typeof v === 'string' ? v : undefined;
+  };
+  const pickBool = (key: string): boolean | undefined => {
+    const v = readFirestoreFieldValue(f[key]);
+    return typeof v === 'boolean' ? v : undefined;
+  };
+  const pickNum = (key: string): number | undefined => {
+    const v = readFirestoreFieldValue(f[key]);
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  };
+
+  const rawUpdated = readFirestoreFieldValue(f.updatedAt);
+  const updatedIso =
+    typeof rawUpdated === 'string'
+      ? rawUpdated
+      : typeof record.updateTime === 'string'
+        ? record.updateTime
+        : '';
+  const updatedAtMs = updatedIso ? Date.parse(updatedIso) : 0;
+
+  return {
+    ticketPriceColor: pickStr('ticketPriceColor'),
+    buyButtonColor: pickStr('buyButtonColor'),
+    ticketPriceFontFamily: pickStr('ticketPriceFontFamily') as TicketPriceFontFamily | undefined,
+    ticketPriceFontWeight: pickStr('ticketPriceFontWeight') as TicketPriceFontWeight | undefined,
+    ticketPriceItalic: pickBool('ticketPriceItalic'),
+    ticketPriceSize: pickStr('ticketPriceSize') as TicketPriceSize | undefined,
+    appFontStyle: pickStr('appFontStyle') as AppFontStylePreset | undefined,
+    prizeCurrencyEnabled: pickBool('prizeCurrencyEnabled'),
+    prizeCurrencyCode: pickStr('prizeCurrencyCode'),
+    prizeCurrencyCustomRate: pickNum('prizeCurrencyCustomRate'),
+    showAllCountryCurrencies: pickBool('showAllCountryCurrencies'),
+    updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : 0,
+  };
+}
+

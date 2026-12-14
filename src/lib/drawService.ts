@@ -42,6 +42,7 @@ import {
   phoneToAuthEmail,
 } from './formatters';
 import { isRunningInsideNativeWrapper } from './mobileSessionBridge';
+import { notifyGharKaDastarkhwanPaymentConfirmed } from './gharKaDastarkhwanClient';
 import { SUPPORT_EMAIL, SUPPORT_PHONE_DISPLAY } from './supportConfig';
 import { dispatchWinnerNotificationsServer } from './winnerNotificationHelper';
 import type {
@@ -965,6 +966,10 @@ export async function purchaseTicketsTransaction(params: {
       });
     });
 
+    if (method === 'wallet') {
+      void notifyGharKaDastarkhwanPaymentConfirmed(paymentId);
+    }
+
     return {
       paymentId,
       ticketNumbers: allocatedNumbers,
@@ -1394,6 +1399,10 @@ export async function purchaseCartBundleTransaction(params: {
           soldOutTriggered = true;
           drawScheduledAt = itemOut.itemScheduledIso;
         }
+      }
+
+      if (paymentIds.length > 0) {
+        void notifyGharKaDastarkhwanPaymentConfirmed(paymentIds);
       }
 
       return {
@@ -2056,6 +2065,10 @@ export async function issueVerifiedGatewayTicketsTransaction(params: {
       }
     }
 
+    if (paymentIds.length > 0) {
+      void notifyGharKaDastarkhwanPaymentConfirmed(paymentIds);
+    }
+
     return {
       paymentIds,
       createdPayments,
@@ -2242,6 +2255,8 @@ export async function verifyPaymentAndConfirmTickets(
         console.warn('Transactional purchase email dispatch deferred:', emailErr);
       }
     }
+
+    void notifyGharKaDastarkhwanPaymentConfirmed(payment.id);
 
     return { soldOutTriggered, drawScheduledAt: scheduledAt };
   } catch (err) {
@@ -2520,6 +2535,10 @@ export async function autoConfirmGatewayPayment(params: {
 
       confirmed = true;
     });
+
+    if (confirmed) {
+      void notifyGharKaDastarkhwanPaymentConfirmed(payment.id);
+    }
 
     return { confirmed, soldOutTriggered, drawScheduledAt: scheduledAt };
   } catch (err) {

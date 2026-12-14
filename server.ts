@@ -6,6 +6,13 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response } from 'express';
+import {
+  GharKaDastarkhwanWebhookManager,
+  fetchAuthoritativePaymentSnapshotFromFirestore,
+  getGharKaDastarkhwanConfig,
+  verifyGharKaDastarkhwanWebhookSignature,
+  type GharKaDastarkhwanTriggerSource,
+} from './server/gharKaDastarkhwanWebhook.ts';
 
 dotenv.config();
 
@@ -1149,6 +1156,82 @@ async function startServer() {
   if (!Array.isArray(safepayState.inventoryHolds)) {
     safepayState.inventoryHolds = [];
   }
+
+  const gkDastarkhwanManager = new GharKaDastarkhwanWebhookManager(path.dirname(safepayStoreFile));
+  gkDastarkhwanManager.resumePendingRetries();
+
+  const extractFirebaseIdTokenFromReq = (req: Request): string => {
+    const rawCustomHeader = req.headers['x-firebase-auth'];
+    const customToken = (Array.isArray(rawCustomHeader) ? rawCustomHeader[0] : rawCustomHeader || '')
+      .trim()
+      .replace(/^bearer\s+/i, '')
+      .trim();
+    if (customToken) return customToken;
+    const authHeader = String(req.headers.authorization || '').trim();
+    return authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  };
+
+  const triggerGharKaDastarkhwanForPaidSafepayOrder = async (
+    order: SafepayOrderRecord,
+    triggerSource: GharKaDastarkhwanTriggerSource,
+    idToken?: string
+  ) => {
+    if (
+      order.status !== 'paid' ||
+      order.purpose === 'wallet_topup' ||
+      order.isTestPayment ||
+      !Array.isArray(order.paymentIds) ||
+      order.paymentIds.length === 0 ||
+      !Number.isFinite(order.amountPkr) ||
+      order.amountPkr <= 0
+    ) {
+      return;
+    }
+    if (idToken && firebaseClientConfig.projectId && firebaseClientConfig.apiKey) {
+      for (const payId of order.paymentIds.slice(0, 50)) {
+        const fetched = await fetchAuthoritativePaymentSnapshotFromFirestore({
+          paymentId: payId,
+          idToken,
+          projectId: firebaseClientConfig.projectId,
+          databaseId: firebaseClientConfig.databaseId,
+          apiKey: firebaseClientConfig.apiKey,
+        });
+        if (fetched.ok) {
+          void gkDastarkhwanManager
+            .dispatchConfirmedPurchase(fetched.snapshot, triggerSource)
+            .catch(() => undefined);
+        }
+      }
+      return;
+    }
+    // Single-payment Safepay webhook server fallback when no client Firebase ID token is present
+    if (order.paymentIds.length === 1 && order.paymentIds[0]) {
+      const paymentId = order.paymentIds[0];
+      void gkDastarkhwanManager
+        .dispatchConfirmedPurchase(
+          {
+            paymentId,
+            safepayOrderId: order.orderId,
+            userId: order.userId,
+            customerName: order.userName || 'Participant',
+            customerEmail: order.userEmail || '',
+            customerPhone: order.userPhone || '',
+            ticketIds: [],
+            ticketNumbers: Array.isArray(order.ticketNumbers) ? order.ticketNumbers : [],
+            ticketCount: Math.max(1, Number(order.ticketCount || order.ticketNumbers?.length || 1)),
+            prizeId: order.prizeId || '',
+            prizeTitle: order.prizeTitle || 'QismatDraw Ticket',
+            amountPkr: order.amountPkr,
+            transactionReference: order.tracker || order.orderId,
+            paymentMethod: order.paymentMethod || 'safepay',
+            rawPaymentStatus: 'paid',
+            purchasedAt: order.verifiedAt || order.updatedAt || order.createdAt,
+          },
+          triggerSource
+        )
+        .catch(() => undefined);
+    }
+  };
 
   // Server-only in-memory TTL cache for Safepay v2 mobile wallet (Easypaisa / JazzCash) guest sessions.
   // Guest session JWTs are never persisted to disk and never exposed to client browsers.
@@ -3012,6 +3095,9 @@ async function startServer() {
             releaseHoldsForOrder(matched.orderId, matched.tracker, 'expired');
           }
           saveSafepayStore(safepayStoreFile, safepayState);
+          if (matched.status === 'paid') {
+            void triggerGharKaDastarkhwanForPaidSafepayOrder(matched, 'safepay_webhook');
+          }
         } else {
           saveSafepayStore(safepayStoreFile, safepayState);
         }
@@ -3337,6 +3423,7 @@ async function startServer() {
       : '';
     const iosProfileAvailable = Boolean(iosProfileUrl);
 
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json({
       config: {
@@ -3858,6 +3945,79 @@ async function startServer() {
     res.setHeader('Cache-Control', 'public, max-age=30');
     const prizes = await fetchPublicPrizesList(3500);
     res.json({ prizes });
+  });
+
+  app.get('/api/public/appearance', async (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    if (!firebaseClientConfig.projectId || !firebaseClientConfig.apiKey) {
+      res.json({ appearance: null });
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseClientConfig.projectId
+      )}/databases/${encodeURIComponent(
+        firebaseClientConfig.databaseId
+      )}/documents/settings/paymentConfig?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`;
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        res.json({ appearance: null });
+        return;
+      }
+      const docJson = (await resp.json()) as {
+        updateTime?: string;
+        fields?: Record<string, unknown>;
+      };
+      const f = docJson?.fields || {};
+      const pickStr = (key: string): string | undefined => {
+        const v = parseFirestoreValue(f[key]);
+        return typeof v === 'string' ? v : undefined;
+      };
+      const pickBool = (key: string): boolean | undefined => {
+        const v = parseFirestoreValue(f[key]);
+        return typeof v === 'boolean' ? v : undefined;
+      };
+      const pickNum = (key: string): number | undefined => {
+        const v = parseFirestoreValue(f[key]);
+        return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+      };
+      const rawUpdated = parseFirestoreValue(f.updatedAt);
+      const updatedIso =
+        typeof rawUpdated === 'string'
+          ? rawUpdated
+          : typeof docJson?.updateTime === 'string'
+            ? docJson.updateTime
+            : '';
+      const updatedAtMs = updatedIso ? Date.parse(updatedIso) : 0;
+
+      res.json({
+        appearance: {
+          ticketPriceColor: pickStr('ticketPriceColor'),
+          buyButtonColor: pickStr('buyButtonColor'),
+          ticketPriceFontFamily: pickStr('ticketPriceFontFamily'),
+          ticketPriceFontWeight: pickStr('ticketPriceFontWeight'),
+          ticketPriceItalic: pickBool('ticketPriceItalic'),
+          ticketPriceSize: pickStr('ticketPriceSize'),
+          appFontStyle: pickStr('appFontStyle'),
+          prizeCurrencyEnabled: pickBool('prizeCurrencyEnabled'),
+          prizeCurrencyCode: pickStr('prizeCurrencyCode'),
+          prizeCurrencyCustomRate: pickNum('prizeCurrencyCustomRate'),
+          showAllCountryCurrencies: pickBool('showAllCountryCurrencies'),
+          updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : 0,
+        },
+      });
+    } catch {
+      res.json({ appearance: null });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.get('/api/public/prize/:id', async (req: Request, res: Response) => {
@@ -5388,6 +5548,10 @@ async function startServer() {
       }
       matched.updatedAt = new Date().toISOString();
       saveSafepayStore(safepayStoreFile, safepayState);
+      if (matched.status === 'paid') {
+        const callerToken = extractFirebaseIdTokenFromReq(req);
+        void triggerGharKaDastarkhwanForPaidSafepayOrder(matched, 'safepay_verify', callerToken);
+      }
       res.json({ ok: true, order: matched });
     } catch (error) {
       res.status(500).json({
@@ -6258,6 +6422,10 @@ async function startServer() {
 
       saveSafepayStore(safepayStoreFile, safepayState);
       const finalStatus = order.status as SafepayTxStatus;
+      if (finalStatus === 'paid') {
+        const callerToken = extractFirebaseIdTokenFromReq(req);
+        void triggerGharKaDastarkhwanForPaidSafepayOrder(order, 'safepay_wallet', callerToken);
+      }
 
       res.json({
         ok: true,
@@ -6570,6 +6738,10 @@ async function startServer() {
 
       const check = await verifyOrderWithSafepay(matched, cfg, returnStatus);
       saveSafepayStore(safepayStoreFile, safepayState);
+      if (matched.status === 'paid') {
+        const callerToken = extractFirebaseIdTokenFromReq(req);
+        void triggerGharKaDastarkhwanForPaidSafepayOrder(matched, 'safepay_verify', callerToken);
+      }
 
       res.json({
         ok: true,
@@ -8588,6 +8760,247 @@ async function startServer() {
     }
   });
 
+  const passwordResetIpWindow = new Map<string, number[]>();
+  const passwordResetEmailWindow = new Map<string, number[]>();
+  const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
+
+  app.post('/api/auth/password-reset/send', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+    if (!FIREBASE_WEB_API_KEY) {
+      res.status(200).json({
+        ok: false,
+        fallbackToClient: true,
+        code: 'auth/server-fallback-recommended',
+        error: 'Using client password reset fallback.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const cleanEmail = String(body.email || '').trim().toLowerCase().slice(0, 160);
+    const clientSealed = String(body.sealedAuthEmail || '').trim().slice(0, 600);
+    const rawContinueUrl = String(body.continueUrl || '').trim().slice(0, 300);
+    const checkAliasOnly = body.checkAliasOnly === true;
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({
+        ok: false,
+        code: 'auth/invalid-email',
+        error: 'Please enter a valid email address.',
+      });
+      return;
+    }
+
+    if (isSyntheticPhoneEmailServer(cleanEmail)) {
+      res.status(400).json({
+        ok: false,
+        code: 'auth/phone-only-account',
+        error:
+          'Calling Number accounts cannot receive email reset links. Switch to "By Mobile No." to reset via 6-digit SMS OTP or current password.',
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const cutoff = now - PASSWORD_RESET_WINDOW_MS;
+    const clientIp = extractClientIpForOtp(req);
+    const recentIp = (passwordResetIpWindow.get(clientIp) || []).filter((t) => t > cutoff);
+    if (recentIp.length >= 15) {
+      res.status(429).json({
+        ok: false,
+        code: 'auth/too-many-requests',
+        error: 'Too many password reset requests. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const aliasId = computeEmailAliasIdServer(cleanEmail);
+    const emailKey = cleanEmail.toLowerCase();
+    const recentEmail = (passwordResetEmailWindow.get(emailKey) || []).filter((t) => t > cutoff);
+    if (recentEmail.length >= 8) {
+      res.status(429).json({
+        ok: false,
+        code: 'auth/too-many-requests',
+        error: 'Too many reset emails requested for this address. Please wait a few minutes and check Inbox & Spam.',
+      });
+      return;
+    }
+
+    const candidateSealed =
+      clientSealed || (aliasId ? loginAliasCache.get(aliasId)?.sealedAuthEmail || '' : '');
+    const resolvedAuthEmail = candidateSealed
+      ? (unsealAuthEmailForAlias(candidateSealed) || '').trim().toLowerCase()
+      : null;
+
+    if (resolvedAuthEmail && isSyntheticPhoneEmailServer(resolvedAuthEmail)) {
+      res.status(400).json({
+        ok: false,
+        code: 'auth/phone-only-account',
+        error:
+          'This email is linked to a Calling Number account that signs in with mobile number + password. Switch to "By Mobile No." to reset via 6-Digit SMS OTP or Current Password, or sign in with Google.',
+      });
+      return;
+    }
+
+    const targetEmail = (resolvedAuthEmail || cleanEmail).trim().toLowerCase();
+    const hasRemappedAlias = Boolean(resolvedAuthEmail && resolvedAuthEmail !== cleanEmail);
+
+    // When no alias remaps to a different Firebase login email, instruct client to use the
+    // exact same Firebase Web SDK sendPasswordResetEmail configuration on Android & iPhone.
+    if (checkAliasOnly && !hasRemappedAlias) {
+      res.json({
+        ok: false,
+        fallbackToClient: true,
+        targetType: 'direct',
+      });
+      return;
+    }
+
+    let safeContinueUrl: string | undefined;
+    if (rawContinueUrl.startsWith('https://')) {
+      try {
+        const parsed = new URL(rawContinueUrl);
+        const host = parsed.hostname.toLowerCase();
+        if (
+          host !== 'localhost' &&
+          host !== '127.0.0.1' &&
+          !host.startsWith('ais-dev-') &&
+          !host.startsWith('ais-pre-')
+        ) {
+          safeContinueUrl = parsed.origin;
+        }
+      } catch {
+        safeContinueUrl = undefined;
+      }
+    }
+
+    const dispatchFirebaseReset = async (emailAddr: string, continueUri?: string) => {
+      const payload: Record<string, string> = {
+        requestType: 'PASSWORD_RESET',
+        email: emailAddr,
+      };
+      if (continueUri) {
+        payload.continueUrl = continueUri;
+      }
+      const fbResp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+      const fbData = (await fbResp.json().catch(() => ({}))) as {
+        email?: string;
+        error?: { message?: string };
+      };
+      return { ok: fbResp.ok, status: fbResp.status, data: fbData };
+    };
+
+    try {
+      let result = await dispatchFirebaseReset(targetEmail, safeContinueUrl);
+      if (!result.ok && safeContinueUrl) {
+        const msg = String(result.data.error?.message || '').toUpperCase();
+        if (
+          msg.includes('UNAUTHORIZED_DOMAIN') ||
+          msg.includes('INVALID_CONTINUE_URI') ||
+          msg.includes('UNAUTHORIZED_CONTINUE_URI') ||
+          msg.includes('MISSING_CONTINUE_URI')
+        ) {
+          result = await dispatchFirebaseReset(targetEmail, undefined);
+        }
+      }
+      if (!result.ok && hasRemappedAlias) {
+        const msg = String(result.data.error?.message || '').toUpperCase();
+        if (msg.includes('EMAIL_NOT_FOUND') || msg.includes('INVALID_EMAIL')) {
+          result = await dispatchFirebaseReset(cleanEmail, safeContinueUrl);
+          if (!result.ok && safeContinueUrl) {
+            result = await dispatchFirebaseReset(cleanEmail, undefined);
+          }
+        }
+      }
+
+      if (!result.ok) {
+        const errMsg = String(result.data.error?.message || '').toUpperCase();
+        if (errMsg.includes('PASSWORD_LOGIN_DISABLED') || errMsg.includes('OPERATION_NOT_ALLOWED')) {
+          res.status(400).json({
+            ok: false,
+            code: 'auth/password-login-disabled',
+            error:
+              'Password reset emails are temporarily unavailable. Please sign in with Google or contact support for assistance.',
+          });
+          return;
+        }
+        if (
+          errMsg.includes('TOO_MANY_ATTEMPTS_TRY_LATER') ||
+          errMsg.includes('RESET_PASSWORD_EXCEED_LIMIT')
+        ) {
+          res.status(429).json({
+            ok: false,
+            code: 'auth/too-many-requests',
+            error: 'Too many reset email requests. Please wait a few minutes and try again.',
+          });
+          return;
+        }
+        if (errMsg.includes('INVALID_EMAIL')) {
+          res.status(400).json({
+            ok: false,
+            code: 'auth/invalid-email',
+            error: 'Please enter a valid email address.',
+          });
+          return;
+        }
+        if (errMsg.includes('USER_DISABLED')) {
+          res.status(403).json({
+            ok: false,
+            code: 'auth/user-disabled',
+            error: 'This account has been disabled. Please contact support.',
+          });
+          return;
+        }
+        // Any other server REST failure (e.g. API key referrer restriction or transient error)
+        // delegates cleanly to client Firebase SDK sendPasswordResetEmail so iPhone matches Android.
+        res.status(200).json({
+          ok: false,
+          fallbackToClient: true,
+          code: 'auth/server-fallback-recommended',
+          error: 'Delegating password reset dispatch to Firebase client SDK.',
+        });
+        return;
+      }
+
+      passwordResetIpWindow.set(clientIp, [...recentIp, now]);
+      if (passwordResetIpWindow.size > 5000) {
+        const oldest = passwordResetIpWindow.keys().next().value;
+        if (oldest) passwordResetIpWindow.delete(oldest);
+      }
+      passwordResetEmailWindow.set(emailKey, [...recentEmail, now]);
+      if (passwordResetEmailWindow.size > 5000) {
+        const oldest = passwordResetEmailWindow.keys().next().value;
+        if (oldest) passwordResetEmailWindow.delete(oldest);
+      }
+
+      res.json({
+        ok: true,
+        senderAddress: FIREBASE_PROJECT_ID
+          ? `noreply@${FIREBASE_PROJECT_ID}.firebaseapp.com`
+          : 'noreply@firebaseapp.com',
+      });
+    } catch {
+      res.status(200).json({
+        ok: false,
+        fallbackToClient: true,
+        code: 'auth/network-request-failed',
+        error: 'Unable to reach server reset endpoint; falling back to Firebase client SDK.',
+      });
+    }
+  });
+
   // Read-only probe to verify whether Email/Password & Phone Auth sign-in are enabled in Firebase Auth.
   // Firebase sendPasswordResetEmail succeeds even when Email/Password is disabled, causing
   // every reset link to fail with "Your request to reset your password has expired or the link
@@ -8878,6 +9291,216 @@ async function startServer() {
       ok: true,
       broadcast: currentLiveBroadcast,
       viewerCount: liveDrawSseClients.size,
+    });
+  });
+
+  // --- Ghar Ka Dastarkhwan Secure Webhook Integration Routes ---
+  app.post('/api/integrations/gharkadastarkhwan/dispatch', async (req: Request, res: Response) => {
+    const authCheck = await verifyFirebaseUserRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+
+    const idToken = extractFirebaseIdTokenFromReq(req);
+    const body = (req.body ?? {}) as { paymentId?: unknown; paymentIds?: unknown };
+    const requestedIds: string[] = [];
+    if (typeof body.paymentId === 'string' && body.paymentId.trim()) {
+      requestedIds.push(body.paymentId.trim());
+    }
+    if (Array.isArray(body.paymentIds)) {
+      for (const item of body.paymentIds.slice(0, 25)) {
+        const s = String(item || '').trim();
+        if (s && !requestedIds.includes(s)) requestedIds.push(s);
+      }
+    }
+
+    if (requestedIds.length === 0) {
+      res.status(400).json({ ok: false, error: 'At least one paymentId is required.' });
+      return;
+    }
+
+    const results: Array<{
+      paymentId: string;
+      ok: boolean;
+      alreadyDelivered?: boolean;
+      status?: string;
+      orderReference?: string;
+      error?: string;
+    }> = [];
+
+    for (const paymentId of requestedIds) {
+      if (!/^[a-zA-Z0-9_-]{3,128}$/.test(paymentId)) {
+        results.push({ paymentId, ok: false, error: 'Invalid paymentId format.' });
+        continue;
+      }
+
+      // Fast idempotency check if already delivered in persisted store
+      const existingRec = gkDastarkhwanManager.findByPaymentId(paymentId);
+      if (existingRec) {
+        if (!authCheck.isAdmin && existingRec.userId !== authCheck.uid) {
+          results.push({ paymentId, ok: false, error: 'Unauthorized payment reference.' });
+          continue;
+        }
+        if (existingRec.status === 'delivered') {
+          results.push({
+            paymentId,
+            ok: true,
+            alreadyDelivered: true,
+            status: existingRec.status,
+            orderReference: existingRec.orderReference,
+          });
+          continue;
+        }
+      }
+
+      const authSnapshot = await fetchAuthoritativePaymentSnapshotFromFirestore({
+        paymentId,
+        idToken,
+        projectId: firebaseClientConfig.projectId,
+        databaseId: firebaseClientConfig.databaseId,
+        apiKey: firebaseClientConfig.apiKey,
+      });
+
+      if (!authSnapshot.ok) {
+        results.push({ paymentId, ok: false, error: authSnapshot.error });
+        continue;
+      }
+
+      if (!authCheck.isAdmin && authSnapshot.paymentUserId !== authCheck.uid) {
+        results.push({
+          paymentId,
+          ok: false,
+          error: 'You are not authorized to dispatch webhook events for another user.',
+        });
+        continue;
+      }
+
+      try {
+        const dispatchOut = await gkDastarkhwanManager.dispatchConfirmedPurchase(
+          authSnapshot.snapshot,
+          'client_confirmed'
+        );
+        results.push({
+          paymentId,
+          ok: dispatchOut.ok,
+          alreadyDelivered: dispatchOut.alreadyDelivered,
+          status: dispatchOut.record.status,
+          orderReference: dispatchOut.record.orderReference,
+          error: dispatchOut.record.lastError || undefined,
+        });
+      } catch (err) {
+        results.push({
+          paymentId,
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to dispatch webhook.',
+        });
+      }
+    }
+
+    const anyOk = results.some((r) => r.ok);
+    res.status(anyOk || requestedIds.length > 1 ? 200 : 409).json({
+      ok: results.every((r) => r.ok),
+      results,
+    });
+  });
+
+  app.get('/api/admin/integrations/gharkadastarkhwan', async (req: Request, res: Response) => {
+    const adminCheck = await verifyBootstrappedAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ ok: false, error: adminCheck.error });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const summary = gkDastarkhwanManager.getAdminStatusSummary(120);
+    res.json({ ok: true, ...summary });
+  });
+
+  app.post('/api/admin/integrations/gharkadastarkhwan/retry', async (req: Request, res: Response) => {
+    const adminCheck = await verifyBootstrappedAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ ok: false, error: adminCheck.error });
+      return;
+    }
+    const paymentId = String((req.body ?? {}).paymentId || '').trim();
+    if (!paymentId || !/^[a-zA-Z0-9_-]{3,128}$/.test(paymentId)) {
+      res.status(400).json({ ok: false, error: 'Valid paymentId is required.' });
+      return;
+    }
+
+    const existing = gkDastarkhwanManager.findByPaymentId(paymentId);
+    if (existing?.status === 'delivered') {
+      res.json({ ok: true, alreadyDelivered: true, record: existing });
+      return;
+    }
+
+    // Re-verify latest authoritative payment status in Firestore before retrying if ID token is present
+    const idToken = extractFirebaseIdTokenFromReq(req);
+    if (idToken) {
+      const authSnapshot = await fetchAuthoritativePaymentSnapshotFromFirestore({
+        paymentId,
+        idToken,
+        projectId: firebaseClientConfig.projectId,
+        databaseId: firebaseClientConfig.databaseId,
+        apiKey: firebaseClientConfig.apiKey,
+      });
+      if (!authSnapshot.ok) {
+        if (authSnapshot.httpStatus === 409 || authSnapshot.httpStatus === 404) {
+          res.status(authSnapshot.httpStatus).json({ ok: false, error: authSnapshot.error });
+          return;
+        }
+      } else {
+        const retryResult = await gkDastarkhwanManager.dispatchConfirmedPurchase(
+          authSnapshot.snapshot,
+          'admin_retry'
+        );
+        res.json({
+          ok: retryResult.ok,
+          alreadyDelivered: retryResult.alreadyDelivered,
+          record: retryResult.record,
+        });
+        return;
+      }
+    }
+
+    const fallbackRetry = await gkDastarkhwanManager.retryByPaymentId(paymentId);
+    if (fallbackRetry.notFound) {
+      res.status(404).json({ ok: false, error: 'Integration event record not found.' });
+      return;
+    }
+    res.json({
+      ok: fallbackRetry.ok,
+      alreadyDelivered: fallbackRetry.alreadyDelivered,
+      record: fallbackRetry.record,
+    });
+  });
+
+  app.post('/api/integrations/gharkadastarkhwan/verify-signature', async (req: Request, res: Response) => {
+    const adminCheck = await verifyBootstrappedAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ ok: false, error: adminCheck.error });
+      return;
+    }
+    const cfg = getGharKaDastarkhwanConfig();
+    if (!cfg.secretConfigured) {
+      res.status(400).json({ ok: false, error: 'GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET is not configured.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      rawBody?: unknown;
+      timestamp?: unknown;
+      signature?: unknown;
+    };
+    const verification = verifyGharKaDastarkhwanWebhookSignature({
+      rawBody: typeof body.rawBody === 'string' ? body.rawBody : JSON.stringify(body.rawBody ?? {}),
+      timestampHeader: String(body.timestamp || ''),
+      signatureHeader: String(body.signature || ''),
+      secret: cfg.webhookSecret,
+    });
+    res.status(verification.valid ? 200 : 401).json({
+      ok: verification.valid,
+      valid: verification.valid,
+      reason: verification.reason,
     });
   });
 
