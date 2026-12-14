@@ -76,6 +76,10 @@ import {
   INSTALLED_MOBILE_APP_VERSION,
   compareSemver,
   computeAndroidUpdateState,
+  fetchMobileAppConfig,
+  getInstalledMobileAppVersion,
+  isSelfHostedDefaultUpdateUrl,
+  normalizeAppVersion,
   resolveSafeUpdateUrl,
 } from './lib/mobileAppConfig';
 import {
@@ -324,6 +328,9 @@ export default function App() {
     ...(loadCachedAppearanceSettings() || {}),
   }));
   const [rawFirestoreAndroidVersion, setRawFirestoreAndroidVersion] = useState<string | null>(null);
+  const [navServerApkVersion, setNavServerApkVersion] = useState<string>('');
+  const [navServerApkUrl, setNavServerApkUrl] = useState<string>('');
+  const [navServerConfigChecked, setNavServerConfigChecked] = useState<boolean>(false);
   const syncedReleaseVersionRef = useRef('');
   const [maintenanceSettings, setMaintenanceSettings] = useState<MaintenanceSettings>({
     ...DEFAULT_MAINTENANCE_SETTINGS,
@@ -2229,33 +2236,77 @@ export default function App() {
     }
   }, [paymentSettings.appFontStyle]);
 
-  // Automatically publish new bundled mobile app release version to Firestore when verified Admin loads
+  useEffect(() => {
+    let active = true;
+    void fetchMobileAppConfig(false)
+      .then((cfg) => {
+        if (!active) return;
+        const v = normalizeAppVersion(cfg.androidApkVersion);
+        if (v) setNavServerApkVersion(v);
+        if (cfg.androidApkUrl) setNavServerApkUrl(cfg.androidApkUrl);
+        setNavServerConfigChecked(true);
+      })
+      .catch(() => {
+        if (active) setNavServerConfigChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Automatically sync mobile app release version with Firestore when verified Admin loads.
+  // When using the self-hosted /download route, keep androidLatestVersion aligned with the real
+  // APK binary on /downloads/qismatdraw.apk so existing mobile users never see a repeat update loop.
   useEffect(() => {
     if (
       !authReady ||
       !isAdmin ||
       !userProfile ||
       !auth.currentUser?.emailVerified ||
-      rawFirestoreAndroidVersion === null
+      rawFirestoreAndroidVersion === null ||
+      !navServerConfigChecked
     ) {
       return;
     }
-    if (
-      rawFirestoreAndroidVersion &&
-      compareSemver(INSTALLED_MOBILE_APP_VERSION, rawFirestoreAndroidVersion) <= 0 &&
-      Boolean((paymentSettings.androidUpdateUrl || '').trim())
-    ) {
+    const localReleaseVersion = getInstalledMobileAppVersion();
+    const usesSelfHostedApk = isSelfHostedDefaultUpdateUrl(paymentSettings.androidUpdateUrl);
+    const publishableVersion =
+      usesSelfHostedApk && navServerApkVersion
+        ? compareSemver(localReleaseVersion, navServerApkVersion) > 0
+          ? navServerApkVersion
+          : localReleaseVersion
+        : localReleaseVersion;
+
+    const needsSelfHostedRollback = Boolean(
+      usesSelfHostedApk &&
+        navServerApkVersion &&
+        rawFirestoreAndroidVersion &&
+        compareSemver(rawFirestoreAndroidVersion, navServerApkVersion) > 0
+    );
+
+    const hasUpdateUrl = Boolean((paymentSettings.androidUpdateUrl || '').trim());
+    const needsBumpUp =
+      !rawFirestoreAndroidVersion ||
+      compareSemver(publishableVersion, rawFirestoreAndroidVersion) > 0 ||
+      !hasUpdateUrl;
+
+    if (!needsSelfHostedRollback && !needsBumpUp) {
       return;
     }
-    if (syncedReleaseVersionRef.current === INSTALLED_MOBILE_APP_VERSION) {
-      return;
-    }
-    syncedReleaseVersionRef.current = INSTALLED_MOBILE_APP_VERSION;
-    const nextVersion =
-      rawFirestoreAndroidVersion &&
-      compareSemver(rawFirestoreAndroidVersion, INSTALLED_MOBILE_APP_VERSION) > 0
+
+    const nextVersion = needsSelfHostedRollback
+      ? navServerApkVersion
+      : rawFirestoreAndroidVersion &&
+          compareSemver(rawFirestoreAndroidVersion, publishableVersion) > 0
         ? rawFirestoreAndroidVersion
-        : INSTALLED_MOBILE_APP_VERSION;
+        : publishableVersion;
+
+    const syncToken = `${nextVersion}|${navServerApkVersion}`;
+    if (syncedReleaseVersionRef.current === syncToken) {
+      return;
+    }
+    syncedReleaseVersionRef.current = syncToken;
+
     const nextUpdateUrl =
       (paymentSettings.androidUpdateUrl || '').trim() ||
       resolveSafeUpdateUrl('/download?autodownload=1', paymentSettings.publicShareOrigin || publicShareOrigin);
@@ -2270,7 +2321,16 @@ export default function App() {
     ).catch(() => {
       // Non-blocking: admin can still update manually from Admin Dashboard
     });
-  }, [authReady, isAdmin, userProfile, rawFirestoreAndroidVersion, paymentSettings, publicShareOrigin]);
+  }, [
+    authReady,
+    isAdmin,
+    userProfile,
+    rawFirestoreAndroidVersion,
+    paymentSettings,
+    publicShareOrigin,
+    navServerApkVersion,
+    navServerConfigChecked,
+  ]);
 
   // 2b. Winner Media Listener (Public photos for everyone; announcement video clips strictly for each draw's winner or admin)
   useEffect(() => {
@@ -4336,6 +4396,9 @@ export default function App() {
     forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
     paymentSettingsOrigin: paymentSettings.publicShareOrigin,
     publicShareOrigin,
+    serverApkVersion: navServerApkVersion,
+    serverApkUrl: navServerApkUrl,
+    serverConfigChecked: navServerConfigChecked,
   });
 
   const handleQuickResumeFromMaintenance = async () => {

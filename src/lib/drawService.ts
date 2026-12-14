@@ -488,7 +488,7 @@ export const DEFAULT_PAYMENT_SETTINGS: Omit<PaymentSettings, 'updatedAt'> = {
   prizeCurrencyCustomRate: 0,
   showAllCountryCurrencies: true,
   publicShareOrigin: '',
-  androidLatestVersion: '1.0.8',
+  androidLatestVersion: '',
   androidUpdateUrl: '',
   androidUpdateNotes: '',
   forceAndroidUpdate: false,

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -3388,28 +3389,175 @@ async function startServer() {
 
   const resolveLocalPackage = (
     ext: '.apk' | '.ipa' | '.mobileconfig'
-  ): { filename: string; sizeBytes: number } => {
+  ): { filename: string; sizeBytes: number; mtimeMs: number; fullPath: string } => {
     try {
-      if (!fs.existsSync(mobileDownloadsDir)) return { filename: '', sizeBytes: 0 };
+      if (!fs.existsSync(mobileDownloadsDir)) {
+        return { filename: '', sizeBytes: 0, mtimeMs: 0, fullPath: '' };
+      }
       const entries = fs.readdirSync(mobileDownloadsDir);
       const match = entries.find((name) => name.toLowerCase().endsWith(ext));
-      if (!match) return { filename: '', sizeBytes: 0 };
-      const stat = fs.statSync(path.join(mobileDownloadsDir, match));
+      if (!match) return { filename: '', sizeBytes: 0, mtimeMs: 0, fullPath: '' };
+      const fullPath = path.join(mobileDownloadsDir, match);
+      const stat = fs.statSync(fullPath);
       return {
         filename: stat.isFile() && stat.size > 0 ? match : '',
         sizeBytes: stat.isFile() ? stat.size : 0,
+        mtimeMs: stat.isFile() ? stat.mtimeMs : 0,
+        fullPath: stat.isFile() ? fullPath : '',
       };
     } catch {
-      return { filename: '', sizeBytes: 0 };
+      return { filename: '', sizeBytes: 0, mtimeMs: 0, fullPath: '' };
     }
+  };
+
+  let cachedApkVersionMeta: {
+    fullPath: string;
+    sizeBytes: number;
+    mtimeMs: number;
+    versionName: string;
+  } | null = null;
+
+  const extractApkManifestVersionName = (
+    fullPath: string,
+    sizeBytes: number,
+    mtimeMs: number
+  ): string => {
+    if (!fullPath || sizeBytes <= 0) return '';
+    if (
+      cachedApkVersionMeta &&
+      cachedApkVersionMeta.fullPath === fullPath &&
+      cachedApkVersionMeta.sizeBytes === sizeBytes &&
+      cachedApkVersionMeta.mtimeMs === mtimeMs
+    ) {
+      return cachedApkVersionMeta.versionName;
+    }
+
+    let extracted = '';
+    try {
+      const buf = fs.readFileSync(fullPath);
+      let eocdOffset = buf.length - 22;
+      const minOffset = Math.max(0, buf.length - 65557);
+      while (eocdOffset >= minOffset && buf.readUInt32LE(eocdOffset) !== 0x06054b50) {
+        eocdOffset--;
+      }
+      if (eocdOffset >= 0 && buf.readUInt32LE(eocdOffset) === 0x06054b50) {
+        const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+        const cdEntries = buf.readUInt16LE(eocdOffset + 10);
+        let pos = cdOffset;
+        let axml: Buffer | null = null;
+        for (let i = 0; i < cdEntries && pos + 46 <= buf.length; i++) {
+          if (buf.readUInt32LE(pos) !== 0x02014b50) break;
+          const method = buf.readUInt16LE(pos + 10);
+          const compSize = buf.readUInt32LE(pos + 20);
+          const nameLen = buf.readUInt16LE(pos + 28);
+          const extraLen = buf.readUInt16LE(pos + 30);
+          const commentLen = buf.readUInt16LE(pos + 32);
+          const localHdr = buf.readUInt32LE(pos + 42);
+          const entryName = buf.toString('utf8', pos + 46, pos + 46 + nameLen);
+          if (entryName === 'AndroidManifest.xml') {
+            const lNameLen = buf.readUInt16LE(localHdr + 26);
+            const lExtraLen = buf.readUInt16LE(localHdr + 28);
+            const dataStart = localHdr + 30 + lNameLen + lExtraLen;
+            const compressed = buf.subarray(dataStart, dataStart + compSize);
+            axml = method === 8 ? zlib.inflateRawSync(compressed) : compressed;
+            break;
+          }
+          pos += 46 + nameLen + extraLen + commentLen;
+        }
+
+        if (axml && axml.length >= 32 && axml.readUInt16LE(0) === 0x0003) {
+          let off = axml.readUInt16LE(2);
+          let strings: string[] = [];
+          while (off + 8 <= axml.length) {
+            const chunkType = axml.readUInt16LE(off);
+            const hdrSize = axml.readUInt16LE(off + 2);
+            const chunkSize = axml.readUInt32LE(off + 4);
+            if (chunkSize < 8) break;
+            if (chunkType === 0x0001) {
+              const stringCount = axml.readUInt32LE(off + 8);
+              const flags = axml.readUInt32LE(off + 16);
+              const stringsStart = off + axml.readUInt32LE(off + 20);
+              const isUtf8 = (flags & 0x00000100) !== 0;
+              strings = [];
+              for (let i = 0; i < stringCount; i++) {
+                const strRel = axml.readUInt32LE(off + hdrSize + i * 4);
+                let p = stringsStart + strRel;
+                if (isUtf8) {
+                  let charLen = axml[p++];
+                  if (charLen & 0x80) charLen = ((charLen & 0x7f) << 8) | axml[p++];
+                  let byteLen = axml[p++];
+                  if (byteLen & 0x80) byteLen = ((byteLen & 0x7f) << 8) | axml[p++];
+                  strings.push(axml.toString('utf8', p, p + byteLen));
+                } else {
+                  let charLen = axml.readUInt16LE(p);
+                  p += 2;
+                  if (charLen & 0x8000) {
+                    charLen = ((charLen & 0x7fff) << 16) | axml.readUInt16LE(p);
+                    p += 2;
+                  }
+                  strings.push(axml.toString('utf16le', p, p + charLen * 2));
+                }
+              }
+            } else if (chunkType === 0x0102 && strings.length > 0 && off + 36 <= axml.length) {
+              const nameIdx = axml.readInt32LE(off + 20);
+              if (strings[nameIdx] === 'manifest') {
+                const attrCount = axml.readUInt16LE(off + 28);
+                const attrStart = off + 36;
+                for (let a = 0; a < attrCount && attrStart + a * 20 + 20 <= axml.length; a++) {
+                  const ap = attrStart + a * 20;
+                  const attrNameIdx = axml.readInt32LE(ap + 4);
+                  const rawValIdx = axml.readInt32LE(ap + 8);
+                  const valType = axml[ap + 15];
+                  const valData = axml.readInt32LE(ap + 16);
+                  if (strings[attrNameIdx] === 'versionName') {
+                    const candidate =
+                      rawValIdx >= 0
+                        ? strings[rawValIdx]
+                        : valType === 0x03
+                          ? strings[valData]
+                          : '';
+                    const cleaned = String(candidate || '').trim().replace(/^v/i, '');
+                    if (/^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleaned)) {
+                      extracted = cleaned;
+                    }
+                    break;
+                  }
+                }
+                if (extracted) break;
+              }
+            }
+            off += chunkSize;
+          }
+        }
+      }
+    } catch {
+      extracted = '';
+    }
+
+    cachedApkVersionMeta = {
+      fullPath,
+      sizeBytes,
+      mtimeMs,
+      versionName: extracted,
+    };
+    return extracted;
   };
 
   app.get('/api/mobile-app/config', (_req: Request, res: Response) => {
     const envApkUrl = String(process.env.ANDROID_APK_URL || '').trim();
     const localApk = resolveLocalPackage('.apk');
+    const localApkBundledVersion = extractApkManifestVersionName(
+      localApk.fullPath,
+      localApk.sizeBytes,
+      localApk.mtimeMs
+    );
     const androidApkUrl =
       envApkUrl || (localApk.filename ? `/downloads/${encodeURIComponent(localApk.filename)}` : '');
     const androidApkAvailable = Boolean(androidApkUrl);
+    const fallbackAppVersion = String(process.env.MOBILE_APP_VERSION || '1.0.8').trim();
+    const effectiveAndroidApkVersion = envApkUrl
+      ? fallbackAppVersion
+      : localApkBundledVersion || fallbackAppVersion;
 
     const envIpaUrl = String(process.env.IOS_IPA_URL || '').trim();
     const localIpa = resolveLocalPackage('.ipa');
@@ -3433,8 +3581,9 @@ async function startServer() {
         androidApkUrl,
         androidApkAvailable,
         androidApkSizeBytes: localApk.sizeBytes,
-        androidApkVersion: String(process.env.MOBILE_APP_VERSION || '1.0.8').trim(),
-        iosAppVersion: String(process.env.MOBILE_APP_VERSION || '1.0.8').trim(),
+        androidApkVersion: effectiveAndroidApkVersion,
+        androidApkBundledVersion: localApkBundledVersion || effectiveAndroidApkVersion,
+        iosAppVersion: fallbackAppVersion,
         minAndroidVersion: '6.0',
         minIosVersion: '12.0',
         iosIpaUrl,

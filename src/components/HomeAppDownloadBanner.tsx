@@ -5,12 +5,12 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { detectDeviceInfo } from '../lib/deviceDetection';
 import {
   DEFAULT_MOBILE_APP_CONFIG,
-  INSTALLED_MOBILE_APP_VERSION,
   buildChromeIntentUrl,
   buildCurrentOriginDownloadUrl,
   downloadVerifiedApkFile,
   downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
+  getInstalledMobileAppVersion,
   resolvePublicMobilePackageUrl,
   type ApkDownloadProgress,
   type MobileAppConfig,
@@ -156,7 +156,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     setStatusKind('info');
     setStatusMessage(t('download.downloadingAndroid'));
 
-    const version = config.androidApkVersion || INSTALLED_MOBILE_APP_VERSION;
+    const version = config.androidApkVersion || getInstalledMobileAppVersion();
     const filename = `QismatDraw-v${version}.apk`;
 
     if (isRunningInsideNativeWrapper()) {

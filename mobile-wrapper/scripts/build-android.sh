@@ -19,7 +19,13 @@ if [ ! -d "node_modules" ]; then
   npm install --legacy-peer-deps
 fi
 
-echo "Building web assets in root..."
+RESOLVED_VERSION="${ANDROID_VERSION_NAME:-${VITE_MOBILE_APP_VERSION:-1.0.8}}"
+RESOLVED_VERSION="${RESOLVED_VERSION#v}"
+RESOLVED_VERSION="${RESOLVED_VERSION#V}"
+export ANDROID_VERSION_NAME="$RESOLVED_VERSION"
+export VITE_MOBILE_APP_VERSION="$RESOLVED_VERSION"
+
+echo "Building web assets in root (version $RESOLVED_VERSION)..."
 rm -rf "$ROOT_DIR/dist" "$WRAPPER_DIR/android/app/src/main/assets/public"
 (cd "$ROOT_DIR" && npm run build)
 
@@ -57,7 +63,10 @@ if [ -f "$APK_OUT" ]; then
   echo "APK copied to: $ROOT_DIR/public/downloads/qismatdraw.apk"
   if command -v unzip >/dev/null 2>&1; then
     echo "Verifying bundled web assets inside APK:"
-    unzip -l "$ROOT_DIR/public/downloads/qismatdraw.apk" | grep "assets/public/index.html" || true
+    DIST_JS="$(grep -oE 'assets/index-[^"'\'']+\.js' "$ROOT_DIR/dist/index.html" | head -n 1 || true)"
+    BUNDLED_JS="$(unzip -l "$ROOT_DIR/public/downloads/qismatdraw.apk" | grep -oE 'assets/public/assets/index-[^[:space:]]+\.js' | head -n 1 || true)"
+    echo "dist JS: $DIST_JS | APK JS: $BUNDLED_JS"
+    test -n "$DIST_JS" && test -n "$BUNDLED_JS"
   fi
 else
   echo "Expected APK not found at $APK_OUT"

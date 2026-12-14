@@ -8,6 +8,7 @@ export interface MobileAppConfig {
   androidApkAvailable: boolean;
   androidApkSizeBytes: number;
   androidApkVersion: string;
+  androidApkBundledVersion?: string;
   iosIpaUrl: string;
   iosIpaAvailable: boolean;
   iosIpaSizeBytes: number;
@@ -21,10 +22,32 @@ export interface MobileAppConfig {
 }
 
 export const INSTALLED_MOBILE_APP_VERSION =
-  normalizeAppVersion(import.meta.env.VITE_MOBILE_APP_VERSION) || '1.0.8';
+  normalizeAppVersion(
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? import.meta.env.VITE_MOBILE_APP_VERSION
+      : undefined
+  ) || '1.0.8';
 export const APP_BUILD_ID = String(
-  import.meta.env.VITE_APP_BUILD_ID || INSTALLED_MOBILE_APP_VERSION
+  (typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_APP_BUILD_ID
+    : undefined) || INSTALLED_MOBILE_APP_VERSION
 ).trim();
+
+export function getInstalledMobileAppVersion(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const nativeVer = normalizeAppVersion(
+        window.QismatNativeUpdater?.getInstalledVersionName?.()
+      );
+      if (nativeVer) {
+        return nativeVer;
+      }
+    } catch {
+      // Fall back to compiled JS version constant
+    }
+  }
+  return INSTALLED_MOBILE_APP_VERSION;
+}
 
 export function normalizeAppVersion(raw?: string): string {
   const cleaned = String(raw || '')
@@ -87,13 +110,31 @@ export function resolveSafeUpdateUrl(
   }
 }
 
+export function isSelfHostedDefaultUpdateUrl(rawUrl?: string): boolean {
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return true;
+  if (raw.startsWith('/download') || raw.startsWith('/downloads/')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(raw, 'https://qismatdraw.app');
+    const p = parsed.pathname.toLowerCase();
+    return p === '/download' || p === '/download/' || p.startsWith('/downloads/');
+  } catch {
+    return false;
+  }
+}
+
 export interface AndroidUpdateState {
   hasUpdate: boolean;
   latestVersion: string;
   installedVersion: string;
+  hostedApkVersion: string;
   updateUrl: string;
   directApkUrl: string;
   hasCustomUpdateUrl: boolean;
+  hasExternalUpdateUrl: boolean;
+  staleServerApkMismatch: boolean;
   releaseNotes: string;
   isForced: boolean;
 }
@@ -107,31 +148,68 @@ export function computeAndroidUpdateState(params: {
   publicShareOrigin?: string;
   serverApkVersion?: string;
   serverApkUrl?: string;
+  serverConfigChecked?: boolean;
 }): AndroidUpdateState {
+  const installedVersion = getInstalledMobileAppVersion();
   const fsVersion = normalizeAppVersion(params.androidLatestVersion);
   const srvVersion = normalizeAppVersion(params.serverApkVersion);
 
+  const customTrimmed = (params.androidUpdateUrl || '').trim();
+  const hasCustomUpdateUrl = Boolean(customTrimmed);
+  const pointsToSelfHostedDownload = isSelfHostedDefaultUpdateUrl(customTrimmed);
+  const hasExternalUpdateUrl = hasCustomUpdateUrl && !pointsToSelfHostedDownload;
+  const hasExternalServerApk = Boolean(
+    params.serverApkUrl &&
+      /^https?:\/\//i.test(params.serverApkUrl) &&
+      !isSelfHostedDefaultUpdateUrl(params.serverApkUrl)
+  );
+  const usesExternalApkHost = hasExternalUpdateUrl || hasExternalServerApk;
+
   let latestVersion = '';
-  if (fsVersion && srvVersion) {
-    latestVersion = compareSemver(fsVersion, srvVersion) >= 0 ? fsVersion : srvVersion;
+  let hasUpdate = false;
+
+  if (usesExternalApkHost) {
+    if (fsVersion && srvVersion) {
+      latestVersion = compareSemver(fsVersion, srvVersion) >= 0 ? fsVersion : srvVersion;
+    } else {
+      latestVersion = fsVersion || srvVersion;
+    }
+    hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, installedVersion) > 0);
+  } else if (srvVersion) {
+    // Self-hosted /downloads/qismatdraw.apk: only prompt an update when the real APK binary
+    // hosted on the server is strictly newer than what is currently installed on this phone.
+    if (compareSemver(srvVersion, installedVersion) > 0) {
+      latestVersion = srvVersion;
+      hasUpdate = true;
+    } else {
+      latestVersion =
+        compareSemver(srvVersion, installedVersion) >= 0 ? srvVersion : installedVersion;
+      hasUpdate = false;
+    }
+  } else if (params.serverConfigChecked === false) {
+    // Still waiting for /api/mobile-app/config to confirm the real APK version on disk.
+    latestVersion = installedVersion;
+    hasUpdate = false;
   } else {
-    latestVersion = fsVersion || srvVersion;
+    latestVersion = fsVersion;
+    hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, installedVersion) > 0);
   }
 
-  const hasUpdate = Boolean(
-    latestVersion && compareSemver(latestVersion, INSTALLED_MOBILE_APP_VERSION) > 0
+  const staleServerApkMismatch = Boolean(
+    !usesExternalApkHost &&
+      srvVersion &&
+      fsVersion &&
+      compareSemver(fsVersion, srvVersion) > 0
   );
 
   const effectiveOrigin = params.publicShareOrigin || params.paymentSettingsOrigin || '';
-  const customTrimmed = (params.androidUpdateUrl || '').trim();
-  const hasCustomUpdateUrl = Boolean(customTrimmed);
   const updateUrl = resolveSafeUpdateUrl(
     customTrimmed || '/download?autodownload=1',
     effectiveOrigin,
     '/download?autodownload=1'
   );
   const directApkUrl = resolveSafeUpdateUrl(
-    customTrimmed || params.serverApkUrl || '/downloads/qismatdraw.apk',
+    hasExternalUpdateUrl ? customTrimmed : params.serverApkUrl || '/downloads/qismatdraw.apk',
     effectiveOrigin,
     '/downloads/qismatdraw.apk'
   );
@@ -142,11 +220,14 @@ export function computeAndroidUpdateState(params: {
 
   return {
     hasUpdate,
-    latestVersion: latestVersion || INSTALLED_MOBILE_APP_VERSION,
-    installedVersion: INSTALLED_MOBILE_APP_VERSION,
+    latestVersion: latestVersion || installedVersion,
+    installedVersion,
+    hostedApkVersion: srvVersion,
     updateUrl,
     directApkUrl,
     hasCustomUpdateUrl,
+    hasExternalUpdateUrl,
+    staleServerApkMismatch,
     releaseNotes,
     isForced: Boolean(params.forceAndroidUpdate),
   };
@@ -187,6 +268,8 @@ export interface NativeApkUpdateEvent {
 
 interface QismatNativeUpdaterBridge {
   isSupported?: () => boolean;
+  getInstalledVersionName?: () => string;
+  getInstalledVersionCode?: () => number;
   downloadAndInstall?: (apkUrl: string, version: string) => boolean;
   downloadToDownloadsFolder?: (apkUrl: string, filename: string) => boolean;
   triggerPendingInstall?: () => boolean;
@@ -248,20 +331,20 @@ const BUILD_ID_MARKER_STORAGE_KEY = 'qismatdraw_build_id_marker';
 export function clearStaleCachesOnStartupSync(): boolean {
   if (typeof window === 'undefined') return false;
   let didUpgrade = false;
+  const installedVersion = getInstalledMobileAppVersion();
+  const effectiveBuildId =
+    installedVersion !== INSTALLED_MOBILE_APP_VERSION ? installedVersion : APP_BUILD_ID;
   try {
     const previousVersion = window.localStorage.getItem(VERSION_MARKER_STORAGE_KEY) || '';
     const previousBuildId = window.localStorage.getItem(BUILD_ID_MARKER_STORAGE_KEY) || '';
-    if (
-      previousVersion !== INSTALLED_MOBILE_APP_VERSION ||
-      previousBuildId !== APP_BUILD_ID
-    ) {
+    if (previousVersion !== installedVersion || previousBuildId !== effectiveBuildId) {
       didUpgrade = Boolean(previousVersion || previousBuildId);
       // Always purge cached theme/appearance & update banners on version or build change
       window.localStorage.removeItem('qismatdraw_cached_appearance_v1');
       window.localStorage.removeItem('qismatdraw_notified_update_version');
       window.sessionStorage.removeItem('qismatdraw_dismissed_update_version');
-      window.localStorage.setItem(VERSION_MARKER_STORAGE_KEY, INSTALLED_MOBILE_APP_VERSION);
-      window.localStorage.setItem(BUILD_ID_MARKER_STORAGE_KEY, APP_BUILD_ID);
+      window.localStorage.setItem(VERSION_MARKER_STORAGE_KEY, installedVersion);
+      window.localStorage.setItem(BUILD_ID_MARKER_STORAGE_KEY, effectiveBuildId);
     }
   } catch {
     // Ignore restricted storage errors
@@ -274,7 +357,7 @@ export function clearStaleCachesOnStartupSync(): boolean {
  * and legacy runtime caches when a new app version/build starts or completes downloading.
  */
 export async function cleanupOutdatedAppStorage(
-  activeVersion = INSTALLED_MOBILE_APP_VERSION,
+  activeVersion = getInstalledMobileAppVersion(),
   forceClearAllCaches = false
 ): Promise<void> {
   if (typeof window === 'undefined') return;
@@ -285,17 +368,19 @@ export async function cleanupOutdatedAppStorage(
   }
 
   let versionChanged = forceClearAllCaches;
+  const effectiveBuildId =
+    activeVersion !== INSTALLED_MOBILE_APP_VERSION ? activeVersion : APP_BUILD_ID;
   try {
     const previousMarker = window.localStorage.getItem(VERSION_MARKER_STORAGE_KEY) || '';
     const previousBuildId = window.localStorage.getItem(BUILD_ID_MARKER_STORAGE_KEY) || '';
-    if (previousMarker !== activeVersion || previousBuildId !== APP_BUILD_ID) {
+    if (previousMarker !== activeVersion || previousBuildId !== effectiveBuildId) {
       versionChanged = true;
       window.localStorage.removeItem('qismatdraw_cached_appearance_v1');
       window.sessionStorage.removeItem('qismatdraw_dismissed_update_version');
       window.localStorage.removeItem('qismatdraw_notified_update_version');
     }
     window.localStorage.setItem(VERSION_MARKER_STORAGE_KEY, activeVersion);
-    window.localStorage.setItem(BUILD_ID_MARKER_STORAGE_KEY, APP_BUILD_ID);
+    window.localStorage.setItem(BUILD_ID_MARKER_STORAGE_KEY, effectiveBuildId);
   } catch {
     // Ignore restricted storage errors
   }
@@ -1045,7 +1130,8 @@ export async function startSameWindowApkUpdate(params: {
     onPhaseChange,
   } = params;
 
-  const targetVersion = targetVersionOverride || updateInfo.latestVersion || INSTALLED_MOBILE_APP_VERSION;
+  const targetVersion =
+    targetVersionOverride || updateInfo.latestVersion || getInstalledMobileAppVersion();
   const filename = `QismatDraw-v${targetVersion}.apk`;
   const candidateUrls = buildPublicDirectApkCandidates(updateInfo, isNative, overrideUrls);
   const fallbackUrl = updateInfo.updateUrl || resolveSafeUpdateUrl('/download?autodownload=1');

@@ -44,6 +44,7 @@ jobs:
       - name: Build production web app & sync Capacitor Android
         env:
           VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+          VITE_MOBILE_APP_VERSION: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
           VITE_APP_BUILD_ID: 1.1.${{ github.run_number }}-${{ github.sha }}
           QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
         run: |

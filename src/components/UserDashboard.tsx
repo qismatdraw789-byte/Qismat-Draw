@@ -317,19 +317,21 @@ export function UserDashboard({
   const [pushNotice, setPushNotice] = useState<string>('');
   const [dashServerApkVersion, setDashServerApkVersion] = useState('');
   const [dashServerApkUrl, setDashServerApkUrl] = useState('');
+  const [dashServerConfigChecked, setDashServerConfigChecked] = useState(false);
 
   useEffect(() => {
-    if (tab !== 'notifications') return;
     let active = true;
-    void fetchMobileAppConfig(true)
+    void fetchMobileAppConfig(tab === 'notifications')
       .then((cfg) => {
         if (!active) return;
         const v = normalizeAppVersion(cfg.androidApkVersion);
         if (v) setDashServerApkVersion(v);
         if (cfg.androidApkUrl) setDashServerApkUrl(cfg.androidApkUrl);
+        setDashServerConfigChecked(true);
       })
       .catch(() => {
         // Non-blocking: paymentSettings still provides live Firestore version
+        if (active) setDashServerConfigChecked(true);
       });
     return () => {
       active = false;
@@ -345,6 +347,7 @@ export function UserDashboard({
     publicShareOrigin,
     serverApkVersion: dashServerApkVersion,
     serverApkUrl: dashServerApkUrl,
+    serverConfigChecked: dashServerConfigChecked,
   });
 
   const handleOpenAppUpdate = async () => {
@@ -3351,19 +3354,25 @@ export function UserDashboard({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {n.type === 'app_update' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!n.read) handleMarkNotificationRead(n.id);
-                        void handleOpenAppUpdate();
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer"
-                    >
-                      <ArrowDownToLine className="w-3.5 h-3.5" />
-                      Update App
-                    </button>
-                  )}
+                  {n.type === 'app_update' &&
+                    (appUpdateInfo.hasUpdate ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!n.read) handleMarkNotificationRead(n.id);
+                          void handleOpenAppUpdate();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer"
+                      >
+                        <ArrowDownToLine className="w-3.5 h-3.5" />
+                        Update App
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-md">
+                        <Check className="w-3.5 h-3.5" />
+                        Up to Date (v{appUpdateInfo.installedVersion})
+                      </span>
+                    ))}
                   {!n.read && (
                     <button
                       type="button"

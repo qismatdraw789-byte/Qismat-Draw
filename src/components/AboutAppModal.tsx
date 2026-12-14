@@ -16,13 +16,13 @@ import type { PaymentSettings } from '../types/draw';
 import { db } from '../lib/firebase';
 import { detectDeviceInfo } from '../lib/deviceDetection';
 import {
-  INSTALLED_MOBILE_APP_VERSION,
   appendRequestedFilename,
   buildCurrentOriginDownloadUrl,
   computeAndroidUpdateState,
   downloadVerifiedApkFile,
   downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
+  getInstalledMobileAppVersion,
   isNativeDownloadsFolderSaverAvailable,
   normalizeAppVersion,
   resolvePublicMobilePackageUrl,
@@ -216,6 +216,7 @@ export function AboutAppModal({
         publicShareOrigin: ctx.publicShareOrigin,
         serverApkVersion: freshServerVer || ctx.serverApkVersion,
         serverApkUrl: freshServerUrl || ctx.serverApkUrl,
+        serverConfigChecked: true,
       });
 
       setCheckedOnce(true);
@@ -235,7 +236,7 @@ export function AboutAppModal({
         setStatusMessage(
           nextState.hasUpdate
             ? `New version v${nextState.latestVersion} found! Tap "Update App Now" below to download and install automatically.`
-            : `Verified live firmware — you are running the latest version (v${INSTALLED_MOBILE_APP_VERSION}).`
+            : `Verified live firmware — you are running the latest version (v${nextState.installedVersion}).`
         );
       }
     } finally {
@@ -268,6 +269,7 @@ export function AboutAppModal({
         publicShareOrigin,
         serverApkVersion,
         serverApkUrl,
+        serverConfigChecked: checkedOnce,
       }),
     [
       liveFirestoreSettings,
@@ -279,6 +281,7 @@ export function AboutAppModal({
       publicShareOrigin,
       serverApkVersion,
       serverApkUrl,
+      checkedOnce,
     ]
   );
 
@@ -504,7 +507,7 @@ export function AboutAppModal({
     setDownloadingCurrent(true);
     try {
       await runSameWindowInstall(
-        INSTALLED_MOBILE_APP_VERSION,
+        getInstalledMobileAppVersion(),
         ['/downloads/qismatdraw.apk', serverApkUrl].filter(Boolean),
         true
       );
@@ -562,7 +565,7 @@ export function AboutAppModal({
               type="button"
               disabled={isBusyDownloading}
               onClick={() => void handleDownloadCurrentVersion()}
-              title={`Tap to download v${INSTALLED_MOBILE_APP_VERSION} directly to mobile Downloads`}
+              title={`Tap to download v${updateInfo.installedVersion} directly to mobile Downloads`}
               className="w-full flex items-center justify-between gap-2 text-left rounded-xl px-2 py-1.5 -mx-2 hover:bg-indigo-50/90 active:bg-indigo-100/80 transition-colors cursor-pointer disabled:opacity-65 group"
             >
               <div className="min-w-0">
@@ -582,7 +585,7 @@ export function AboutAppModal({
                 ) : (
                   <Download className="w-3 h-3" />
                 )}
-                <span>v{INSTALLED_MOBILE_APP_VERSION}</span>
+                <span>v{updateInfo.installedVersion}</span>
               </span>
             </button>
 
@@ -708,7 +711,7 @@ export function AboutAppModal({
                   <>
                     <Download className="w-3.5 h-3.5" />
                     <span>
-                      {t('about.downloadCurrentVersion')} (v{INSTALLED_MOBILE_APP_VERSION})
+                      {t('about.downloadCurrentVersion')} (v{updateInfo.installedVersion})
                     </span>
                   </>
                 )}
@@ -728,7 +731,7 @@ export function AboutAppModal({
                     {t('about.appUpToDateTitle')}
                   </div>
                   <div className="text-[11px] text-emerald-800">
-                    {t('about.runningVersion')} v{INSTALLED_MOBILE_APP_VERSION}
+                    {t('about.runningVersion')} v{updateInfo.installedVersion}
                     {checkedOnce ? ` · ${t('about.verifiedJustNow')}` : ''}
                   </div>
                 </div>
@@ -754,7 +757,7 @@ export function AboutAppModal({
                     <>
                       <Download className="w-3.5 h-3.5" />
                       <span>
-                        {t('about.downloadCurrentVersion')} (v{INSTALLED_MOBILE_APP_VERSION})
+                        {t('about.downloadCurrentVersion')} (v{updateInfo.installedVersion})
                       </span>
                     </>
                   )}

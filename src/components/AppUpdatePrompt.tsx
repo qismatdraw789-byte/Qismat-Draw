@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import type { PaymentSettings } from '../types/draw';
 import {
-  INSTALLED_MOBILE_APP_VERSION,
   computeAndroidUpdateState,
   fetchMobileAppConfig,
   normalizeAppVersion,
@@ -58,6 +57,7 @@ export function AppUpdatePrompt({
   const [serverApkVersion, setServerApkVersion] = useState<string>('');
   const [serverApkUrl, setServerApkUrl] = useState<string>('');
   const [serverApkSizeBytes, setServerApkSizeBytes] = useState<number>(0);
+  const [serverConfigChecked, setServerConfigChecked] = useState<boolean>(false);
   const [dismissedVersion, setDismissedVersion] = useState<string>(() => {
     try {
       return window.sessionStorage.getItem(DISMISS_STORAGE_KEY) || '';
@@ -103,9 +103,11 @@ export function AppUpdatePrompt({
           if (v) setServerApkVersion(v);
           if (cfg.androidApkUrl) setServerApkUrl(cfg.androidApkUrl);
           if (cfg.androidApkSizeBytes > 0) setServerApkSizeBytes(cfg.androidApkSizeBytes);
+          setServerConfigChecked(true);
         })
         .catch(() => {
           // Non-blocking: Firestore paymentSettings still delivers real-time updates to the APK
+          if (active) setServerConfigChecked(true);
         });
     };
 
@@ -133,6 +135,7 @@ export function AppUpdatePrompt({
         publicShareOrigin,
         serverApkVersion,
         serverApkUrl,
+        serverConfigChecked,
       }),
     [
       paymentSettings.androidLatestVersion,
@@ -143,6 +146,7 @@ export function AppUpdatePrompt({
       publicShareOrigin,
       serverApkVersion,
       serverApkUrl,
+      serverConfigChecked,
     ]
   );
 
@@ -292,7 +296,7 @@ export function AppUpdatePrompt({
                 Update Available · v{updateInfo.latestVersion}
               </div>
               <div className="text-[11px] text-indigo-100 leading-tight truncate">
-                Installed: v{INSTALLED_MOBILE_APP_VERSION}
+                Installed: v{updateInfo.installedVersion}
               </div>
             </div>
           </div>
@@ -338,7 +342,7 @@ export function AppUpdatePrompt({
             {updateInfo.isForced ? 'App Update Required' : 'New App Version Available'}
           </div>
           <div className="mt-2 inline-flex items-center gap-2 text-xs font-mono-tabular bg-white/15 px-3 py-1 rounded-full">
-            <span className="opacity-80">v{INSTALLED_MOBILE_APP_VERSION}</span>
+            <span className="opacity-80">v{updateInfo.installedVersion}</span>
             <span>→</span>
             <span className="font-extrabold text-amber-300">v{updateInfo.latestVersion}</span>
           </div>

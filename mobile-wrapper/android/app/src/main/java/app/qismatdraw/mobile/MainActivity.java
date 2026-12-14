@@ -51,7 +51,11 @@ public class MainActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
             webView.setBackgroundColor(Color.parseColor("#04145E"));
-            clearStaleWebViewCacheIfApkUpdated(webView);
+
+            QismatNativeUpdaterBridge updaterBridge = new QismatNativeUpdaterBridge();
+            webView.addJavascriptInterface(updaterBridge, "QismatNativeUpdater");
+
+            boolean cacheClearedForUpgrade = clearStaleWebViewCacheIfApkUpdated(webView);
 
             WebSettings settings = webView.getSettings();
             settings.setJavaScriptEnabled(true);
@@ -64,14 +68,13 @@ public class MainActivity extends BridgeActivity {
             settings.setSupportMultipleWindows(false);
             settings.setUseWideViewPort(true);
             settings.setLoadWithOverviewMode(true);
+            settings.setCacheMode(cacheClearedForUpgrade ? WebSettings.LOAD_NO_CACHE : WebSettings.LOAD_DEFAULT);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);
             cookieManager.setAcceptThirdPartyCookies(webView, true);
 
-            QismatNativeUpdaterBridge updaterBridge = new QismatNativeUpdaterBridge();
-            webView.addJavascriptInterface(updaterBridge, "QismatNativeUpdater");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
                 if (url == null || url.trim().isEmpty()) return;
                 String guessed = URLUtil.guessFileName(url, contentDisposition, mimetype);
@@ -82,6 +85,13 @@ public class MainActivity extends BridgeActivity {
                     updaterBridge.downloadToDownloadsFolder(url, guessed);
                 }
             });
+
+            if (cacheClearedForUpgrade) {
+                webView.post(() -> {
+                    webView.clearCache(true);
+                    webView.reload();
+                });
+            }
         }
     }
 
@@ -162,7 +172,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @SuppressWarnings("deprecation")
-    private void clearStaleWebViewCacheIfApkUpdated(WebView webView) {
+    private boolean clearStaleWebViewCacheIfApkUpdated(WebView webView) {
         try {
             PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
             long vCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -176,10 +186,12 @@ public class MainActivity extends BridgeActivity {
                 webView.clearCache(true);
                 webView.clearFormData();
                 prefs.edit().putString("last_apk_build_signature", currentSig).apply();
+                return true;
             }
         } catch (Throwable ignored) {
             // Non-blocking fallback
         }
+        return false;
     }
 
     private void emitUpdateEvent(
@@ -259,6 +271,29 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean isSupported() {
             return true;
+        }
+
+        @JavascriptInterface
+        public String getInstalledVersionName() {
+            try {
+                PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return pkgInfo.versionName == null ? "" : pkgInfo.versionName;
+            } catch (Throwable err) {
+                return "";
+            }
+        }
+
+        @SuppressWarnings("deprecation")
+        @JavascriptInterface
+        public long getInstalledVersionCode() {
+            try {
+                PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? pkgInfo.getLongVersionCode()
+                    : (long) pkgInfo.versionCode;
+            } catch (Throwable err) {
+                return 0L;
+            }
         }
 
         @JavascriptInterface

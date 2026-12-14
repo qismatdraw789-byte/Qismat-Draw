@@ -106,8 +106,10 @@ import {
   updateDrawClaimStatus,
 } from '../lib/drawService';
 import {
-  INSTALLED_MOBILE_APP_VERSION,
   compareSemver,
+  fetchMobileAppConfig,
+  getInstalledMobileAppVersion,
+  isSelfHostedDefaultUpdateUrl,
   normalizeAppVersion,
 } from '../lib/mobileAppConfig';
 import {
@@ -448,8 +450,30 @@ export function AdminDashboard({
     }
   };
 
+  const [hostedApkMeta, setHostedApkMeta] = useState<{
+    version: string;
+    sizeBytes: number;
+    url: string;
+  } | null>(null);
+
   useEffect(() => {
     void loadSafepayDashboardData();
+    let active = true;
+    void fetchMobileAppConfig(true)
+      .then((cfg) => {
+        if (!active) return;
+        setHostedApkMeta({
+          version: normalizeAppVersion(cfg.androidApkVersion),
+          sizeBytes: cfg.androidApkSizeBytes || 0,
+          url: cfg.androidApkUrl || '',
+        });
+      })
+      .catch(() => {
+        // Non-blocking
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Ghar Ka Dastarkhwan Integration Status Log State
@@ -1378,7 +1402,7 @@ export function AdminDashboard({
     setFeedback('');
     try {
       const prevVersion =
-        normalizeAppVersion(paymentSettings.androidLatestVersion) || INSTALLED_MOBILE_APP_VERSION;
+        normalizeAppVersion(paymentSettings.androidLatestVersion) || getInstalledMobileAppVersion();
       const nextVersion = normalizeAppVersion(gwForm.androidLatestVersion);
       await savePaymentSettings(gwForm, admin.uid, admin.email);
 
@@ -5213,8 +5237,74 @@ export function AdminDashboard({
                 Mobile App Update Alert (Android APK)
               </h3>
               <p className="text-xs text-zinc-500 mt-0.5">
-                When you release a newer Android APK version (above the installed version), all mobile app users automatically see an &ldquo;Update Application&rdquo; prompt inside the app.
+                When you publish a newer Android APK binary (above the user&apos;s installed version), all mobile app users automatically see an &ldquo;Update Application&rdquo; prompt inside the app.
               </p>
+              {hostedApkMeta && (
+                <div className="mt-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Hosted Server APK Package:{' '}
+                      <strong className="font-mono-tabular text-zinc-900">
+                        {hostedApkMeta.version ? `v${hostedApkMeta.version}` : 'Not found'}
+                      </strong>
+                      {hostedApkMeta.sizeBytes > 0 && (
+                        <span className="text-zinc-500 ml-1.5">
+                          ({(hostedApkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB)
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  {hostedApkMeta.version &&
+                    normalizeAppVersion(gwForm.androidLatestVersion) &&
+                    compareSemver(gwForm.androidLatestVersion, hostedApkMeta.version) > 0 &&
+                    isSelfHostedDefaultUpdateUrl(gwForm.androidUpdateUrl) && (
+                      <div className="space-y-2 pt-1">
+                        <p className="text-[11px] font-medium text-amber-800">
+                          Note: The server&apos;s hosted APK file is currently{' '}
+                          <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>.
+                          Existing <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>{' '}
+                          apps will prompt for{' '}
+                          <strong className="font-mono-tabular">
+                            v{normalizeAppVersion(gwForm.androidLatestVersion)}
+                          </strong>{' '}
+                          until you replace the hosted APK, paste a Custom Update Download Link, or
+                          sync the alert version back to{' '}
+                          <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={busyId === 'gateways'}
+                          onClick={async () => {
+                            const nextForm = {
+                              ...gwForm,
+                              androidLatestVersion: hostedApkMeta.version,
+                            };
+                            setGwForm(nextForm);
+                            setBusyId('gateways');
+                            setFeedback('');
+                            try {
+                              await savePaymentSettings(nextForm, admin.uid, admin.email);
+                              setFeedback(
+                                `Android update alert version synced to hosted APK v${hostedApkMeta.version}.`
+                              );
+                            } catch (err) {
+                              setFeedback(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to sync Android update version.'
+                              );
+                            } finally {
+                              setBusyId('');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                        >
+                          Sync Alert Version to Hosted APK (v{hostedApkMeta.version})
+                        </button>
+                      </div>
+                    )}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
