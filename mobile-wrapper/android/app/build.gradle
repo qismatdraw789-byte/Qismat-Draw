@@ -10,11 +10,9 @@ android {
         versionCode (System.getenv("ANDROID_VERSION_CODE")?.isInteger() ? System.getenv("ANDROID_VERSION_CODE").toInteger() : 10008)
         versionName ((System.getenv("ANDROID_VERSION_NAME") ?: "1.0.8").trim().replaceFirst(/^[vV]/, "") ?: "1.0.8")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        aaptOptions {
-             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+        androidResources {
+            // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
-            cruncherEnabled = false
         }
     }
     def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: System.getenv("QISMATDRAW_KEYSTORE_PATH")

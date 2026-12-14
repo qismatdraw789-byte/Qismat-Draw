@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Info, Languages, Menu, ShoppingBag, User, Wallet, X } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import type { UserProfile } from '../types/draw';
-import { INSTALLED_MOBILE_APP_VERSION } from '../lib/mobileAppConfig';
+import { getInstalledMobileAppVersion } from '../lib/mobileAppConfig';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -386,8 +386,8 @@ export function TopNav({
                   {t('nav.update')} v{latestAppVersion}
                 </span>
               ) : (
-                <span className="font-mono-tabular text-xs text-zinc-400">
-                  v{INSTALLED_MOBILE_APP_VERSION}
+                <span className="font-mono-tabular text-xs font-semibold text-zinc-500">
+                  v{getInstalledMobileAppVersion()}
                 </span>
               )}
             </button>

@@ -5258,17 +5258,17 @@ export function AdminDashboard({
                     normalizeAppVersion(gwForm.androidLatestVersion) &&
                     compareSemver(gwForm.androidLatestVersion, hostedApkMeta.version) > 0 &&
                     isSelfHostedDefaultUpdateUrl(gwForm.androidUpdateUrl) && (
-                      <div className="space-y-2 pt-1">
-                        <p className="text-[11px] font-medium text-amber-800">
-                          Note: The server&apos;s hosted APK file is currently{' '}
+                      <div className="space-y-2 pt-2 mt-1 rounded-lg bg-indigo-50/75 border border-indigo-200/80 p-2.5">
+                        <p className="text-[11px] font-medium text-indigo-950">
+                          Status: Hosted APK on server is{' '}
                           <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>.
                           Existing <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>{' '}
                           apps will prompt for{' '}
                           <strong className="font-mono-tabular">
                             v{normalizeAppVersion(gwForm.androidLatestVersion)}
                           </strong>{' '}
-                          until you replace the hosted APK, paste a Custom Update Download Link, or
-                          sync the alert version back to{' '}
+                          until you upload a newer APK, paste a Custom Update Download Link, or
+                          sync the alert version to{' '}
                           <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>.
                         </p>
                         <button
@@ -5297,7 +5297,7 @@ export function AdminDashboard({
                               setBusyId('');
                             }
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer transition-colors"
                         >
                           Sync Alert Version to Hosted APK (v{hostedApkMeta.version})
                         </button>

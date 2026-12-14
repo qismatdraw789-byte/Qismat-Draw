@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Ticket as TicketIcon,
   Trash2,
   Trophy,
@@ -90,6 +91,7 @@ import {
   type PushPermissionState,
 } from '../lib/pushNotificationService';
 import {
+  INSTALLED_MOBILE_APP_VERSION,
   computeAndroidUpdateState,
   fetchMobileAppConfig,
   normalizeAppVersion,
@@ -321,7 +323,7 @@ export function UserDashboard({
 
   useEffect(() => {
     let active = true;
-    void fetchMobileAppConfig(tab === 'notifications')
+    void fetchMobileAppConfig(tab === 'notifications' || tab === 'profile')
       .then((cfg) => {
         if (!active) return;
         const v = normalizeAppVersion(cfg.androidApkVersion);
@@ -3626,6 +3628,58 @@ export function UserDashboard({
               )}
             </div>
           )}
+
+          <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-[#312ECB]" />
+                <h3 className="text-sm font-bold text-zinc-900">Application Version</h3>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold font-mono-tabular ${
+                  appUpdateInfo.hasUpdate
+                    ? 'bg-[#FF2A6D]/10 text-[#C9184A]'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {appUpdateInfo.hasUpdate
+                  ? `Update Ready · v${appUpdateInfo.latestVersion}`
+                  : `Up to Date · v${appUpdateInfo.installedVersion}`}
+              </span>
+            </div>
+            <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-600 font-medium">Installed App Version</span>
+                <span className="font-mono-tabular font-bold text-zinc-900">
+                  v{appUpdateInfo.installedVersion}
+                </span>
+              </div>
+              {INSTALLED_MOBILE_APP_VERSION !== appUpdateInfo.installedVersion && (
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-zinc-200/70">
+                  <span className="text-zinc-600 font-medium">Live Web Build</span>
+                  <span className="font-mono-tabular font-bold text-emerald-700">
+                    v{INSTALLED_MOBILE_APP_VERSION} (Active)
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-zinc-200/70">
+                <span className="text-zinc-600 font-medium">Latest Release</span>
+                <span className="font-mono-tabular font-bold text-[#312ECB]">
+                  v{appUpdateInfo.latestVersion}
+                </span>
+              </div>
+            </div>
+            {appUpdateInfo.hasUpdate && (
+              <button
+                type="button"
+                onClick={() => void handleOpenAppUpdate()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                <ArrowDownToLine className="w-3.5 h-3.5" />
+                Install New Version (v{appUpdateInfo.latestVersion})
+              </button>
+            )}
+          </div>
 
           <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-3">
             <div>

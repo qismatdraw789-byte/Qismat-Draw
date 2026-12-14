@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -28,6 +29,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -172,9 +174,20 @@ public class MainActivity extends BridgeActivity {
     }
 
     @SuppressWarnings("deprecation")
+    private PackageInfo getCurrentPackageInfo() throws Exception {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return getPackageManager().getPackageInfo(
+                getPackageName(),
+                PackageManager.PackageInfoFlags.of(0)
+            );
+        }
+        return getPackageManager().getPackageInfo(getPackageName(), 0);
+    }
+
+    @SuppressWarnings("deprecation")
     private boolean clearStaleWebViewCacheIfApkUpdated(WebView webView) {
         try {
-            PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            PackageInfo pkgInfo = getCurrentPackageInfo();
             long vCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 ? pkgInfo.getLongVersionCode()
                 : (long) pkgInfo.versionCode;
@@ -276,7 +289,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String getInstalledVersionName() {
             try {
-                PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                PackageInfo pkgInfo = getCurrentPackageInfo();
                 return pkgInfo.versionName == null ? "" : pkgInfo.versionName;
             } catch (Throwable err) {
                 return "";
@@ -287,7 +300,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public long getInstalledVersionCode() {
             try {
-                PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                PackageInfo pkgInfo = getCurrentPackageInfo();
                 return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? pkgInfo.getLongVersionCode()
                     : (long) pkgInfo.versionCode;
@@ -379,7 +392,7 @@ public class MainActivity extends BridgeActivity {
                             emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to save cleanly in Chrome.");
                             return;
                         }
-                        URL parsed = new URL(currentUrl);
+                        URL parsed = URI.create(currentUrl).toURL();
                         String proto = parsed.getProtocol() == null ? "" : parsed.getProtocol().toLowerCase();
                         if (!"https".equals(proto) && !"http".equals(proto)) {
                             throw new IllegalArgumentException("Unsupported download URL protocol.");
@@ -420,7 +433,7 @@ public class MainActivity extends BridgeActivity {
                             if (location == null || location.isEmpty()) {
                                 throw new IllegalStateException("Redirect without Location header.");
                             }
-                            String resolvedLocation = new URL(parsed, location).toString();
+                            String resolvedLocation = parsed.toURI().resolve(location).toURL().toString();
                             if (isAuthOrCookieInterstitialUrl(location) || isAuthOrCookieInterstitialUrl(resolvedLocation)) {
                                 emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to save cleanly in Chrome.");
                                 return;
@@ -623,7 +636,7 @@ public class MainActivity extends BridgeActivity {
                             emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to download the update in Chrome.");
                             return;
                         }
-                        URL parsed = new URL(currentUrl);
+                        URL parsed = URI.create(currentUrl).toURL();
                         String proto = parsed.getProtocol() == null ? "" : parsed.getProtocol().toLowerCase();
                         if (!"https".equals(proto) && !"http".equals(proto)) {
                             throw new IllegalArgumentException("Unsupported download URL protocol.");
@@ -664,7 +677,7 @@ public class MainActivity extends BridgeActivity {
                             if (location == null || location.isEmpty()) {
                                 throw new IllegalStateException("Redirect without Location header.");
                             }
-                            String resolvedLocation = new URL(parsed, location).toString();
+                            String resolvedLocation = parsed.toURI().resolve(location).toURL().toString();
                             if (isAuthOrCookieInterstitialUrl(location) || isAuthOrCookieInterstitialUrl(resolvedLocation)) {
                                 emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to download the update in Chrome.");
                                 return;

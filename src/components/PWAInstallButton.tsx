@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { AppDownloadOptions } from './AppDownloadView';
 import { BrandLogo } from './BrandLogo';
+
+const AppDownloadOptions = lazy(() =>
+  import('./AppDownloadView').then((m) => ({ default: m.AppDownloadOptions }))
+);
 
 interface PWAInstallModalProps {
   isOpen: boolean;
@@ -61,7 +64,15 @@ export function PWAInstallModal({ isOpen, onClose }: PWAInstallModalProps) {
             </p>
           </div>
 
-          <AppDownloadOptions compact onSuccessClose={onClose} />
+          <Suspense
+            fallback={
+              <div className="py-10 text-center text-xs font-semibold text-zinc-500">
+                Loading download options...
+              </div>
+            }
+          >
+            <AppDownloadOptions compact onSuccessClose={onClose} />
+          </Suspense>
         </div>
       </div>
     </div>,

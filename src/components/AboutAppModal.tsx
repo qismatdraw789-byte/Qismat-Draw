@@ -16,6 +16,7 @@ import type { PaymentSettings } from '../types/draw';
 import { db } from '../lib/firebase';
 import { detectDeviceInfo } from '../lib/deviceDetection';
 import {
+  INSTALLED_MOBILE_APP_VERSION,
   appendRequestedFilename,
   buildCurrentOriginDownloadUrl,
   computeAndroidUpdateState,
@@ -588,6 +589,19 @@ export function AboutAppModal({
                 <span>v{updateInfo.installedVersion}</span>
               </span>
             </button>
+
+            {INSTALLED_MOBILE_APP_VERSION &&
+              INSTALLED_MOBILE_APP_VERSION !== updateInfo.installedVersion && (
+                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-200/80 text-xs">
+                  <span className="font-semibold text-zinc-600">Live Web Build</span>
+                  <span className="font-mono-tabular text-xs font-bold text-emerald-700 inline-flex items-center gap-1.5">
+                    <span>v{INSTALLED_MOBILE_APP_VERSION}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                      Active
+                    </span>
+                  </span>
+                </div>
+              )}
 
             <button
               type="button"

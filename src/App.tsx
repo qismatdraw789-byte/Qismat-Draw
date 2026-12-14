@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   confirmPasswordReset,
   createUserWithEmailAndPassword,
@@ -38,19 +38,13 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { AboutAppModal } from './components/AboutAppModal';
-import { AdminDashboard } from './components/AdminDashboard';
-import { AppDownloadView } from './components/AppDownloadView';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
-import { AuthModal, type AuthPromoContext } from './components/AuthModal';
+import type { AuthPromoContext } from './components/AuthModal';
 import { BrandLogo } from './components/BrandLogo';
-import { CartView, type CartItem } from './components/CartView';
+import type { CartItem } from './components/CartView';
 import { CurrencySelector } from './components/CurrencySelector';
-import { FaqSection } from './components/FaqSection';
 import { FooterWebShare } from './components/FooterWebShare';
 import { HomeAppDownloadBanner } from './components/HomeAppDownloadBanner';
-import { LegalRulesSection } from './components/LegalRulesSection';
-import { LiveDrawStage } from './components/LiveDrawStage';
 import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { NativeSplashOverlay } from './components/NativeSplashOverlay';
@@ -59,10 +53,42 @@ import { PrizeCard } from './components/PrizeCard';
 import { PrizePhotoFrame } from './components/PrizePhotoFrame';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ShareModal } from './components/ShareModal';
-import { TicketPurchaseModal } from './components/TicketPurchaseModal';
 import { type AppView, TopNav } from './components/TopNav';
-import { type DashTab, UserDashboard } from './components/UserDashboard';
-import { WinnersArchive } from './components/WinnersArchive';
+import type { DashTab } from './components/UserDashboard';
+
+const AboutAppModal = lazy(() =>
+  import('./components/AboutAppModal').then((m) => ({ default: m.AboutAppModal }))
+);
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const AppDownloadView = lazy(() =>
+  import('./components/AppDownloadView').then((m) => ({ default: m.AppDownloadView }))
+);
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const CartView = lazy(() =>
+  import('./components/CartView').then((m) => ({ default: m.CartView }))
+);
+const FaqSection = lazy(() =>
+  import('./components/FaqSection').then((m) => ({ default: m.FaqSection }))
+);
+const LegalRulesSection = lazy(() =>
+  import('./components/LegalRulesSection').then((m) => ({ default: m.LegalRulesSection }))
+);
+const LiveDrawStage = lazy(() =>
+  import('./components/LiveDrawStage').then((m) => ({ default: m.LiveDrawStage }))
+);
+const TicketPurchaseModal = lazy(() =>
+  import('./components/TicketPurchaseModal').then((m) => ({ default: m.TicketPurchaseModal }))
+);
+const UserDashboard = lazy(() =>
+  import('./components/UserDashboard').then((m) => ({ default: m.UserDashboard }))
+);
+const WinnersArchive = lazy(() =>
+  import('./components/WinnersArchive').then((m) => ({ default: m.WinnersArchive }))
+);
 import { useLanguage } from './contexts/LanguageContext';
 import {
   bindNativePushListeners,
@@ -4437,33 +4463,37 @@ export default function App() {
           onSignOut={userProfile ? handleSignOut : undefined}
         />
         <OfflineIndicator />
-        <AuthModal
-          isOpen={authModalOpen}
-          initialMode={authModalMode}
-          initialAuthMethod={authModalPrefill.authMethod}
-          initialEmail={authModalPrefill.email}
-          initialCountryIso={authModalPrefill.countryIso}
-          initialCallingNumber={authModalPrefill.callingNumber}
-          initialResetOobCode={pendingResetOobCode}
-          promoContext={null}
-          onClose={() => {
-            setAuthModalOpen(false);
-            setPendingResetOobCode('');
-          }}
-          onGoogleSignIn={handleGoogleSignIn}
-          onEmailSignIn={handleEmailSignIn}
-          onPhoneSignIn={handlePhoneSignIn}
-          onEmailRegister={handleEmailRegister}
-          onPhoneRegister={handlePhoneRegister}
-          onSendRegisterPhoneOtp={handleSendRegisterPhoneOtp}
-          onCompletePhoneOtpRegister={handleCompletePhoneOtpRegister}
-          onSaveCallingNumber={handleSaveCallingNumber}
-          onPasswordReset={handlePasswordReset}
-          onConfirmEmailResetCode={handleConfirmEmailResetCode}
-          onPhonePasswordReset={handlePhonePasswordResetSignedOut}
-          onSendPhoneResetOtp={handleSendPhoneResetOtpSignedOut}
-          onConfirmPhoneResetOtp={handleConfirmPhoneResetOtpSignedOut}
-        />
+        {authModalOpen && (
+          <Suspense fallback={null}>
+            <AuthModal
+              isOpen={authModalOpen}
+              initialMode={authModalMode}
+              initialAuthMethod={authModalPrefill.authMethod}
+              initialEmail={authModalPrefill.email}
+              initialCountryIso={authModalPrefill.countryIso}
+              initialCallingNumber={authModalPrefill.callingNumber}
+              initialResetOobCode={pendingResetOobCode}
+              promoContext={null}
+              onClose={() => {
+                setAuthModalOpen(false);
+                setPendingResetOobCode('');
+              }}
+              onGoogleSignIn={handleGoogleSignIn}
+              onEmailSignIn={handleEmailSignIn}
+              onPhoneSignIn={handlePhoneSignIn}
+              onEmailRegister={handleEmailRegister}
+              onPhoneRegister={handlePhoneRegister}
+              onSendRegisterPhoneOtp={handleSendRegisterPhoneOtp}
+              onCompletePhoneOtpRegister={handleCompletePhoneOtpRegister}
+              onSaveCallingNumber={handleSaveCallingNumber}
+              onPasswordReset={handlePasswordReset}
+              onConfirmEmailResetCode={handleConfirmEmailResetCode}
+              onPhonePasswordReset={handlePhonePasswordResetSignedOut}
+              onSendPhoneResetOtp={handleSendPhoneResetOtpSignedOut}
+              onConfirmPhoneResetOtp={handleConfirmPhoneResetOtpSignedOut}
+            />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -5047,213 +5077,221 @@ export default function App() {
           </>
         )}
 
-        {view === 'live-draws' && (
-          <LiveDrawStage
-            prizes={prizes}
-            confirmedTickets={publicConfirmedTickets}
-            draws={draws}
-            customers={allCustomers}
-            user={userProfile}
-            isAdmin={isAdmin}
-            initialPrizeId={liveDrawPrizeId}
-            liveBroadcast={liveBroadcast}
-            liveViewerCount={liveViewerCount}
-            autoWatchLive={autoWatchLive}
-            onConsumeAutoWatch={() => setAutoWatchLive(false)}
-            dismissedLiveStageKey={dismissedLiveStageKey}
-            onDismissLiveStage={(sessionId, phase) => {
-              const key = phase === 'standby' ? `${sessionId}:standby` : `${sessionId}:active`;
-              setDismissedLiveStageKey(key);
-            }}
-            onHostingLiveChange={setIsHostingLiveDraw}
-            recentlyCompletedPrizeIds={recentlyCompletedPrizeIds}
-            formatMoney={formatMoney}
-            onOpenWinnersWindow={(announcedDraw) => {
-              setLiveDrawPrizeId(undefined);
-              setAutoWatchLive(false);
-              if (liveBroadcast?.sessionId) {
-                setDismissedLiveStageKey(`${liveBroadcast.sessionId}:active`);
-              }
-              if (announcedDraw) {
-                setRecentlyAnnouncedDraw(announcedDraw);
-                setHighlightedWinnerDrawId(announcedDraw.id);
-                setRecentlyCompletedPrizeIds((prev) =>
-                  prev.includes(announcedDraw.prizeId) ? prev : [...prev, announcedDraw.prizeId]
-                );
-                setLiveBroadcast((prev) =>
-                  prev && prev.prizeId === announcedDraw.prizeId ? null : prev
-                );
-                showToast(
-                  `Winner announced: ${announcedDraw.winnerDisplayName} (${announcedDraw.winningTicketNumber}) — moved to Winners Window!`
-                );
-              }
-              handleNavigate('winners');
-            }}
-            clipStatusByDrawId={clipStatusByDrawId}
-            onPostWinnerClip={handlePostWinnerAnnouncementClip}
-            publicShareOrigin={publicShareOrigin}
-            onSavePublicShareOrigin={handleSavePublicShareOrigin}
-            onOpenSharedPrize={handleOpenSharedPrizeInApp}
-            onRelaunchPrize={
-              isAdmin
-                ? (prizeToRelaunch) => {
-                    setLiveDrawPrizeId(undefined);
-                    setRelaunchPrizeRequest(prizeToRelaunch);
-                    setView('admin');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                : undefined
-            }
-          />
-        )}
-
-        {view === 'winners' && (
-          <WinnersArchive
-            draws={
-              recentlyAnnouncedDraw && !draws.some((d) => d.id === recentlyAnnouncedDraw.id)
-                ? [recentlyAnnouncedDraw, ...draws]
-                : draws
-            }
-            prizes={prizes}
-            customers={allCustomers}
-            winnerMedia={winnerMedia}
-            user={userProfile}
-            isAdmin={isAdmin}
-            highlightedDrawId={highlightedWinnerDrawId}
-            formatMoney={formatMoney}
-            clipStatusByDrawId={clipStatusByDrawId}
-            clipErrorByDrawId={clipErrorByDrawId}
-            onGenerateAndPostClip={handlePostWinnerAnnouncementClip}
-            onOpenCustomerSupport={() => handleNavigate('faq')}
-            publicShareOrigin={publicShareOrigin}
-            onRequireAuth={() => {
-              setAuthModalMode('login');
-              setAuthModalOpen(true);
-            }}
-          />
-        )}
-
-        {view === 'rules' && <LegalRulesSection />}
-
-        {view === 'faq' && <FaqSection onNavigate={handleNavigate} />}
-
-        {view === 'cart' && (
-          <CartView
-            items={cart}
-            availablePrizes={prizes}
-            user={userProfile}
-            userTicketCountByPrize={userTicketCountByPrize}
-            formatMoney={formatMoney}
-            currencyCode={activeCurrencyCode}
-            adminDefaultCurrency={adminDefaultCurrencyCode}
-            hasCustomerCurrencyOverride={Boolean(customerCurrencyCode)}
-            showAllCountryCurrencies={showAllCountryCurrencies}
-            onChangeCurrency={handleSelectCustomerCurrency}
-            onResetCurrency={handleResetCustomerCurrency}
-            onAddItem={handleAddToCart}
-            onUpdateQuantity={handleUpdateCartQty}
-            onRemoveItem={(prizeId) =>
-              setCart((prev) => prev.filter((i) => i.prize.id !== prizeId))
-            }
-            onClearCart={() => setCart([])}
-            onCheckoutAll={() => handleRequestCartCheckout(undefined)}
-            onCheckoutWithWallet={() => handleRequestCartCheckout('wallet')}
-            isAdmin={isAdmin}
-            showWallet={isAdmin || paymentSettings.showWallet !== false}
-            paymentSettings={paymentSettings}
-            onBrowsePrizes={() => setView('home')}
-          />
-        )}
-
-        {view === 'dashboard' && userProfile && (
-          <UserDashboard
-            user={userProfile}
-            isAdmin={isAdmin}
-            authProvider={authProviderType}
-            prizes={prizes}
-            tickets={myTickets}
-            payments={myPayments}
-            draws={draws}
-            winnerMedia={winnerMedia}
-            notifications={myNotifications}
-            walletTopups={myWalletTopups}
-            walletTransactions={myWalletTransactions}
-            paymentSettings={paymentSettings}
-            requestedTab={dashboardTabRequest}
-            onRequestedTabConsumed={() => setDashboardTabRequest(null)}
-            requestedTopup={walletTopupRequest}
-            onRequestedTopupConsumed={() => setWalletTopupRequest(null)}
-            formatMoney={formatMoney}
-            onOpenWinnersWindow={() => handleNavigate('winners')}
-            onOpenCustomerSupport={() => handleNavigate('faq')}
-            onBrowsePrizes={() => handleNavigate('home')}
-            onBuyMorePrize={(p) => {
-              setCheckoutCartItems(null);
-              setCheckoutInitialStep('select');
-              setCheckoutInitialMethod(undefined);
-              setSelectedInitialQty(1);
-              setSelectedPrizeForBuy(p);
-            }}
-            onResetPassword={handleChangeOwnPassword}
-            onSendOwnPhoneOtp={handleSendOwnPhoneOtp}
-            onConfirmOwnPhoneOtp={handleConfirmOwnPhoneOtp}
-            onRemoveAccount={handleRemoveOwnAccount}
-            publicShareOrigin={publicShareOrigin}
-          />
-        )}
-
-        {view === 'download' && (
-          <AppDownloadView
-            publicShareOrigin={publicShareOrigin}
-            onBackHome={() => handleNavigate('home')}
-          />
-        )}
-
-        {view === 'admin' && userProfile && isAdmin && (
-          <AdminDashboard
-            admin={userProfile}
-            authProvider={authProviderType}
-            prizes={prizes}
-            payments={allPayments}
-            tickets={allTickets}
-            draws={draws}
-            customers={allCustomers}
-            auditLogs={auditLogs}
-            notifications={allNotifications}
-            walletTopups={allWalletTopups}
-            walletTransactions={allWalletTransactions}
-            paymentSettings={paymentSettings}
-            maintenanceSettings={maintenanceSettings}
-            formatMoney={(amountPkr) =>
-              formatMoneyFromPkr(amountPkr, adminDefaultCurrencyCode, paymentSettings)
-            }
-            onOpenLiveDraw={(prizeId) => {
-              const targetPrize = prizes.find((p) => p.id === prizeId);
-              const existingDraw = draws.find((d) => d.prizeId === prizeId);
-              if (
-                existingDraw ||
-                targetPrize?.status === 'completed' ||
-                targetPrize?.drawStatus === 'completed'
-              ) {
-                if (existingDraw) setHighlightedWinnerDrawId(existingDraw.id);
+        <Suspense
+          fallback={
+            <div className="py-16 text-center text-xs font-semibold text-zinc-500">
+              Loading...
+            </div>
+          }
+        >
+          {view === 'live-draws' && (
+            <LiveDrawStage
+              prizes={prizes}
+              confirmedTickets={publicConfirmedTickets}
+              draws={draws}
+              customers={allCustomers}
+              user={userProfile}
+              isAdmin={isAdmin}
+              initialPrizeId={liveDrawPrizeId}
+              liveBroadcast={liveBroadcast}
+              liveViewerCount={liveViewerCount}
+              autoWatchLive={autoWatchLive}
+              onConsumeAutoWatch={() => setAutoWatchLive(false)}
+              dismissedLiveStageKey={dismissedLiveStageKey}
+              onDismissLiveStage={(sessionId, phase) => {
+                const key = phase === 'standby' ? `${sessionId}:standby` : `${sessionId}:active`;
+                setDismissedLiveStageKey(key);
+              }}
+              onHostingLiveChange={setIsHostingLiveDraw}
+              recentlyCompletedPrizeIds={recentlyCompletedPrizeIds}
+              formatMoney={formatMoney}
+              onOpenWinnersWindow={(announcedDraw) => {
+                setLiveDrawPrizeId(undefined);
+                setAutoWatchLive(false);
+                if (liveBroadcast?.sessionId) {
+                  setDismissedLiveStageKey(`${liveBroadcast.sessionId}:active`);
+                }
+                if (announcedDraw) {
+                  setRecentlyAnnouncedDraw(announcedDraw);
+                  setHighlightedWinnerDrawId(announcedDraw.id);
+                  setRecentlyCompletedPrizeIds((prev) =>
+                    prev.includes(announcedDraw.prizeId) ? prev : [...prev, announcedDraw.prizeId]
+                  );
+                  setLiveBroadcast((prev) =>
+                    prev && prev.prizeId === announcedDraw.prizeId ? null : prev
+                  );
+                  showToast(
+                    `Winner announced: ${announcedDraw.winnerDisplayName} (${announcedDraw.winningTicketNumber}) — moved to Winners Window!`
+                  );
+                }
                 handleNavigate('winners');
-                return;
+              }}
+              clipStatusByDrawId={clipStatusByDrawId}
+              onPostWinnerClip={handlePostWinnerAnnouncementClip}
+              publicShareOrigin={publicShareOrigin}
+              onSavePublicShareOrigin={handleSavePublicShareOrigin}
+              onOpenSharedPrize={handleOpenSharedPrizeInApp}
+              onRelaunchPrize={
+                isAdmin
+                  ? (prizeToRelaunch) => {
+                      setLiveDrawPrizeId(undefined);
+                      setRelaunchPrizeRequest(prizeToRelaunch);
+                      setView('admin');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  : undefined
               }
-              setLiveDrawPrizeId(prizeId);
-              setView('live-draws');
-            }}
-            onOpenWinnersWindow={(drawId) => {
-              if (drawId) setHighlightedWinnerDrawId(drawId);
-              handleNavigate('winners');
-            }}
-            onResetOwnPassword={handleChangeOwnPassword}
-            onSendOwnPhoneOtp={handleSendOwnPhoneOtp}
-            onConfirmOwnPhoneOtp={handleConfirmOwnPhoneOtp}
-            onResetClientPassword={handleAdminResetClientPassword}
-            relaunchPrizeRequest={relaunchPrizeRequest}
-            onClearRelaunchRequest={() => setRelaunchPrizeRequest(null)}
-          />
-        )}
+            />
+          )}
+
+          {view === 'winners' && (
+            <WinnersArchive
+              draws={
+                recentlyAnnouncedDraw && !draws.some((d) => d.id === recentlyAnnouncedDraw.id)
+                  ? [recentlyAnnouncedDraw, ...draws]
+                  : draws
+              }
+              prizes={prizes}
+              customers={allCustomers}
+              winnerMedia={winnerMedia}
+              user={userProfile}
+              isAdmin={isAdmin}
+              highlightedDrawId={highlightedWinnerDrawId}
+              formatMoney={formatMoney}
+              clipStatusByDrawId={clipStatusByDrawId}
+              clipErrorByDrawId={clipErrorByDrawId}
+              onGenerateAndPostClip={handlePostWinnerAnnouncementClip}
+              onOpenCustomerSupport={() => handleNavigate('faq')}
+              publicShareOrigin={publicShareOrigin}
+              onRequireAuth={() => {
+                setAuthModalMode('login');
+                setAuthModalOpen(true);
+              }}
+            />
+          )}
+
+          {view === 'rules' && <LegalRulesSection />}
+
+          {view === 'faq' && <FaqSection onNavigate={handleNavigate} />}
+
+          {view === 'cart' && (
+            <CartView
+              items={cart}
+              availablePrizes={prizes}
+              user={userProfile}
+              userTicketCountByPrize={userTicketCountByPrize}
+              formatMoney={formatMoney}
+              currencyCode={activeCurrencyCode}
+              adminDefaultCurrency={adminDefaultCurrencyCode}
+              hasCustomerCurrencyOverride={Boolean(customerCurrencyCode)}
+              showAllCountryCurrencies={showAllCountryCurrencies}
+              onChangeCurrency={handleSelectCustomerCurrency}
+              onResetCurrency={handleResetCustomerCurrency}
+              onAddItem={handleAddToCart}
+              onUpdateQuantity={handleUpdateCartQty}
+              onRemoveItem={(prizeId) =>
+                setCart((prev) => prev.filter((i) => i.prize.id !== prizeId))
+              }
+              onClearCart={() => setCart([])}
+              onCheckoutAll={() => handleRequestCartCheckout(undefined)}
+              onCheckoutWithWallet={() => handleRequestCartCheckout('wallet')}
+              isAdmin={isAdmin}
+              showWallet={isAdmin || paymentSettings.showWallet !== false}
+              paymentSettings={paymentSettings}
+              onBrowsePrizes={() => setView('home')}
+            />
+          )}
+
+          {view === 'dashboard' && userProfile && (
+            <UserDashboard
+              user={userProfile}
+              isAdmin={isAdmin}
+              authProvider={authProviderType}
+              prizes={prizes}
+              tickets={myTickets}
+              payments={myPayments}
+              draws={draws}
+              winnerMedia={winnerMedia}
+              notifications={myNotifications}
+              walletTopups={myWalletTopups}
+              walletTransactions={myWalletTransactions}
+              paymentSettings={paymentSettings}
+              requestedTab={dashboardTabRequest}
+              onRequestedTabConsumed={() => setDashboardTabRequest(null)}
+              requestedTopup={walletTopupRequest}
+              onRequestedTopupConsumed={() => setWalletTopupRequest(null)}
+              formatMoney={formatMoney}
+              onOpenWinnersWindow={() => handleNavigate('winners')}
+              onOpenCustomerSupport={() => handleNavigate('faq')}
+              onBrowsePrizes={() => handleNavigate('home')}
+              onBuyMorePrize={(p) => {
+                setCheckoutCartItems(null);
+                setCheckoutInitialStep('select');
+                setCheckoutInitialMethod(undefined);
+                setSelectedInitialQty(1);
+                setSelectedPrizeForBuy(p);
+              }}
+              onResetPassword={handleChangeOwnPassword}
+              onSendOwnPhoneOtp={handleSendOwnPhoneOtp}
+              onConfirmOwnPhoneOtp={handleConfirmOwnPhoneOtp}
+              onRemoveAccount={handleRemoveOwnAccount}
+              publicShareOrigin={publicShareOrigin}
+            />
+          )}
+
+          {view === 'download' && (
+            <AppDownloadView
+              publicShareOrigin={publicShareOrigin}
+              onBackHome={() => handleNavigate('home')}
+            />
+          )}
+
+          {view === 'admin' && userProfile && isAdmin && (
+            <AdminDashboard
+              admin={userProfile}
+              authProvider={authProviderType}
+              prizes={prizes}
+              payments={allPayments}
+              tickets={allTickets}
+              draws={draws}
+              customers={allCustomers}
+              auditLogs={auditLogs}
+              notifications={allNotifications}
+              walletTopups={allWalletTopups}
+              walletTransactions={allWalletTransactions}
+              paymentSettings={paymentSettings}
+              maintenanceSettings={maintenanceSettings}
+              formatMoney={(amountPkr) =>
+                formatMoneyFromPkr(amountPkr, adminDefaultCurrencyCode, paymentSettings)
+              }
+              onOpenLiveDraw={(prizeId) => {
+                const targetPrize = prizes.find((p) => p.id === prizeId);
+                const existingDraw = draws.find((d) => d.prizeId === prizeId);
+                if (
+                  existingDraw ||
+                  targetPrize?.status === 'completed' ||
+                  targetPrize?.drawStatus === 'completed'
+                ) {
+                  if (existingDraw) setHighlightedWinnerDrawId(existingDraw.id);
+                  handleNavigate('winners');
+                  return;
+                }
+                setLiveDrawPrizeId(prizeId);
+                setView('live-draws');
+              }}
+              onOpenWinnersWindow={(drawId) => {
+                if (drawId) setHighlightedWinnerDrawId(drawId);
+                handleNavigate('winners');
+              }}
+              onResetOwnPassword={handleChangeOwnPassword}
+              onSendOwnPhoneOtp={handleSendOwnPhoneOtp}
+              onConfirmOwnPhoneOtp={handleConfirmOwnPhoneOtp}
+              onResetClientPassword={handleAdminResetClientPassword}
+              relaunchPrizeRequest={relaunchPrizeRequest}
+              onClearRelaunchRequest={() => setRelaunchPrizeRequest(null)}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Footer */}
@@ -5266,6 +5304,27 @@ export default function App() {
                 <span>
                   · {t('footer.pricesIn')} {activeCurrencyCode} · {t('footer.globalCards')}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setAboutModalOpen(true)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold font-mono-tabular cursor-pointer transition-colors ${
+                    navAppUpdateState.hasUpdate
+                      ? 'bg-[#FF2A6D]/10 text-[#C9184A] border border-[#FF2A6D]/30 hover:bg-[#FF2A6D]/20'
+                      : 'bg-indigo-50 text-[#312ECB] border border-indigo-200/80 hover:bg-indigo-100'
+                  }`}
+                >
+                  <span>v{navAppUpdateState.installedVersion}</span>
+                  {INSTALLED_MOBILE_APP_VERSION !== navAppUpdateState.installedVersion && (
+                    <span className="text-[10px] font-semibold text-zinc-600">
+                      (Web v{INSTALLED_MOBILE_APP_VERSION})
+                    </span>
+                  )}
+                  {navAppUpdateState.hasUpdate && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#FF2A6D] text-white text-[9px] font-extrabold leading-none">
+                      New v{navAppUpdateState.latestVersion}
+                    </span>
+                  )}
+                </button>
               </div>
               <FooterWebShare publicShareOrigin={publicShareOrigin} />
             </div>
@@ -5329,37 +5388,41 @@ export default function App() {
       <OfflineIndicator />
 
       {/* Single Unified Qismat Draw Login & Sign Up Window */}
-      <AuthModal
-        isOpen={authModalOpen}
-        initialMode={authModalMode}
-        initialAuthMethod={authModalPrefill.authMethod}
-        initialEmail={authModalPrefill.email}
-        initialCountryIso={authModalPrefill.countryIso}
-        initialCallingNumber={authModalPrefill.callingNumber}
-        initialResetOobCode={pendingResetOobCode}
-        promoContext={authModalPromoContext}
-        onClose={() => {
-          setAuthModalOpen(false);
-          setAuthModalPromoContext(null);
-          setPendingResetOobCode('');
-          if (!auth.currentUser) {
-            setPendingPurchaseAfterAuth(null);
-          }
-        }}
-        onGoogleSignIn={handleGoogleSignIn}
-        onEmailSignIn={handleEmailSignIn}
-        onPhoneSignIn={handlePhoneSignIn}
-        onEmailRegister={handleEmailRegister}
-        onPhoneRegister={handlePhoneRegister}
-        onSendRegisterPhoneOtp={handleSendRegisterPhoneOtp}
-        onCompletePhoneOtpRegister={handleCompletePhoneOtpRegister}
-        onSaveCallingNumber={handleSaveCallingNumber}
-        onPasswordReset={handlePasswordReset}
-        onConfirmEmailResetCode={handleConfirmEmailResetCode}
-        onPhonePasswordReset={handlePhonePasswordResetSignedOut}
-        onSendPhoneResetOtp={handleSendPhoneResetOtpSignedOut}
-        onConfirmPhoneResetOtp={handleConfirmPhoneResetOtpSignedOut}
-      />
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={authModalOpen}
+            initialMode={authModalMode}
+            initialAuthMethod={authModalPrefill.authMethod}
+            initialEmail={authModalPrefill.email}
+            initialCountryIso={authModalPrefill.countryIso}
+            initialCallingNumber={authModalPrefill.callingNumber}
+            initialResetOobCode={pendingResetOobCode}
+            promoContext={authModalPromoContext}
+            onClose={() => {
+              setAuthModalOpen(false);
+              setAuthModalPromoContext(null);
+              setPendingResetOobCode('');
+              if (!auth.currentUser) {
+                setPendingPurchaseAfterAuth(null);
+              }
+            }}
+            onGoogleSignIn={handleGoogleSignIn}
+            onEmailSignIn={handleEmailSignIn}
+            onPhoneSignIn={handlePhoneSignIn}
+            onEmailRegister={handleEmailRegister}
+            onPhoneRegister={handlePhoneRegister}
+            onSendRegisterPhoneOtp={handleSendRegisterPhoneOtp}
+            onCompletePhoneOtpRegister={handleCompletePhoneOtpRegister}
+            onSaveCallingNumber={handleSaveCallingNumber}
+            onPasswordReset={handlePasswordReset}
+            onConfirmEmailResetCode={handleConfirmEmailResetCode}
+            onPhonePasswordReset={handlePhonePasswordResetSignedOut}
+            onSendPhoneResetOtp={handleSendPhoneResetOtpSignedOut}
+            onConfirmPhoneResetOtp={handleConfirmPhoneResetOtpSignedOut}
+          />
+        </Suspense>
+      )}
 
       <ShareModal
         prize={shareModalPrize}
@@ -5372,72 +5435,80 @@ export default function App() {
         onClose={() => setShareModalPrize(null)}
       />
 
-      <TicketPurchaseModal
-        prize={liveCheckoutCartItems ? null : liveSelectedPrize}
-        cartItems={liveCheckoutCartItems}
-        initialQuantity={selectedInitialQty}
-        initialStep={checkoutInitialStep}
-        initialMethod={checkoutInitialMethod}
-        autoStartSafepay={checkoutAutoStartSafepay}
-        onAutoStartConsumed={() => setCheckoutAutoStartSafepay(false)}
-        user={userProfile}
-        isAdmin={isAdmin}
-        userCurrentTicketCount={
-          liveSelectedPrize ? getUserCountForPrize(liveSelectedPrize.id) : 0
-        }
-        userTicketCountByPrize={userTicketCountByPrize}
-        paymentSettings={paymentSettings}
-        displayCurrencyCode={activeCurrencyCode}
-        formatMoney={formatMoney}
-        onChangeDisplayCurrency={handleSelectCustomerCurrency}
-        onClose={() => {
-          setSelectedPrizeForBuy(null);
-          setCheckoutCartItems(null);
-          setCheckoutInitialMethod(undefined);
-          setCheckoutAutoStartSafepay(false);
-        }}
-        onRequireAuth={() => {
-          const targetPrize = liveSelectedPrize;
-          const isCart = Boolean(liveCheckoutCartItems && liveCheckoutCartItems.length > 0);
-          const qty = selectedInitialQty;
-          setSelectedPrizeForBuy(null);
-          setCheckoutCartItems(null);
-          setCheckoutInitialMethod(undefined);
-          if (targetPrize) {
-            setPendingPurchaseAfterAuth({ kind: 'prize', prize: targetPrize, quantity: qty });
-          } else if (isCart) {
-            setPendingPurchaseAfterAuth({ kind: 'cart' });
-          }
-          setAuthModalPromoContext({
-            prize: targetPrize,
-            quantity: qty,
-            isCartCheckout: isCart,
-            formatMoney,
-          });
-          setAuthModalPrefill({ authMethod: 'email', countryIso: '', callingNumber: '', email: '' });
-          setAuthModalMode('login');
-          setAuthModalOpen(true);
-        }}
-        onOpenWallet={handleOpenWallet}
-        onPaymentFailed={() => {
-          setSelectedPrizeForBuy(null);
-          setCheckoutCartItems(null);
-          setCheckoutInitialMethod(undefined);
-          setView('home');
-        }}
-        onSuccess={({ checkedOutPrizeIds }) => {
-          setCart((prev) => prev.filter((i) => !checkedOutPrizeIds.includes(i.prize.id)));
-        }}
-      />
+      {(Boolean(liveSelectedPrize) || Boolean(liveCheckoutCartItems && liveCheckoutCartItems.length > 0)) && (
+        <Suspense fallback={null}>
+          <TicketPurchaseModal
+            prize={liveCheckoutCartItems ? null : liveSelectedPrize}
+            cartItems={liveCheckoutCartItems}
+            initialQuantity={selectedInitialQty}
+            initialStep={checkoutInitialStep}
+            initialMethod={checkoutInitialMethod}
+            autoStartSafepay={checkoutAutoStartSafepay}
+            onAutoStartConsumed={() => setCheckoutAutoStartSafepay(false)}
+            user={userProfile}
+            isAdmin={isAdmin}
+            userCurrentTicketCount={
+              liveSelectedPrize ? getUserCountForPrize(liveSelectedPrize.id) : 0
+            }
+            userTicketCountByPrize={userTicketCountByPrize}
+            paymentSettings={paymentSettings}
+            displayCurrencyCode={activeCurrencyCode}
+            formatMoney={formatMoney}
+            onChangeDisplayCurrency={handleSelectCustomerCurrency}
+            onClose={() => {
+              setSelectedPrizeForBuy(null);
+              setCheckoutCartItems(null);
+              setCheckoutInitialMethod(undefined);
+              setCheckoutAutoStartSafepay(false);
+            }}
+            onRequireAuth={() => {
+              const targetPrize = liveSelectedPrize;
+              const isCart = Boolean(liveCheckoutCartItems && liveCheckoutCartItems.length > 0);
+              const qty = selectedInitialQty;
+              setSelectedPrizeForBuy(null);
+              setCheckoutCartItems(null);
+              setCheckoutInitialMethod(undefined);
+              if (targetPrize) {
+                setPendingPurchaseAfterAuth({ kind: 'prize', prize: targetPrize, quantity: qty });
+              } else if (isCart) {
+                setPendingPurchaseAfterAuth({ kind: 'cart' });
+              }
+              setAuthModalPromoContext({
+                prize: targetPrize,
+                quantity: qty,
+                isCartCheckout: isCart,
+                formatMoney,
+              });
+              setAuthModalPrefill({ authMethod: 'email', countryIso: '', callingNumber: '', email: '' });
+              setAuthModalMode('login');
+              setAuthModalOpen(true);
+            }}
+            onOpenWallet={handleOpenWallet}
+            onPaymentFailed={() => {
+              setSelectedPrizeForBuy(null);
+              setCheckoutCartItems(null);
+              setCheckoutInitialMethod(undefined);
+              setView('home');
+            }}
+            onSuccess={({ checkedOutPrizeIds }) => {
+              setCart((prev) => prev.filter((i) => !checkedOutPrizeIds.includes(i.prize.id)));
+            }}
+          />
+        </Suspense>
+      )}
 
-      <AboutAppModal
-        open={aboutModalOpen}
-        onClose={() => setAboutModalOpen(false)}
-        paymentSettings={paymentSettings}
-        publicShareOrigin={publicShareOrigin}
-        onOpenRules={() => handleNavigate('rules')}
-        onOpenFaq={() => handleNavigate('faq')}
-      />
+      {aboutModalOpen && (
+        <Suspense fallback={null}>
+          <AboutAppModal
+            open={aboutModalOpen}
+            onClose={() => setAboutModalOpen(false)}
+            paymentSettings={paymentSettings}
+            publicShareOrigin={publicShareOrigin}
+            onOpenRules={() => handleNavigate('rules')}
+            onOpenFaq={() => handleNavigate('faq')}
+          />
+        </Suspense>
+      )}
 
       <AppUpdatePrompt
         paymentSettings={paymentSettings}

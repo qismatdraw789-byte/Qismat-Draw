@@ -176,7 +176,30 @@ export default defineConfig(async ({ command }) => {
       entries: ['index.html'],
     },
     build: {
-      target: ['es2018', 'chrome66', 'safari12'],
+      target: ['es2020', 'chrome80', 'safari14'],
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (
+              id.includes('node_modules/@firebase/firestore') ||
+              id.includes('node_modules/firebase/firestore') ||
+              id.includes('node_modules/@firebase/webchannel-wrapper') ||
+              id.includes('node_modules/re2js')
+            ) {
+              return 'vendor-firestore';
+            }
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+              return 'vendor-react';
+            }
+            if (id.includes('node_modules/lucide-react') || id.includes('node_modules/motion')) {
+              return 'vendor-ui';
+            }
+          },
+        },
+      },
     },
     resolve: {
       alias: {
