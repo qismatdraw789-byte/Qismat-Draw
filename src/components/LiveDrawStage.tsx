@@ -69,6 +69,10 @@ interface LiveDrawStageProps {
   liveViewerCount?: number;
   autoWatchLive?: boolean;
   onConsumeAutoWatch?: () => void;
+  autoLaunchRequest?: { prizeId: string; nonce: number } | null;
+  onConsumeAutoLaunch?: () => void;
+  autoLaunchEnabled?: boolean;
+  onToggleAutoLaunch?: (next: boolean) => void;
   dismissedLiveStageKey?: string;
   onDismissLiveStage?: (sessionId: string, phase: LiveBroadcastPhase) => void;
   onHostingLiveChange?: (hosting: boolean) => void;
@@ -139,6 +143,10 @@ export function LiveDrawStage({
   dismissedLiveStageKey = '',
   onDismissLiveStage,
   onHostingLiveChange,
+  autoLaunchRequest = null,
+  onConsumeAutoLaunch,
+  autoLaunchEnabled = true,
+  onToggleAutoLaunch,
   formatMoney = formatPkr,
   onRelaunchPrize,
   onOpenWinnersWindow,
@@ -285,6 +293,8 @@ export function LiveDrawStage({
 
   const audioRef = useRef<DrawAudioEngine | null>(null);
   const activeTimersRef = useRef<number[]>([]);
+  const activeIntervalsRef = useRef<number[]>([]);
+  const hostAnimStartedAtRef = useRef<number>(0);
   const autoMoveIntervalRef = useRef<number | null>(null);
   const runSeqRef = useRef(0);
   const isHostingLiveRef = useRef(false);
@@ -313,11 +323,19 @@ export function LiveDrawStage({
   const clearScheduledTimers = () => {
     activeTimersRef.current.forEach((id) => window.clearTimeout(id));
     activeTimersRef.current = [];
+    activeIntervalsRef.current.forEach((id) => window.clearInterval(id));
+    activeIntervalsRef.current = [];
   };
 
   const scheduleTimeout = (fn: () => void, ms: number) => {
     const id = window.setTimeout(fn, ms);
     activeTimersRef.current.push(id);
+    return id;
+  };
+
+  const scheduleInterval = (fn: () => void, ms: number) => {
+    const id = window.setInterval(fn, ms);
+    activeIntervalsRef.current.push(id);
     return id;
   };
 
@@ -416,6 +434,16 @@ export function LiveDrawStage({
       liveBroadcast.phase === 'spinning' ||
       liveBroadcast.phase === 'slowing' ||
       liveBroadcast.phase === 'revealed';
+    const isMotionPhase =
+      liveBroadcast.phase === 'countdown' ||
+      liveBroadcast.phase === 'spinning' ||
+      liveBroadcast.phase === 'slowing';
+    if (isMotionPhase && Date.now() - liveBroadcast.updatedAtMs > 25000) {
+      return;
+    }
+    if (liveBroadcast.phase !== 'revealed' && completedPrizeIds.has(liveBroadcast.prizeId)) {
+      return;
+    }
     const stageKey =
       liveBroadcast.phase === 'standby'
         ? `${liveBroadcast.sessionId}:standby`
@@ -440,6 +468,8 @@ export function LiveDrawStage({
     liveBroadcast?.sessionId,
     liveBroadcast?.prizeId,
     liveBroadcast?.phase,
+    liveBroadcast?.updatedAtMs,
+    completedPrizeIds,
     dismissedLiveStageKey,
     fullScreenOpen,
     modalPrizeId,
@@ -835,24 +865,48 @@ export function LiveDrawStage({
     broadcastPrize?: Prize | null
   ) => {
     const audio = getAudio();
-    audio.stopPreview();
-    setPreviewingSlot(null);
-    audio.setCustomTracks({
-      suspenseTrackUrl: musicConfig.suspenseTrackUrl,
-      winnerTrackUrl: musicConfig.winnerTrackUrl,
-    });
-    audio.setMuted(isMuted);
-    // Synchronously unlock winner track inside click gesture so delayed reveal plays reliably!
-    audio.unlockForPlayback();
-    audio.startSuspenseMusic((reason) => setMusicNotice({ kind: 'error', text: reason }));
+    try {
+      audio.stopPreview();
+      setPreviewingSlot(null);
+      audio.setCustomTracks({
+        suspenseTrackUrl: musicConfig.suspenseTrackUrl,
+        winnerTrackUrl: musicConfig.winnerTrackUrl,
+      });
+      audio.setMuted(isMuted);
+      // Synchronously unlock winner track inside click gesture so delayed reveal plays reliably!
+      audio.unlockForPlayback();
+      audio.startSuspenseMusic((reason) => setMusicNotice({ kind: 'error', text: reason }));
+    } catch {
+      // Audio playback errors (e.g. autoplay policy during auto-launch) must never stall the draw sequence
+    }
 
+    hostAnimStartedAtRef.current = Date.now();
     const COUNTDOWN_START = 10;
     const COUNTDOWN_STEP_MS = 750;
+    const countdownStartedAtMs = Date.now();
+    let lastCountdownStep = COUNTDOWN_START;
+    let countdownFinished = false;
+
+    let resolvedDraw: DrawResult | null = null;
+    let drawFailure: Error | null = null;
+
+    targetDrawPromise
+      .then((res) => {
+        resolvedDraw = res;
+      })
+      .catch((err) => {
+        drawFailure = err instanceof Error ? err : new Error('Unable to execute draw.');
+      });
+
     setTheaterPhase('countdown');
     setCountdownValue(COUNTDOWN_START);
     setSpinProgress(0);
     setRevealedDrawOverride(null);
-    audio.playCountdownPulse(COUNTDOWN_START);
+    try {
+      audio.playCountdownPulse(COUNTDOWN_START);
+    } catch {
+      // Ignore audio pulse error
+    }
     if (broadcastPrize) {
       emitLiveBroadcastFrame(broadcastPrize, 'countdown', {
         countdownValue: COUNTDOWN_START,
@@ -861,36 +915,10 @@ export function LiveDrawStage({
       });
     }
 
-    for (let step = COUNTDOWN_START - 1; step >= 1; step -= 1) {
-      const delayMs = (COUNTDOWN_START - step) * COUNTDOWN_STEP_MS;
-      scheduleTimeout(() => {
-        if (runSeqRef.current !== seq) return;
-        setCountdownValue(step);
-        audio.playCountdownPulse(step);
-        if (broadcastPrize) {
-          emitLiveBroadcastFrame(broadcastPrize, 'countdown', {
-            countdownValue: step,
-            spinProgress: 0,
-            eligibleCount: poolSnapshot.length,
-          });
-        }
-      }, delayMs);
-    }
-
-    scheduleTimeout(() => {
-      if (runSeqRef.current !== seq) return;
+    const startSpinPhase = () => {
+      if (runSeqRef.current !== seq || countdownFinished) return;
+      countdownFinished = true;
       setTheaterPhase('spinning');
-
-      let resolvedDraw: DrawResult | null = null;
-      let drawFailure: Error | null = null;
-
-      targetDrawPromise
-        .then((res) => {
-          resolvedDraw = res;
-        })
-        .catch((err) => {
-          drawFailure = err instanceof Error ? err : new Error('Unable to execute draw.');
-        });
 
       const poolLen = poolSnapshot.length;
       let cursor = Math.floor(Math.random() * Math.max(1, poolLen));
@@ -916,7 +944,11 @@ export function LiveDrawStage({
       const startSlowdownToWinner = (winnerDraw: DrawResult) => {
         if (runSeqRef.current !== seq) return;
         setTheaterPhase('slowing');
-        audio.playSuspenseRiser(2.85);
+        try {
+          audio.playSuspenseRiser(2.85);
+        } catch {
+          // Ignore audio error
+        }
 
         const winIdx = Math.max(
           0,
@@ -952,10 +984,18 @@ export function LiveDrawStage({
             currentWin = [poolSnapshot[prevIdx], winningTicketObj, poolSnapshot[nextIdx]];
             setReelWindow(currentWin);
             setReelTicket(winningTicketObj.ticketNumber);
-            audio.playWinnerLockImpact();
+            try {
+              audio.playWinnerLockImpact();
+            } catch {
+              // Ignore audio error
+            }
           } else {
             currentWin = setWindowAt(idx);
-            audio.playReelTick(true);
+            try {
+              audio.playReelTick(true);
+            } catch {
+              // Ignore audio error
+            }
           }
 
           const progressVal = 62 + Math.round(((stepIdx + 1) / slowDelays.length) * 38);
@@ -980,7 +1020,11 @@ export function LiveDrawStage({
               setRevealedDrawOverride(winnerDraw);
               setTheaterPhase('revealed');
               setIsDrawing(false);
-              audio.playWinnerFanfare((reason) => setMusicNotice({ kind: 'error', text: reason }));
+              try {
+                audio.playWinnerFanfare((reason) => setMusicNotice({ kind: 'error', text: reason }));
+              } catch {
+                // Ignore audio error
+              }
               if (broadcastPrize) {
                 emitLiveBroadcastFrame(broadcastPrize, 'revealed', {
                   spinProgress: 100,
@@ -1008,7 +1052,11 @@ export function LiveDrawStage({
         if (runSeqRef.current !== seq) return;
 
         if (drawFailure) {
-          audio.stopAll();
+          try {
+            audio.stopAll();
+          } catch {
+            // Ignore audio error
+          }
           setIsDrawing(false);
           setTheaterPhase('standby');
           setDrawError(drawFailure.message);
@@ -1023,7 +1071,11 @@ export function LiveDrawStage({
 
         cursor = (cursor + 1) % Math.max(1, poolLen);
         const currentWin = setWindowAt(cursor);
-        audio.playReelTick(false);
+        try {
+          audio.playReelTick(false);
+        } catch {
+          // Ignore audio error
+        }
         fastTicks += 1;
         const progressVal = Math.min(60, Math.round((fastTicks / minFastTicks) * 60));
         setSpinProgress(progressVal);
@@ -1042,7 +1094,11 @@ export function LiveDrawStage({
         }
 
         if (fastTicks > 220) {
-          audio.stopAll();
+          try {
+            audio.stopAll();
+          } catch {
+            // Ignore audio error
+          }
           setIsDrawing(false);
           setTheaterPhase('standby');
           setDrawError('Draw server timed out. Please check your connection and try again.');
@@ -1059,7 +1115,60 @@ export function LiveDrawStage({
       };
 
       runFastTick();
-    }, COUNTDOWN_START * COUNTDOWN_STEP_MS);
+    };
+
+    const countdownIntervalId = scheduleInterval(() => {
+      if (runSeqRef.current !== seq || countdownFinished) {
+        window.clearInterval(countdownIntervalId);
+        return;
+      }
+
+      if (drawFailure) {
+        window.clearInterval(countdownIntervalId);
+        countdownFinished = true;
+        try {
+          audio.stopAll();
+        } catch {
+          // Ignore audio error
+        }
+        setIsDrawing(false);
+        setTheaterPhase('standby');
+        setDrawError(drawFailure.message);
+        if (broadcastPrize) {
+          emitLiveBroadcastFrame(broadcastPrize, 'standby', {
+            spinProgress: 0,
+            eligibleCount: poolSnapshot.length,
+          });
+        }
+        return;
+      }
+
+      const elapsedMs = Date.now() - countdownStartedAtMs;
+      const nextStep = COUNTDOWN_START - Math.floor(elapsedMs / COUNTDOWN_STEP_MS);
+
+      if (nextStep >= 1) {
+        if (nextStep < lastCountdownStep) {
+          lastCountdownStep = nextStep;
+          setCountdownValue(nextStep);
+          try {
+            audio.playCountdownPulse(nextStep);
+          } catch {
+            // Ignore audio pulse error
+          }
+          if (broadcastPrize) {
+            emitLiveBroadcastFrame(broadcastPrize, 'countdown', {
+              countdownValue: nextStep,
+              spinProgress: 0,
+              eligibleCount: poolSnapshot.length,
+            });
+          }
+        }
+        return;
+      }
+
+      window.clearInterval(countdownIntervalId);
+      startSpinPhase();
+    }, 80);
   };
 
   const startAutoMoveToWinnersCountdown = (winnerDraw: DrawResult | null) => {
@@ -1078,37 +1187,127 @@ export function LiveDrawStage({
     }, 1000);
   };
 
-  // Triggered from inside the Full-Screen Theater ("Start Live Draw Online & Reveal Winner")
-  const handleStartLiveDrawFromTheater = () => {
-    if (!activePrize || !user || !isAdmin || rawCompletedDraw || isDrawing || eligiblePool.length === 0) {
+  // Triggered from inside the Full-Screen Theater ("Start Live Draw Online & Reveal Winner") or automatically at countdown end
+  const handleStartLiveDrawFromTheater = (prizeOverride?: Prize) => {
+    const targetPrize = prizeOverride || activePrize;
+    if (!targetPrize || !user || !isAdmin || isDrawing) {
       return;
     }
+    const alreadyCompleted =
+      targetPrize.status === 'completed' ||
+      targetPrize.drawStatus === 'completed' ||
+      completedPrizeIds.has(targetPrize.id) ||
+      draws.some((d) => d.prizeId === targetPrize.id);
+    if (alreadyCompleted) {
+      return;
+    }
+    const targetPool = prizeOverride
+      ? confirmedTickets
+          .filter(
+            (t) =>
+              t.prizeId === targetPrize.id &&
+              (t.status === 'confirmed' || t.status === 'won')
+          )
+          .sort((a, b) => a.ticketNumber.localeCompare(b.ticketNumber))
+      : eligiblePool;
+    if (targetPool.length === 0) {
+      return;
+    }
+
     cancelAutoMoveCountdown();
     hasAnnouncedWinnerRef.current = false;
     announcedDrawRef.current = null;
     isManualReplayRef.current = false;
     setDrawError('');
     setIsDrawing(true);
-    setModalPrizeId(activePrize.id);
+    setModalPrizeId(targetPrize.id);
     setFullScreenOpen(true);
     requestBrowserFullscreen();
+
+    try {
+      const audio = getAudio();
+      audio.setCustomTracks({
+        suspenseTrackUrl: musicConfig.suspenseTrackUrl,
+        winnerTrackUrl: musicConfig.winnerTrackUrl,
+      });
+      audio.setMuted(isMuted);
+      audio.unlockForPlayback();
+    } catch {
+      // Ignore audio autoplay restriction when launched from timer
+    }
 
     // Ensure online live broadcast session is active
     if (!isHostingLiveRef.current) {
       isHostingLiveRef.current = true;
       onHostingLiveChange?.(true);
-      activeLiveSessionIdRef.current = `live_${activePrize.id}_${Date.now()}`;
-      activeLivePrizeIdRef.current = activePrize.id;
-      void setPrizeLiveDrawStatus(activePrize.id, 'live');
+      activeLiveSessionIdRef.current = `live_${targetPrize.id}_${Date.now()}`;
+      activeLivePrizeIdRef.current = targetPrize.id;
+      void setPrizeLiveDrawStatus(targetPrize.id, 'live');
     }
 
     clearScheduledTimers();
     const seq = ++runSeqRef.current;
-    const poolSnapshot = [...eligiblePool];
-    const drawPromise = executeLiveDrawServerBacked(activePrize, user.uid, user.email);
+    const poolSnapshot = [...targetPool];
+    const drawPromise = executeLiveDrawServerBacked(targetPrize, user.uid, user.email);
 
-    runSuspenseRevealSequence(poolSnapshot, drawPromise, seq, activePrize);
+    runSuspenseRevealSequence(poolSnapshot, drawPromise, seq, targetPrize);
   };
+
+  const startLiveDrawFromTheaterRef = useRef(handleStartLiveDrawFromTheater);
+  startLiveDrawFromTheaterRef.current = handleStartLiveDrawFromTheater;
+  const onConsumeAutoLaunchRef = useRef(onConsumeAutoLaunch);
+  onConsumeAutoLaunchRef.current = onConsumeAutoLaunch;
+
+  const consumedAutoLaunchNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!autoLaunchRequest || !isAdmin || !user) return;
+    if (consumedAutoLaunchNonceRef.current === autoLaunchRequest.nonce) return;
+
+    const targetPrize = prizes.find((p) => p.id === autoLaunchRequest.prizeId);
+    if (!targetPrize) return;
+
+    const alreadyCompleted =
+      targetPrize.status === 'completed' ||
+      targetPrize.drawStatus === 'completed' ||
+      draws.some((d) => d.prizeId === targetPrize.id);
+    if (alreadyCompleted) {
+      consumedAutoLaunchNonceRef.current = autoLaunchRequest.nonce;
+      onConsumeAutoLaunchRef.current?.();
+      return;
+    }
+
+    const poolForTarget = confirmedTickets.filter(
+      (t) =>
+        t.prizeId === targetPrize.id &&
+        (t.status === 'confirmed' || t.status === 'won')
+    );
+    if (poolForTarget.length === 0 || isDrawing) {
+      return;
+    }
+
+    // Defer via setTimeout(0) so React StrictMode's simulated unmount/remount cancels pass 1
+    // cleanly before any draw request or countdown timers are initialized.
+    const launchNonce = autoLaunchRequest.nonce;
+    const launchTimerId = window.setTimeout(() => {
+      if (consumedAutoLaunchNonceRef.current === launchNonce) return;
+      consumedAutoLaunchNonceRef.current = launchNonce;
+      setSelectedPrizeId(targetPrize.id);
+      onConsumeAutoLaunchRef.current?.();
+      startLiveDrawFromTheaterRef.current(targetPrize);
+    }, 0);
+
+    return () => {
+      window.clearTimeout(launchTimerId);
+    };
+  }, [
+    autoLaunchRequest,
+    isAdmin,
+    user,
+    prizes,
+    draws,
+    confirmedTickets,
+    isDrawing,
+  ]);
 
   // Tapping "Execute Live Draw Now" opens the Full-Screen Live Draw window AND goes LIVE ONLINE for all viewers!
   const handleOpenFullScreenStage = (openMusicManager = false) => {
@@ -1255,7 +1454,17 @@ export function LiveDrawStage({
   finalizeCloseAndMoveRef.current = finalizeCloseAndMove;
 
   const handleCloseFullScreen = (skipWinnersRedirect = false) => {
-    if (isAnimatingSuspense) return;
+    const isHostBusy =
+      isHostingLiveRef.current &&
+      (theaterPhase === 'countdown' || theaterPhase === 'spinning' || theaterPhase === 'slowing');
+    if (isHostBusy) {
+      const elapsedBusy = Date.now() - hostAnimStartedAtRef.current;
+      if (elapsedBusy < 20000) return;
+      // Emergency recovery if host animation stalled past 20s
+      runSeqRef.current += 1;
+      clearScheduledTimers();
+      setIsDrawing(false);
+    }
     finalizeCloseAndMove(skipWinnersRedirect);
   };
 
@@ -1800,6 +2009,29 @@ export function LiveDrawStage({
                     </span>
                   </button>
 
+                  {onToggleAutoLaunch && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleAutoLaunch(!autoLaunchEnabled)}
+                      className={`w-full min-h-[36px] px-3 py-1.5 rounded-lg border text-[11px] font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                        autoLaunchEnabled
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                          : 'bg-zinc-100 border-zinc-200 text-zinc-600 hover:bg-zinc-200'
+                      }`}
+                    >
+                      <span>Auto-Launch Draw &amp; Announcement at Countdown End</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase shrink-0 ${
+                          autoLaunchEnabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-zinc-300 text-zinc-700'
+                        }`}
+                      >
+                        {autoLaunchEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  )}
+
                   {confirmDeletePrizeId === activePrize.id ? (
                     <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 space-y-2">
                       <p className="text-[11px] text-red-800 leading-snug">
@@ -1993,10 +2225,24 @@ export function LiveDrawStage({
 
       {/* Full-Window Cinematic Live Draw Theater (Synced Online for Host & Viewers) */}
       {(() => {
+        const isMotionPhase =
+          liveBroadcast?.phase === 'countdown' ||
+          liveBroadcast?.phase === 'spinning' ||
+          liveBroadcast?.phase === 'slowing';
+        const isStaleMotionBroadcast = Boolean(
+          liveBroadcast && isMotionPhase && Date.now() - liveBroadcast.updatedAtMs > 25000
+        );
+        const isStaleCompletedBroadcast = Boolean(
+          liveBroadcast &&
+            liveBroadcast.phase !== 'revealed' &&
+            (rawCompletedDraw || completedPrizeIds.has(activePrize.id))
+        );
         const syncedViewerActive = Boolean(
           !isHostingLiveRef.current &&
             liveBroadcast?.active &&
-            liveBroadcast.prizeId === activePrize.id
+            liveBroadcast.prizeId === activePrize.id &&
+            !isStaleMotionBroadcast &&
+            !isStaleCompletedBroadcast
         );
         const effectiveModalPhase: TheaterPhase = syncedViewerActive
           ? liveBroadcast!.phase
@@ -2085,7 +2331,7 @@ export function LiveDrawStage({
             onSaveMusicUrl={handleSaveMusicUrl}
             onClearMusicSlot={handleClearMusicSlot}
             onTogglePreviewSlot={handleTogglePreviewSlot}
-            onStartDraw={handleStartLiveDrawFromTheater}
+            onStartDraw={() => handleStartLiveDrawFromTheater()}
             onReplayReveal={handleReplayReveal}
             canReplayReveal={Boolean(
               user?.uid && effectiveModalDraw?.winnerUserId && user.uid === effectiveModalDraw.winnerUserId

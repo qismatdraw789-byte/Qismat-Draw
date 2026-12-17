@@ -592,7 +592,7 @@ service cloud.firestore {
         && data.ticketNumbers is list && data.ticketNumbers.size() >= 1 && data.ticketNumbers.size() <= 50 && data.ticketNumbers[0] is string
         && data.ticketCount is number && data.ticketCount >= 1 && data.ticketCount <= 50
         && data.amountPkr is number && data.amountPkr >= 10
-        && data.method is string && data.method in ['card', 'easypaisa', 'jazzcash', 'bank_transfer', 'raast', 'wallet', 'safepay']
+        && data.method is string && data.method in ['card', 'easypaisa', 'jazzcash', 'bank_transfer', 'raast', 'wallet', 'safepay', 'cashmaal', 'volzix']
         && (!('billingCountry' in data) || (data.billingCountry is string && data.billingCountry.size() <= 80))
         && data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 80
         && data.senderAccount is string && data.senderAccount.size() >= 4 && data.senderAccount.size() <= 80
@@ -689,7 +689,7 @@ service cloud.firestore {
           'id', 'bankName', 'bankAccountTitle', 'bankAccountNumber', 'bankIban',
           'easypaisaTitle', 'easypaisaNumber', 'jazzcashTitle', 'jazzcashNumber',
           'raastId', 'raastTitle',
-          'showCard', 'showGooglePay', 'showEasypaisa', 'showJazzcash', 'showBankTransfer', 'showRaast', 'showWallet', 'showSafepay',
+          'showCard', 'showGooglePay', 'showEasypaisa', 'showJazzcash', 'showBankTransfer', 'showRaast', 'showWallet', 'showSafepay', 'showCashmaal', 'showVolzix',
           'cardSettlementBank', 'cardSettlementHolder', 'cardSettlementIban',
           'cardSettlementAccountNo', 'cardSettlementSwift',
           'prizeCurrencyEnabled', 'prizeCurrencyCode', 'prizeCurrencyCustomRate', 'showAllCountryCurrencies',
@@ -718,6 +718,8 @@ service cloud.firestore {
         && (!('showRaast' in data) || data.showRaast is bool)
         && (!('showWallet' in data) || data.showWallet is bool)
         && (!('showSafepay' in data) || data.showSafepay is bool)
+        && (!('showCashmaal' in data) || data.showCashmaal is bool)
+        && (!('showVolzix' in data) || data.showVolzix is bool)
         && (!('cardSettlementBank' in data) || (data.cardSettlementBank is string && data.cardSettlementBank.size() <= 100))
         && (!('cardSettlementHolder' in data) || (data.cardSettlementHolder is string && data.cardSettlementHolder.size() <= 100))
         && (!('cardSettlementIban' in data) || (data.cardSettlementIban is string && data.cardSettlementIban.size() <= 60))
@@ -867,7 +869,7 @@ service cloud.firestore {
         && data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 100
         && data.userPhone is string && data.userPhone.size() <= 24
         && data.amountPkr is number && data.amountPkr >= 100 && data.amountPkr <= 10000000
-        && data.method is string && data.method in ['card', 'easypaisa', 'jazzcash', 'bank_transfer', 'raast']
+        && data.method is string && data.method in ['card', 'easypaisa', 'jazzcash', 'bank_transfer', 'raast', 'safepay', 'cashmaal', 'volzix']
         && (!('billingCountry' in data) || (data.billingCountry is string && data.billingCountry.size() <= 80))
         && data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 80
         && data.senderAccount is string && data.senderAccount.size() >= 4 && data.senderAccount.size() <= 80
@@ -913,6 +915,70 @@ service cloud.firestore {
         && isValidLoginAliasId(data.id)
         && isValidId(data.ownerUid)
         && data.sealedAuthEmail is string && data.sealedAuthEmail.size() >= 24 && data.sealedAuthEmail.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSemverString(ver) {
+      return ver is string
+        && ver.size() >= 3
+        && ver.size() <= 24
+        && ver.matches('^[0-9]+\\.[0-9]+(\\.[0-9]+)?$');
+    }
+
+    function isValidAppReleaseSettings(data) {
+      return data.keys().hasAll([
+          'id', 'latestVersion', 'androidVersion', 'iosVersion', 'webVersion',
+          'minSupportedVersion', 'mandatory', 'releaseNotes', 'publishedReleaseId',
+          'androidChannel', 'publishedByUid', 'publishedByEmail', 'publishedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'latestVersion', 'androidVersion', 'iosVersion', 'webVersion',
+          'minSupportedVersion', 'mandatory', 'releaseNotes', 'publishedReleaseId',
+          'androidChannel', 'androidPlayStoreUrl', 'androidApkUrl', 'iosAppStoreUrl',
+          'publishedByUid', 'publishedByEmail', 'publishedAt', 'updatedAt'
+        ])
+        && data.id == 'appRelease'
+        && isValidSemverString(data.latestVersion)
+        && isValidSemverString(data.androidVersion)
+        && isValidSemverString(data.iosVersion)
+        && isValidSemverString(data.webVersion)
+        && isValidSemverString(data.minSupportedVersion)
+        && data.mandatory is bool
+        && data.releaseNotes is string && data.releaseNotes.size() <= 1000
+        && isValidId(data.publishedReleaseId)
+        && data.androidChannel is string && data.androidChannel in ['play_store_or_apk', 'play_store', 'verified_apk']
+        && (!('androidPlayStoreUrl' in data) || (data.androidPlayStoreUrl is string && data.androidPlayStoreUrl.size() <= 300))
+        && (!('androidApkUrl' in data) || (data.androidApkUrl is string && data.androidApkUrl.size() <= 300))
+        && (!('iosAppStoreUrl' in data) || (data.iosAppStoreUrl is string && data.iosAppStoreUrl.size() <= 300))
+        && isValidId(data.publishedByUid)
+        && data.publishedByEmail is string && data.publishedByEmail.size() >= 3 && data.publishedByEmail.size() <= 160
+        && data.publishedAt is string && data.publishedAt.size() <= 64
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppUpdateStatus(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'platform', 'installedVersion', 'targetVersion',
+          'buildId', 'publishedReleaseId', 'status', 'errorMessage', 'verifiedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userEmail', 'platform', 'installedVersion', 'targetVersion',
+          'buildId', 'publishedReleaseId', 'status', 'errorMessage', 'verifiedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidLimitId(data.id)
+        && isValidId(data.userId)
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160))
+        && data.platform is string && data.platform in ['android', 'ios', 'web']
+        && isValidSemverString(data.installedVersion)
+        && isValidSemverString(data.targetVersion)
+        && data.buildId is string && data.buildId.size() <= 80
+        && data.publishedReleaseId is string && data.publishedReleaseId.size() <= 128
+        && data.status is string && data.status in ['up_to_date', 'update_available', 'updating', 'updated', 'failed']
+        && data.errorMessage is string && data.errorMessage.size() <= 300
+        && data.verifiedAt is string && data.verifiedAt.size() <= 64
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1330,7 +1396,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(logId);
     }
 
-    // 11. Settings (Payment Receiving Accounts & Application Maintenance Mode)
+    // 11. Settings (Payment Receiving Accounts, Maintenance Mode & App Release Control)
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if false;
@@ -1342,7 +1408,10 @@ service cloud.firestore {
           (settingId == 'maintenance'
             && isValidMaintenanceSettings(incoming())
             && incoming().updatedByUid == request.auth.uid)
-          || (settingId != 'maintenance'
+          || (settingId == 'appRelease'
+            && isValidAppReleaseSettings(incoming())
+            && incoming().publishedByUid == request.auth.uid)
+          || (settingId != 'maintenance' && settingId != 'appRelease'
             && isValidPaymentSettings(incoming()))
         );
       allow delete: if false;
@@ -1572,6 +1641,36 @@ service cloud.firestore {
         );
       allow delete: if isValidLoginAliasId(aliasId)
         && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+    }
+
+    // 19. App Update Statuses (Per-user installed version & post-update verification)
+    match /appUpdateStatuses/{statusId} {
+      allow get: if isValidLimitId(statusId) && (
+        isAdmin() || (isSignedIn() && statusId.matches('^' + request.auth.uid + '_(android|ios|web)$'))
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidLimitId(statusId)
+        && isValidAppUpdateStatus(incoming())
+        && incoming().id == statusId
+        && statusId == (request.auth.uid + '_' + incoming().platform)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidLimitId(statusId)
+        && isValidAppUpdateStatus(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().platform == existing().platform
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'userEmail', 'installedVersion', 'targetVersion', 'buildId',
+          'publishedReleaseId', 'status', 'errorMessage', 'verifiedAt', 'updatedAt'
+        ])
+        && (isAdmin() || existing().userId == request.auth.uid);
+      allow delete: if isAdmin() && isValidLimitId(statusId);
     }
   }
 }

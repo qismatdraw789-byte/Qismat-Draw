@@ -1,9 +1,18 @@
-import { auth } from './firebase';
-
 const PUSH_OPT_IN_STORAGE_KEY = 'qismatdraw_push_enabled';
+const PUSH_CLIENT_ID_STORAGE_KEY = 'qismatdraw_push_client_id';
+const PUSH_NATIVE_FCM_TOKEN_KEY = 'qismatdraw_native_push_token';
 const SEEN_PUSH_NOTIF_STORAGE_KEY = 'qismatdraw_seen_push_ids';
+const PUSH_STATE_EVENT = 'qismat:push-state-changed';
 
 export type PushPermissionState = 'default' | 'granted' | 'denied' | 'unsupported';
+
+export interface RequestPushResult {
+  ok: boolean;
+  state: PushPermissionState;
+  message: string;
+  needsNewTab?: boolean;
+  needsAppSettings?: boolean;
+}
 
 interface CapacitorPushPluginLike {
   checkPermissions?: () => Promise<{ receive: string }>;
@@ -15,6 +24,13 @@ interface CapacitorPushPluginLike {
   ) => Promise<{ remove: () => void }>;
 }
 
+interface NativePushUpdaterBridgeLike {
+  getNotificationPermissionState?: () => string;
+  requestNotificationPermission?: () => string;
+  openNotificationSettings?: () => boolean;
+  showNativeNotification?: (title: string, body: string, tag: string, url: string) => boolean;
+}
+
 interface CapacitorGlobalLike {
   Capacitor?: {
     isNativePlatform?: () => boolean;
@@ -23,6 +39,14 @@ interface CapacitorGlobalLike {
       PushNotifications?: CapacitorPushPluginLike;
     };
   };
+}
+
+function getNativePushBridge(): NativePushUpdaterBridgeLike | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (
+    window as unknown as { QismatNativeUpdater?: NativePushUpdaterBridgeLike }
+  ).QismatNativeUpdater;
+  return bridge || null;
 }
 
 function getCapacitorPushPlugin(): {
@@ -42,10 +66,56 @@ function getCapacitorPushPlugin(): {
   return { isNative, platform, plugin };
 }
 
+function isRunningInsideIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isIosSafariBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1)
+  );
+}
+
+function getOrCreatePushClientId(): string {
+  if (typeof window === 'undefined') return 'server';
+  try {
+    const existing = window.localStorage.getItem(PUSH_CLIENT_ID_STORAGE_KEY);
+    if (existing && existing.trim().length >= 8) {
+      return existing.trim();
+    }
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(PUSH_CLIENT_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return `${Date.now().toString(36)}`;
+  }
+}
+
 export function isPushOptedIn(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    return window.localStorage.getItem(PUSH_OPT_IN_STORAGE_KEY) === '1';
+    const stored = window.localStorage.getItem(PUSH_OPT_IN_STORAGE_KEY);
+    if (stored === '0') return false;
+    if (stored === '1') return true;
+    const bridge = getNativePushBridge();
+    if (typeof bridge?.getNotificationPermissionState === 'function') {
+      return bridge.getNotificationPermissionState() === 'granted';
+    }
+    if ('Notification' in window && window.Notification.permission === 'granted') {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -54,39 +124,113 @@ export function isPushOptedIn(): boolean {
 export function setPushOptedIn(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   try {
-    if (enabled) {
-      window.localStorage.setItem(PUSH_OPT_IN_STORAGE_KEY, '1');
-    } else {
-      window.localStorage.removeItem(PUSH_OPT_IN_STORAGE_KEY);
-    }
+    window.localStorage.setItem(PUSH_OPT_IN_STORAGE_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore storage failures in restricted WebViews
   }
 }
 
+function emitPushStateChanged(state: PushPermissionState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(PUSH_STATE_EVENT, { detail: { state } }));
+  } catch {
+    // Ignore custom event errors
+  }
+}
+
+export function subscribePushStateChanges(
+  onChange: (state: PushPermissionState) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => {
+    onChange(getPushPermissionState());
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      onChange(getPushPermissionState());
+    }
+  };
+  window.addEventListener(PUSH_STATE_EVENT, handler);
+  window.addEventListener('focus', handler);
+  document.addEventListener('visibilitychange', onVisibility);
+  return () => {
+    window.removeEventListener(PUSH_STATE_EVENT, handler);
+    window.removeEventListener('focus', handler);
+    document.removeEventListener('visibilitychange', onVisibility);
+  };
+}
+
+export function openNativeAppNotificationSettings(): boolean {
+  const bridge = getNativePushBridge();
+  if (typeof bridge?.openNotificationSettings === 'function') {
+    try {
+      return Boolean(bridge.openNotificationSettings());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function getPushPermissionState(): PushPermissionState {
   if (typeof window === 'undefined') return 'unsupported';
+
+  // 1. Android native wrapper with OS POST_NOTIFICATIONS bridge
+  const bridge = getNativePushBridge();
+  if (typeof bridge?.getNotificationPermissionState === 'function') {
+    try {
+      const nativeState = bridge.getNotificationPermissionState();
+      if (nativeState === 'granted') {
+        setPushOptedIn(true);
+        return 'granted';
+      }
+      if (nativeState === 'denied') return 'denied';
+      if (nativeState === 'default') return 'default';
+    } catch {
+      // Fall through to Capacitor / Web Notification detection
+    }
+  }
+
+  // 2. Capacitor native wrapper fallback (iOS or older Android builds)
   const { isNative, plugin } = getCapacitorPushPlugin();
   if (isNative && plugin) {
     return isPushOptedIn() ? 'granted' : 'default';
   }
+
+  // 3. Standard Web / PWA Notification API
   if (!('Notification' in window)) {
     return 'unsupported';
   }
   const perm = window.Notification.permission;
-  if (perm === 'granted' || perm === 'denied' || perm === 'default') {
-    return perm;
+  if (perm === 'granted') {
+    setPushOptedIn(true);
+    return 'granted';
   }
+  if (perm === 'denied') return 'denied';
   return 'default';
 }
 
 export async function registerDevicePushTokenWithServer(payload: {
   token: string;
   platform: 'android' | 'ios' | 'web';
-}): Promise<void> {
+}): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof fetch !== 'function') {
+    return false;
+  }
   try {
-    const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-    await fetch('/api/push/register', {
+    let idToken = '';
+    let userId: string | null = null;
+    try {
+      const { auth } = await import('./firebase');
+      if (auth.currentUser) {
+        idToken = await auth.currentUser.getIdToken();
+        userId = auth.currentUser.uid;
+      }
+    } catch {
+      // Allow anonymous device token registration if auth is unavailable
+    }
+    const resp = await fetch('/api/push/register', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -95,12 +239,37 @@ export async function registerDevicePushTokenWithServer(payload: {
       body: JSON.stringify({
         token: payload.token,
         platform: payload.platform,
-        userId: auth.currentUser?.uid || null,
+        userId,
       }),
     });
+    return resp.ok;
   } catch {
-    // Non-blocking registration
+    return false;
   }
+}
+
+export async function syncPushRegistrationWithServer(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (getPushPermissionState() !== 'granted') return;
+  const { isNative, platform } = getCapacitorPushPlugin();
+  if (isNative) {
+    let savedNativeToken = '';
+    try {
+      savedNativeToken = window.localStorage.getItem(PUSH_NATIVE_FCM_TOKEN_KEY) || '';
+    } catch {
+      savedNativeToken = '';
+    }
+    const clientToken = savedNativeToken || `${platform}-native-${getOrCreatePushClientId()}`;
+    await registerDevicePushTokenWithServer({
+      token: clientToken,
+      platform: platform === 'ios' ? 'ios' : 'android',
+    });
+    return;
+  }
+  await registerDevicePushTokenWithServer({
+    token: `web-browser-${getOrCreatePushClientId()}`,
+    platform: 'web',
+  });
 }
 
 let nativeListenersBound = false;
@@ -117,8 +286,18 @@ export async function bindNativePushListeners(
     await plugin.addListener('registration', (ev) => {
       const token = typeof ev?.value === 'string' ? ev.value : '';
       if (token) {
+        try {
+          window.localStorage.setItem(PUSH_NATIVE_FCM_TOKEN_KEY, token);
+        } catch {
+          // Ignore storage error
+        }
         void registerDevicePushTokenWithServer({ token, platform });
       }
+    });
+
+    // Swallow FCM registrationError when google-services.json isn't bundled yet
+    await plugin.addListener('registrationError', () => {
+      // Native local notifications still work via MainActivity bridge
     });
 
     await plugin.addListener('pushNotificationActionPerformed', (ev) => {
@@ -137,61 +316,227 @@ export async function bindNativePushListeners(
   }
 }
 
+async function requestNativeAndroidOsPermission(): Promise<'granted' | 'denied' | 'default' | null> {
+  const bridge = getNativePushBridge();
+  if (
+    !bridge ||
+    typeof bridge.requestNotificationPermission !== 'function' ||
+    typeof window === 'undefined'
+  ) {
+    return null;
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const win = window as unknown as {
+      __onQismatNativePushPermissionResult?: (state: string) => void;
+    };
+    const finish = (rawState: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (win.__onQismatNativePushPermissionResult === onCallback) {
+        delete win.__onQismatNativePushPermissionResult;
+      }
+      if (rawState === 'granted') resolve('granted');
+      else if (rawState === 'denied') resolve('denied');
+      else resolve('default');
+    };
+
+    const onCallback = (rawState: string) => {
+      finish(rawState);
+    };
+
+    const timer = window.setTimeout(() => {
+      const polled = bridge.getNotificationPermissionState?.() || 'default';
+      finish(polled);
+    }, 10_000);
+
+    win.__onQismatNativePushPermissionResult = onCallback;
+    try {
+      const immediate = bridge.requestNotificationPermission?.() || '';
+      if (immediate === 'granted' || immediate === 'denied') {
+        finish(immediate);
+      }
+    } catch {
+      finish('default');
+    }
+  });
+}
+
+async function safeRegisterCapacitorPushPlugin(plugin: CapacitorPushPluginLike | null): Promise<void> {
+  if (!plugin || typeof plugin.register !== 'function') return;
+  try {
+    // Wait briefly so missing google-services.json or APNs entitlement cannot hang UI
+    await Promise.race([
+      plugin.register().catch(() => {}),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+    ]);
+  } catch {
+    // Non-blocking: local OS & in-app alerts still work cleanly
+  }
+}
+
+async function requestBrowserNotificationPermissionCompat(): Promise<NotificationPermission> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'denied';
+  return new Promise<NotificationPermission>((resolve) => {
+    try {
+      const maybePromise = window.Notification.requestPermission((legacyResult) => {
+        resolve(legacyResult);
+      });
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(resolve).catch(() => resolve(window.Notification.permission || 'denied'));
+      }
+    } catch {
+      resolve(window.Notification.permission || 'denied');
+    }
+  });
+}
+
 export async function requestAppPushPermission(
   onNavigateTarget?: (data: { prizeId?: string; drawId?: string; section?: string }) => void
-): Promise<{
-  ok: boolean;
-  state: PushPermissionState;
-  message: string;
-}> {
+): Promise<RequestPushResult> {
   if (typeof window === 'undefined') {
     return { ok: false, state: 'unsupported', message: 'Notifications require a browser or mobile app.' };
   }
 
-  const { isNative, plugin } = getCapacitorPushPlugin();
-  if (isNative && plugin) {
-    try {
+  const bridge = getNativePushBridge();
+  const { isNative, platform, plugin } = getCapacitorPushPlugin();
+
+  // 1. Native Android (or native APK with QismatNativeUpdater bridge)
+  if (isNative || typeof bridge?.requestNotificationPermission === 'function') {
+    if (plugin) {
       await bindNativePushListeners(onNavigateTarget);
-      const status = plugin.requestPermissions
-        ? await plugin.requestPermissions()
-        : { receive: 'granted' };
-      if (status.receive === 'granted') {
-        await plugin.register?.();
+    }
+
+    if (platform === 'android' || typeof bridge?.requestNotificationPermission === 'function') {
+      let granted = false;
+      let denied = false;
+
+      const nativeResult = await requestNativeAndroidOsPermission();
+      if (nativeResult === 'granted') {
+        granted = true;
+      } else if (nativeResult === 'denied') {
+        denied = true;
+      } else if (plugin?.requestPermissions) {
+        try {
+          const capStatus = await plugin.requestPermissions();
+          if (capStatus.receive === 'granted') {
+            granted = true;
+          } else if (capStatus.receive === 'denied') {
+            denied = true;
+          }
+        } catch {
+          // Check permission fallback below
+        }
+      }
+
+      if (granted) {
         setPushOptedIn(true);
+        emitPushStateChanged('granted');
+        void safeRegisterCapacitorPushPlugin(plugin);
+        void registerDevicePushTokenWithServer({
+          token: `android-native-${getOrCreatePushClientId()}`,
+          platform: 'android',
+        });
+        await dispatchLocalAppNotification({
+          title: 'QismatDraw Alerts Enabled',
+          body: 'You will now receive instant mobile notifications for draws, tickets, winners, and updates.',
+          tag: 'qismatdraw-push-welcome',
+        });
         return {
           ok: true,
           state: 'granted',
-          message: 'Push notifications enabled on your mobile device.',
+          message: 'Push alerts enabled on your Android phone.',
         };
       }
-      setPushOptedIn(false);
+
+      if (denied) {
+        setPushOptedIn(false);
+        emitPushStateChanged('denied');
+        return {
+          ok: false,
+          state: 'denied',
+          needsAppSettings: typeof bridge?.openNotificationSettings === 'function',
+          message:
+            'Notifications are turned off in your phone settings. Tap "Open Notification Settings" to allow QismatDraw alerts.',
+        };
+      }
+
+      emitPushStateChanged('default');
       return {
         ok: false,
-        state: 'denied',
-        message: 'Notification permission was denied in device settings.',
+        state: 'default',
+        message: 'Notification prompt was dismissed. Tap "Enable Push Alerts" to try again.',
       };
-    } catch {
-      return {
-        ok: false,
-        state: 'unsupported',
-        message: 'Could not initialize native push notifications.',
-      };
+    }
+
+    // Native iOS
+    if (plugin) {
+      try {
+        const status = plugin.requestPermissions
+          ? await plugin.requestPermissions()
+          : { receive: 'granted' };
+        if (status.receive === 'granted') {
+          setPushOptedIn(true);
+          emitPushStateChanged('granted');
+          void safeRegisterCapacitorPushPlugin(plugin);
+          void registerDevicePushTokenWithServer({
+            token: `ios-native-${getOrCreatePushClientId()}`,
+            platform: 'ios',
+          });
+          return {
+            ok: true,
+            state: 'granted',
+            message: 'Push notifications enabled on your iPhone/iPad.',
+          };
+        }
+        setPushOptedIn(false);
+        emitPushStateChanged('denied');
+        return {
+          ok: false,
+          state: 'denied',
+          message: 'Notification permission was denied in iOS Settings → QismatDraw → Notifications.',
+        };
+      } catch {
+        return {
+          ok: false,
+          state: 'unsupported',
+          message: 'Could not request iOS notification permission right now.',
+        };
+      }
     }
   }
 
+  // 2. Web Browser / PWA Notification API
   if (!('Notification' in window)) {
+    const inIframe = isRunningInsideIframe();
+    const isIosWeb = isIosSafariBrowser();
     return {
       ok: false,
       state: 'unsupported',
-      message:
-        'Browser push alerts require Chrome/Edge on Android or iOS 16.4+ Safari after adding QismatDraw to your Home Screen.',
+      needsNewTab: inIframe,
+      message: isIosWeb
+        ? 'On iPhone/iPad Safari, tap Share → Add to Home Screen first, then open QismatDraw from your Home Screen and tap Enable Push Alerts.'
+        : inIframe
+          ? 'This embedded window does not support notifications. Open QismatDraw in a regular browser tab to enable push alerts.'
+          : 'Browser push alerts require Chrome, Edge, Firefox, or Safari 16.4+ Home Screen mode.',
     };
   }
 
+  const inIframe = isRunningInsideIframe();
   try {
-    const result = await window.Notification.requestPermission();
+    const currentPerm = window.Notification.permission;
+    const result =
+      currentPerm === 'granted' ? 'granted' : await requestBrowserNotificationPermissionCompat();
+
     if (result === 'granted') {
       setPushOptedIn(true);
+      emitPushStateChanged('granted');
+      void registerDevicePushTokenWithServer({
+        token: `web-browser-${getOrCreatePushClientId()}`,
+        platform: 'web',
+      });
       await dispatchLocalAppNotification({
         title: 'QismatDraw Alerts Enabled',
         body: 'You will now receive live draw, ticket confirmation, and winner announcements.',
@@ -200,23 +545,47 @@ export async function requestAppPushPermission(
       return {
         ok: true,
         state: 'granted',
-        message: 'Push notifications enabled for live draws and winner alerts.',
+        message: 'Push alerts enabled for live draws, winner announcements, and new versions.',
       };
     }
-    setPushOptedIn(false);
+
+    if (inIframe) {
+      emitPushStateChanged(result === 'denied' ? 'denied' : 'default');
+      return {
+        ok: false,
+        state: result === 'denied' ? 'denied' : 'default',
+        needsNewTab: true,
+        message:
+          'Browsers block notification permission popups inside embedded preview windows. Tap "Open in New Tab" below to enable push alerts.',
+      };
+    }
+
+    if (result === 'denied') {
+      setPushOptedIn(false);
+      emitPushStateChanged('denied');
+      return {
+        ok: false,
+        state: 'denied',
+        message:
+          'Notifications are blocked in your browser site settings. Click the lock/settings icon next to the website address, set Notifications to Allow, then reload.',
+      };
+    }
+
+    emitPushStateChanged('default');
     return {
       ok: false,
-      state: result === 'denied' ? 'denied' : 'default',
-      message:
-        result === 'denied'
-          ? 'Notifications are blocked in your browser site settings.'
-          : 'Notification permission request was dismissed.',
+      state: 'default',
+      message: 'Notification prompt was dismissed. Tap Enable Push Alerts again and choose Allow.',
     };
   } catch {
+    emitPushStateChanged('unsupported');
     return {
       ok: false,
       state: 'unsupported',
-      message: 'Unable to request notification permission in this browser.',
+      needsNewTab: inIframe,
+      message: inIframe
+        ? 'Open QismatDraw in a new browser tab to enable push alerts.'
+        : 'Unable to request notification permission in this browser.',
     };
   }
 }
@@ -227,7 +596,28 @@ export async function dispatchLocalAppNotification(params: {
   tag?: string;
   url?: string;
 }): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (typeof window === 'undefined') return false;
+
+  // 1. Native Android OS NotificationManager tray notification
+  const bridge = getNativePushBridge();
+  if (typeof bridge?.showNativeNotification === 'function') {
+    if (getPushPermissionState() === 'granted') {
+      try {
+        const posted = bridge.showNativeNotification(
+          params.title,
+          params.body,
+          params.tag || `qismatdraw-${Date.now()}`,
+          params.url || '/'
+        );
+        if (posted) return true;
+      } catch {
+        // Fall through to Web fallback if available
+      }
+    }
+  }
+
+  // 2. Standard Web / PWA Notification
+  if (!('Notification' in window)) return false;
   if (window.Notification.permission !== 'granted') return false;
 
   const options: NotificationOptions = {
@@ -241,7 +631,7 @@ export async function dispatchLocalAppNotification(params: {
   try {
     if ('serviceWorker' in navigator && navigator.serviceWorker) {
       const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && typeof reg.showNotification === 'function') {
+      if (reg && reg.active && typeof reg.showNotification === 'function') {
         await reg.showNotification(params.title, options);
         return true;
       }
@@ -256,6 +646,15 @@ export async function dispatchLocalAppNotification(params: {
   } catch {
     return false;
   }
+}
+
+export async function sendTestPushNotification(): Promise<boolean> {
+  return dispatchLocalAppNotification({
+    title: 'QismatDraw Test Alert',
+    body: 'Push alerts are active! You will receive live draw, ticket, and update alerts.',
+    tag: `qismatdraw-test-${Date.now()}`,
+    url: '/',
+  });
 }
 
 export function getSeenPushIds(): Set<string> {

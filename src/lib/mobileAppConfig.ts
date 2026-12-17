@@ -1,3 +1,8 @@
+import type {
+  AndroidUpdateChannel,
+  AppPlatform,
+  AppReleaseSettings,
+} from '../types/draw';
 import { getPublicAppOrigin } from './formatters';
 
 export interface MobileAppConfig {
@@ -256,6 +261,8 @@ export type NativeApkUpdatePhase =
   | 'saved_to_downloads'
   | 'permission_needed'
   | 'cookie_blocked'
+  | 'play_update_started'
+  | 'play_update_unavailable'
   | 'error';
 
 export interface NativeApkUpdateEvent {
@@ -274,12 +281,20 @@ interface QismatNativeUpdaterBridge {
   downloadToDownloadsFolder?: (apkUrl: string, filename: string) => boolean;
   triggerPendingInstall?: () => boolean;
   cleanupUpdateFiles?: () => boolean;
+  verifyApkSignature?: (apkUrlOrPath: string) => boolean;
+  isPlayStoreInstalled?: () => boolean;
+  isInstalledFromPlayStore?: () => boolean;
+  openPlayStorePage?: (url: string) => boolean;
+  startPlayInAppUpdate?: (immediate: boolean) => boolean;
 }
 
 declare global {
   interface Window {
     QismatNativeUpdater?: QismatNativeUpdaterBridge;
     __onQismatNativeUpdateEvent?: (event: NativeApkUpdateEvent) => void;
+    __QISMAT_SW_REGISTRATION__?: ServiceWorkerRegistration | null;
+    __QISMAT_SW_UPDATE_READY__?: boolean;
+    __QISMAT_UPDATE_SW__?: (reloadPage?: boolean) => Promise<void>;
   }
 }
 
@@ -1432,6 +1447,121 @@ export function buildAppDownloadShareUrl(customPublicOrigin?: string): string {
   }
 }
 
+export interface OpenInstalledAppResult {
+  launched: boolean;
+  reason?: 'already_in_app' | 'webclip_home_screen' | 'fallback_not_opened';
+}
+
+/**
+ * Directly launches the installed QismatDraw application on Android or iOS
+ * from a mobile browser using Android Intent / custom URI scheme (qismatdraw://).
+ */
+export async function openInstalledApplication(params: {
+  platform: 'android' | 'ios' | 'desktop';
+  browserHint?: string;
+  androidPackageId?: string;
+  preferNativeScheme?: boolean;
+  isAlreadyInApp?: boolean;
+}): Promise<OpenInstalledAppResult> {
+  if (typeof window === 'undefined') {
+    return { launched: false, reason: 'fallback_not_opened' };
+  }
+
+  if (params.isAlreadyInApp) {
+    return { launched: true, reason: 'already_in_app' };
+  }
+
+  const schemeUrl = 'qismatdraw://open';
+  const pkg = (params.androidPackageId || 'app.qismatdraw.mobile').trim() || 'app.qismatdraw.mobile';
+  const currentHomeUrl = `${window.location.origin}/?open_app=1`;
+
+  if (params.platform === 'ios' && params.preferNativeScheme === false) {
+    // Installed via Safari Home Screen / .mobileconfig WebClip (no custom scheme registered in iOS).
+    return { launched: false, reason: 'webclip_home_screen' };
+  }
+
+  const targetUri =
+    params.platform === 'android' &&
+    (params.browserHint === 'chrome' ||
+      params.browserHint === 'samsung' ||
+      params.browserHint === 'edge')
+      ? `intent://open#Intent;scheme=qismatdraw;package=${encodeURIComponent(
+          pkg
+        )};S.browser_fallback_url=${encodeURIComponent(currentHomeUrl)};end`
+      : params.platform === 'desktop'
+        ? currentHomeUrl
+        : schemeUrl;
+
+  if (params.platform === 'desktop') {
+    try {
+      window.open(currentHomeUrl, '_blank', 'noopener,noreferrer');
+      return { launched: true };
+    } catch {
+      window.location.assign(currentHomeUrl);
+      return { launched: true };
+    }
+  }
+
+  return await new Promise<OpenInstalledAppResult>((resolve) => {
+    let settled = false;
+    let leftPage = false;
+
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('blur', onLeave);
+    };
+
+    const finish = (res: OpenInstalledAppResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(res);
+    };
+
+    const onLeave = () => {
+      leftPage = true;
+      finish({ launched: true });
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        leftPage = true;
+        finish({ launched: true });
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onLeave);
+    window.addEventListener('blur', onLeave);
+
+    try {
+      const link = document.createElement('a');
+      link.href = targetUri;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      try {
+        window.location.assign(targetUri);
+      } catch {
+        // Handled by fallback timeout
+      }
+    }
+
+    window.setTimeout(() => {
+      if (!leftPage) {
+        finish({
+          launched: false,
+          reason:
+            params.platform === 'ios' ? 'webclip_home_screen' : 'fallback_not_opened',
+        });
+      }
+    }, 1500);
+  });
+}
+
 export function buildCurrentOriginDownloadUrl(autodownload = false): string {
   if (typeof window === 'undefined') {
     return buildAppDownloadShareUrl();
@@ -1479,3 +1609,790 @@ export function resolvePublicMobilePackageUrl(
     return raw;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Universal Cross-Platform App Update Engine (Android / iOS / Web)
+// ---------------------------------------------------------------------------
+
+export interface AppVersionApiResponse {
+  version: string;
+  webVersion: string;
+  webBuildId: string;
+  webBuiltAt?: string;
+  androidVersion: string;
+  iosVersion: string;
+  minSupportedVersion: string;
+  mandatory: boolean;
+  releaseNotes: string;
+  publishedReleaseId: string;
+  androidChannel: AndroidUpdateChannel;
+  androidPlayStoreUrl: string;
+  androidApkUrl: string;
+  androidApkBundledVersion?: string;
+  iosAppStoreUrl: string;
+  publishedAtMs?: number;
+  checkedAt?: string;
+}
+
+export interface IosStoreLookupResult {
+  ok: boolean;
+  found: boolean;
+  bundleId: string;
+  country: string;
+  version?: string;
+  trackViewUrl?: string;
+  releaseNotes?: string;
+  trackName?: string;
+  minimumOsVersion?: string;
+  currentVersionReleaseDate?: string;
+}
+
+export type UniversalUpdateDestination =
+  | 'play_in_app_or_store'
+  | 'verified_apk'
+  | 'app_store'
+  | 'web_sw_refresh';
+
+export interface UniversalUpdateState {
+  platform: AppPlatform;
+  isNativeShell: boolean;
+  isIosDevice: boolean;
+  hasUpdate: boolean;
+  installedVersion: string;
+  latestVersion: string;
+  minSupportedVersion: string;
+  belowMinSupported: boolean;
+  isMandatory: boolean;
+  canDismissLater: boolean;
+  publishedReleaseId: string;
+  releaseNotes: string;
+  destination: UniversalUpdateDestination;
+  androidChannel: AndroidUpdateChannel;
+  playStoreUrl: string;
+  playStoreAvailableOnDevice: boolean;
+  directApkUrl: string;
+  updatePageUrl: string;
+  iosAppStoreUrl: string;
+  iosAppStoreAvailable: boolean;
+  webBuildChanged: boolean;
+  swUpdateReady: boolean;
+  staleServerApkMismatch: boolean;
+  hostedApkVersion: string;
+}
+
+const PENDING_UPDATE_VERIFY_KEY = 'qismatdraw_pending_update_verify_v1';
+const VERIFIED_CONFIRMATION_SHOWN_KEY = 'qismatdraw_verified_confirmation_shown_v1';
+const RELOADED_BUILD_ID_KEY = 'qismatdraw_reloaded_web_build_v1';
+
+export function detectIsIosUserAgent(userAgentOverride?: string): boolean {
+  if (typeof navigator === 'undefined' && !userAgentOverride) return false;
+  const ua = userAgentOverride ?? navigator.userAgent ?? '';
+  const platform = typeof navigator !== 'undefined' ? navigator.platform || '' : '';
+  const maxTouch = typeof navigator !== 'undefined' ? Number(navigator.maxTouchPoints || 0) : 0;
+  return /iphone|ipad|ipod/i.test(ua) || (platform === 'MacIntel' && maxTouch > 1);
+}
+
+export function detectCurrentAppPlatform(): AppPlatform {
+  if (typeof window === 'undefined') return 'web';
+  try {
+    if (
+      window.QismatNativeUpdater &&
+      (typeof window.QismatNativeUpdater.isSupported !== 'function' ||
+        window.QismatNativeUpdater.isSupported())
+    ) {
+      return 'android';
+    }
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          getPlatform?: () => string;
+        };
+      }
+    ).Capacitor;
+    if (cap?.isNativePlatform?.()) {
+      const plat = String(cap.getPlatform?.() || '').toLowerCase();
+      if (plat === 'ios') return 'ios';
+      if (plat === 'android') return 'android';
+    }
+  } catch {
+    // Fall back to web
+  }
+  return 'web';
+}
+
+export async function getNativeCapacitorAppVersionAsync(): Promise<string> {
+  const syncVer = getInstalledMobileAppVersion();
+  if (typeof window === 'undefined') return syncVer;
+  try {
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              getInfo?: () => Promise<{ version?: string; build?: string }>;
+            };
+          };
+        };
+      }
+    ).Capacitor;
+    const info = await cap?.Plugins?.App?.getInfo?.();
+    const capVer = normalizeAppVersion(info?.version);
+    if (capVer) return capVer;
+  } catch {
+    // Ignore when @capacitor/app plugin is not registered
+  }
+  return syncVer;
+}
+
+export function isPlayStoreAvailableOnDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.QismatNativeUpdater?.isPlayStoreInstalled?.());
+  } catch {
+    return false;
+  }
+}
+
+export function isAppInstalledFromPlayStore(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.QismatNativeUpdater?.isInstalledFromPlayStore?.());
+  } catch {
+    return false;
+  }
+}
+
+export function openAndroidPlayStorePage(url: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const cleanUrl = String(url || '').trim() || 'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile';
+  try {
+    if (window.QismatNativeUpdater?.openPlayStorePage?.(cleanUrl)) {
+      return true;
+    }
+  } catch {
+    // Fall back to external navigation
+  }
+  try {
+    const link = document.createElement('a');
+    link.href = cleanUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function startGooglePlayInAppUpdateFlow(
+  immediate: boolean
+): Promise<'started' | 'unavailable'> {
+  if (typeof window === 'undefined') return 'unavailable';
+  const starter = window.QismatNativeUpdater?.startPlayInAppUpdate;
+  if (typeof starter !== 'function') return 'unavailable';
+
+  return new Promise<'started' | 'unavailable'>((resolve) => {
+    let settled = false;
+    const prev = window.__onQismatNativeUpdateEvent;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.__onQismatNativeUpdateEvent = prev;
+      resolve('unavailable');
+    }, 6000);
+
+    window.__onQismatNativeUpdateEvent = (ev) => {
+      if (ev?.phase === 'play_update_started') {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          window.__onQismatNativeUpdateEvent = prev;
+          resolve('started');
+        }
+      } else if (ev?.phase === 'play_update_unavailable' || ev?.phase === 'error') {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          window.__onQismatNativeUpdateEvent = prev;
+          resolve('unavailable');
+        }
+      } else {
+        prev?.(ev);
+      }
+    };
+
+    try {
+      const ok = starter(immediate);
+      if (!ok && !settled) {
+        settled = true;
+        window.clearTimeout(timer);
+        window.__onQismatNativeUpdateEvent = prev;
+        resolve('unavailable');
+      }
+    } catch {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timer);
+        window.__onQismatNativeUpdateEvent = prev;
+        resolve('unavailable');
+      }
+    }
+  });
+}
+
+let cachedAppVersionInfo: { data: AppVersionApiResponse; fetchedAt: number } | null = null;
+
+export async function fetchAppVersionInfo(force = false): Promise<AppVersionApiResponse | null> {
+  if (!force && cachedAppVersionInfo && Date.now() - cachedAppVersionInfo.fetchedAt < 15_000) {
+    return cachedAppVersionInfo.data;
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), 5000)
+      : undefined;
+  try {
+    const resp = await fetch(`/api/app-version${force ? '?force=1' : ''}`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: controller?.signal,
+    });
+    if (!resp.ok) return null;
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('application/json')) return null;
+    const data = (await resp.json()) as AppVersionApiResponse;
+    if (data && typeof data.version === 'string') {
+      cachedAppVersionInfo = { data, fetchedAt: Date.now() };
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+}
+
+export async function fetchIosStoreLookup(
+  bundleId = 'app.qismatdraw.mobile',
+  country = 'pk'
+): Promise<IosStoreLookupResult | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), 4500)
+      : undefined;
+  try {
+    const resp = await fetch(
+      `/api/mobile-app/ios-store-lookup?bundleId=${encodeURIComponent(bundleId)}&country=${encodeURIComponent(country)}`,
+      {
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: controller?.signal,
+      }
+    );
+    if (!resp.ok) return null;
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('application/json')) return null;
+    return (await resp.json()) as IosStoreLookupResult;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+}
+
+export function computeUniversalUpdateState(params: {
+  platform?: AppPlatform;
+  isNativeShell?: boolean;
+  isIosDevice?: boolean;
+  installedVersion?: string;
+  currentBuildId?: string;
+  appRelease?: Partial<AppReleaseSettings> | null;
+  legacyPaymentSettings?: {
+    androidLatestVersion?: string;
+    androidUpdateUrl?: string;
+    androidUpdateNotes?: string;
+    forceAndroidUpdate?: boolean;
+    publicShareOrigin?: string;
+  };
+  appVersionInfo?: Partial<AppVersionApiResponse> | null;
+  mobileAppConfig?: Partial<MobileAppConfig> | null;
+  iosStoreLookup?: IosStoreLookupResult | null;
+  swUpdateAvailable?: boolean;
+  serverConfigChecked?: boolean;
+  playStoreAvailableOnDevice?: boolean;
+  installedFromPlayStore?: boolean;
+}): UniversalUpdateState {
+  const platform = params.platform || detectCurrentAppPlatform();
+  const isIosDevice = params.isIosDevice ?? (platform === 'ios' || detectIsIosUserAgent());
+  const isNativeShell =
+    params.isNativeShell ?? (platform === 'android' || platform === 'ios');
+
+  const installedVersion =
+    normalizeAppVersion(params.installedVersion) || getInstalledMobileAppVersion();
+  const currentBuildId = String(params.currentBuildId ?? APP_BUILD_ID).trim();
+
+  const rel = params.appRelease;
+  const verInfo = params.appVersionInfo;
+  const legacy = params.legacyPaymentSettings;
+  const minSupportedVersion =
+    normalizeAppVersion(rel?.minSupportedVersion) ||
+    normalizeAppVersion(verInfo?.minSupportedVersion) ||
+    '1.0.0';
+  const belowMinSupported = compareSemver(installedVersion, minSupportedVersion) < 0;
+  const isMandatory = Boolean(
+    rel?.mandatory || verInfo?.mandatory || legacy?.forceAndroidUpdate || belowMinSupported
+  );
+  const canDismissLater = !isMandatory;
+
+  const publishedReleaseId = String(
+    rel?.publishedReleaseId || verInfo?.publishedReleaseId || ''
+  ).trim();
+  const releaseNotes =
+    (rel?.releaseNotes || verInfo?.releaseNotes || legacy?.androidUpdateNotes || '').trim() ||
+    'Performance improvements, real-time draw updates, and enhanced security verification.';
+
+  const publicOrigin = legacy?.publicShareOrigin || '';
+  const playStoreUrl = String(
+    rel?.androidPlayStoreUrl ||
+      verInfo?.androidPlayStoreUrl ||
+      'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile'
+  ).trim();
+  const androidChannel: AndroidUpdateChannel =
+    rel?.androidChannel || verInfo?.androidChannel || 'play_store_or_apk';
+  const playStoreAvailableOnDevice =
+    params.playStoreAvailableOnDevice ?? isPlayStoreAvailableOnDevice();
+  const installedFromPlayStore =
+    params.installedFromPlayStore ?? isAppInstalledFromPlayStore();
+
+  // 1. iOS Native / iOS Device branch: NEVER emit Android APK URLs!
+  if (platform === 'ios') {
+    const itunesVer =
+      params.iosStoreLookup?.found ? normalizeAppVersion(params.iosStoreLookup.version) : '';
+    const relIosVer =
+      normalizeAppVersion(rel?.iosVersion) ||
+      normalizeAppVersion(rel?.latestVersion) ||
+      normalizeAppVersion(verInfo?.iosVersion) ||
+      normalizeAppVersion(params.mobileAppConfig?.iosAppVersion);
+
+    let latestVersion = installedVersion;
+    if (itunesVer && relIosVer) {
+      latestVersion = compareSemver(itunesVer, relIosVer) >= 0 ? itunesVer : relIosVer;
+    } else if (itunesVer || relIosVer) {
+      latestVersion = itunesVer || relIosVer;
+    }
+
+    const iosAppStoreUrl = String(
+      (params.iosStoreLookup?.found && params.iosStoreLookup.trackViewUrl) ||
+        rel?.iosAppStoreUrl ||
+        verInfo?.iosAppStoreUrl ||
+        ''
+    ).trim();
+    const hasUpdate = Boolean(
+      latestVersion &&
+        compareSemver(latestVersion, installedVersion) > 0 &&
+        (iosAppStoreUrl || isMandatory)
+    );
+
+    return {
+      platform,
+      isNativeShell: true,
+      isIosDevice: true,
+      hasUpdate,
+      installedVersion,
+      latestVersion: latestVersion || installedVersion,
+      minSupportedVersion,
+      belowMinSupported,
+      isMandatory,
+      canDismissLater,
+      publishedReleaseId:
+        publishedReleaseId || `rel_${(latestVersion || installedVersion).replace(/\./g, '_')}`,
+      releaseNotes:
+        (params.iosStoreLookup?.found && params.iosStoreLookup.releaseNotes) || releaseNotes,
+      destination: 'app_store',
+      androidChannel,
+      playStoreUrl: '',
+      playStoreAvailableOnDevice: false,
+      directApkUrl: '', // Strictly never expose APK to iOS users
+      updatePageUrl: iosAppStoreUrl || resolveSafeUpdateUrl('/download', publicOrigin, '/download'),
+      iosAppStoreUrl,
+      iosAppStoreAvailable: Boolean(iosAppStoreUrl),
+      webBuildChanged: false,
+      swUpdateReady: false,
+      staleServerApkMismatch: false,
+      hostedApkVersion: '',
+    };
+  }
+
+  // 2. Android Native Wrapper branch: Play Store / Play In-App Update or Verified Signed APK
+  if (platform === 'android') {
+    const targetAndroidVersion =
+      normalizeAppVersion(rel?.androidVersion) ||
+      normalizeAppVersion(rel?.latestVersion) ||
+      normalizeAppVersion(verInfo?.androidVersion) ||
+      normalizeAppVersion(legacy?.androidLatestVersion);
+
+    const configuredApkUrl = String(rel?.androidApkUrl || legacy?.androidUpdateUrl || '').trim();
+    const serverApkUrl = String(
+      verInfo?.androidApkUrl || params.mobileAppConfig?.androidApkUrl || ''
+    ).trim();
+    const hostedApkVer =
+      normalizeAppVersion(verInfo?.androidApkBundledVersion) ||
+      normalizeAppVersion(params.mobileAppConfig?.androidApkBundledVersion) ||
+      normalizeAppVersion(params.mobileAppConfig?.androidApkVersion);
+
+    const androidState = computeAndroidUpdateState({
+      androidLatestVersion: targetAndroidVersion,
+      androidUpdateUrl: configuredApkUrl,
+      androidUpdateNotes: releaseNotes,
+      forceAndroidUpdate: isMandatory,
+      publicShareOrigin: publicOrigin,
+      serverApkVersion: hostedApkVer,
+      serverApkUrl,
+      serverConfigChecked: params.serverConfigChecked,
+    });
+
+    const targetHigherThanInstalled = Boolean(
+      targetAndroidVersion && compareSemver(targetAndroidVersion, installedVersion) > 0
+    );
+    const hasConfiguredPlayStore = Boolean(playStoreUrl && /^https?:\/\//i.test(playStoreUrl));
+
+    const preferPlayStore =
+      androidChannel === 'play_store' ||
+      (androidChannel === 'play_store_or_apk' &&
+        (installedFromPlayStore ||
+          (playStoreAvailableOnDevice &&
+            hasConfiguredPlayStore &&
+            targetHigherThanInstalled &&
+            !androidState.hasUpdate)));
+
+    if (preferPlayStore) {
+      return {
+        platform: 'android',
+        isNativeShell: true,
+        isIosDevice: false,
+        hasUpdate: targetHigherThanInstalled,
+        installedVersion,
+        latestVersion: targetAndroidVersion || installedVersion,
+        minSupportedVersion,
+        belowMinSupported,
+        isMandatory,
+        canDismissLater,
+        publishedReleaseId:
+          publishedReleaseId ||
+          `rel_${(targetAndroidVersion || installedVersion).replace(/\./g, '_')}`,
+        releaseNotes,
+        destination: 'play_in_app_or_store',
+        androidChannel,
+        playStoreUrl,
+        playStoreAvailableOnDevice,
+        directApkUrl: androidChannel === 'play_store' ? '' : androidState.directApkUrl,
+        updatePageUrl: playStoreUrl,
+        iosAppStoreUrl: '',
+        iosAppStoreAvailable: false,
+        webBuildChanged: false,
+        swUpdateReady: false,
+        staleServerApkMismatch: androidState.staleServerApkMismatch,
+        hostedApkVersion: hostedApkVer,
+      };
+    }
+
+    return {
+      platform: 'android',
+      isNativeShell: true,
+      isIosDevice: false,
+      hasUpdate: androidState.hasUpdate || belowMinSupported,
+      installedVersion,
+      latestVersion:
+        belowMinSupported && targetAndroidVersion
+          ? targetAndroidVersion
+          : androidState.latestVersion,
+      minSupportedVersion,
+      belowMinSupported,
+      isMandatory,
+      canDismissLater,
+      publishedReleaseId:
+        publishedReleaseId || `rel_${androidState.latestVersion.replace(/\./g, '_')}`,
+      releaseNotes: androidState.releaseNotes,
+      destination: 'verified_apk',
+      androidChannel,
+      playStoreUrl,
+      playStoreAvailableOnDevice,
+      directApkUrl: androidState.directApkUrl,
+      updatePageUrl: androidState.updateUrl,
+      iosAppStoreUrl: '',
+      iosAppStoreAvailable: false,
+      webBuildChanged: false,
+      swUpdateReady: false,
+      staleServerApkMismatch: androidState.staleServerApkMismatch,
+      hostedApkVersion: androidState.hostedApkVersion,
+    };
+  }
+
+  // 3. Web / PWA branch (Desktop, Android Web, iOS Safari Web)
+  const targetWebVersion =
+    normalizeAppVersion(rel?.webVersion) ||
+    normalizeAppVersion(rel?.latestVersion) ||
+    normalizeAppVersion(verInfo?.webVersion) ||
+    installedVersion;
+  const swUpdateReady = Boolean(
+    params.swUpdateAvailable ||
+      (typeof window !== 'undefined' && window.__QISMAT_SW_UPDATE_READY__)
+  );
+
+  let alreadyReloadedThisBuild = false;
+  if (typeof window !== 'undefined' && verInfo?.webBuildId) {
+    try {
+      const marker = window.sessionStorage.getItem(RELOADED_BUILD_ID_KEY) || '';
+      alreadyReloadedThisBuild = marker === verInfo.webBuildId;
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  const webBuildChanged = Boolean(
+    verInfo?.webBuildId &&
+      currentBuildId &&
+      verInfo.webBuildId !== currentBuildId &&
+      !alreadyReloadedThisBuild
+  );
+  const newerWebSemver = Boolean(
+    targetWebVersion && compareSemver(targetWebVersion, installedVersion) > 0
+  );
+  const hasUpdate = Boolean(newerWebSemver || swUpdateReady || webBuildChanged);
+
+  const iosAppStoreUrl = String(
+    (params.iosStoreLookup?.found && params.iosStoreLookup.trackViewUrl) ||
+      rel?.iosAppStoreUrl ||
+      verInfo?.iosAppStoreUrl ||
+      ''
+  ).trim();
+
+  return {
+    platform: 'web',
+    isNativeShell,
+    isIosDevice,
+    hasUpdate,
+    installedVersion,
+    latestVersion: targetWebVersion || installedVersion,
+    minSupportedVersion,
+    belowMinSupported,
+    isMandatory,
+    canDismissLater,
+    publishedReleaseId:
+      publishedReleaseId || `rel_${(targetWebVersion || installedVersion).replace(/\./g, '_')}`,
+    releaseNotes,
+    destination: 'web_sw_refresh',
+    androidChannel,
+    playStoreUrl: isIosDevice ? '' : playStoreUrl,
+    playStoreAvailableOnDevice: false,
+    directApkUrl: '', // Web updates via safe SW/cache reload; /download page handles APK download only on non-iOS
+    updatePageUrl: resolveSafeUpdateUrl('/', publicOrigin, '/'),
+    iosAppStoreUrl,
+    iosAppStoreAvailable: Boolean(iosAppStoreUrl),
+    webBuildChanged,
+    swUpdateReady,
+    staleServerApkMismatch: false,
+    hostedApkVersion: '',
+  };
+}
+
+export interface PendingUpdateVerification {
+  targetVersion: string;
+  previousVersion: string;
+  platform: AppPlatform;
+  publishedReleaseId: string;
+  targetBuildId?: string;
+  startedAtMs: number;
+}
+
+export function markPendingUpdateVerification(params: {
+  targetVersion: string;
+  previousVersion: string;
+  platform: AppPlatform;
+  publishedReleaseId: string;
+  targetBuildId?: string;
+}): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: PendingUpdateVerification = {
+      targetVersion: normalizeAppVersion(params.targetVersion) || params.targetVersion,
+      previousVersion: normalizeAppVersion(params.previousVersion) || params.previousVersion,
+      platform: params.platform,
+      publishedReleaseId: params.publishedReleaseId,
+      targetBuildId: params.targetBuildId,
+      startedAtMs: Date.now(),
+    };
+    window.localStorage.setItem(PENDING_UPDATE_VERIFY_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function evaluateAndVerifyPostUpdate(params: {
+  runningVersion: string;
+  platform: AppPlatform;
+  currentBuildId?: string;
+}): {
+  justVerified: boolean;
+  verifiedVersion: string;
+  previousVersion: string;
+  publishedReleaseId: string;
+  pendingMismatchMessage?: string;
+} {
+  if (typeof window === 'undefined') {
+    return {
+      justVerified: false,
+      verifiedVersion: params.runningVersion,
+      previousVersion: '',
+      publishedReleaseId: '',
+    };
+  }
+  try {
+    const raw = window.localStorage.getItem(PENDING_UPDATE_VERIFY_KEY);
+    if (!raw) {
+      return {
+        justVerified: false,
+        verifiedVersion: params.runningVersion,
+        previousVersion: '',
+        publishedReleaseId: '',
+      };
+    }
+    const pending = JSON.parse(raw) as PendingUpdateVerification;
+    if (!pending || pending.platform !== params.platform) {
+      return {
+        justVerified: false,
+        verifiedVersion: params.runningVersion,
+        previousVersion: '',
+        publishedReleaseId: '',
+      };
+    }
+    // Expire pending markers older than 24 hours
+    if (Date.now() - Number(pending.startedAtMs || 0) > 24 * 60 * 60 * 1000) {
+      window.localStorage.removeItem(PENDING_UPDATE_VERIFY_KEY);
+      return {
+        justVerified: false,
+        verifiedVersion: params.runningVersion,
+        previousVersion: '',
+        publishedReleaseId: '',
+      };
+    }
+
+    const versionReached =
+      compareSemver(params.runningVersion, pending.targetVersion) >= 0 &&
+      (compareSemver(params.runningVersion, pending.previousVersion) > 0 ||
+        Boolean(pending.targetBuildId && params.currentBuildId === pending.targetBuildId));
+
+    if (versionReached) {
+      const confirmationTag = `${params.platform}:${params.runningVersion}:${pending.publishedReleaseId}`;
+      const alreadyShown =
+        window.localStorage.getItem(VERIFIED_CONFIRMATION_SHOWN_KEY) === confirmationTag;
+      window.localStorage.removeItem(PENDING_UPDATE_VERIFY_KEY);
+      window.sessionStorage.removeItem('qismatdraw_dismissed_update_version');
+      try {
+        window.localStorage.setItem(VERIFIED_CONFIRMATION_SHOWN_KEY, confirmationTag);
+      } catch {
+        // Ignore write issues
+      }
+      return {
+        justVerified: !alreadyShown,
+        verifiedVersion: params.runningVersion,
+        previousVersion: pending.previousVersion,
+        publishedReleaseId: pending.publishedReleaseId,
+      };
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return {
+    justVerified: false,
+    verifiedVersion: params.runningVersion,
+    previousVersion: '',
+    publishedReleaseId: '',
+  };
+}
+
+/**
+ * Safely updates the Service Worker, clears stale Workbox/runtime caches, marks
+ * pending verification, and performs a single clean cache-busted reload on Web.
+ */
+export async function applyWebAppUpdateSafely(params: {
+  targetVersion: string;
+  targetBuildId?: string;
+  publishedReleaseId: string;
+}): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const currentVersion = getInstalledMobileAppVersion();
+  markPendingUpdateVerification({
+    targetVersion: params.targetVersion || currentVersion,
+    previousVersion: currentVersion,
+    platform: 'web',
+    publishedReleaseId: params.publishedReleaseId || `rel_${currentVersion.replace(/\./g, '_')}`,
+    targetBuildId: params.targetBuildId,
+  });
+
+  if (params.targetBuildId) {
+    try {
+      window.sessionStorage.setItem(RELOADED_BUILD_ID_KEY, params.targetBuildId);
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  try {
+    window.localStorage.removeItem('qismatdraw_cached_appearance_v1');
+    window.sessionStorage.removeItem('qismatdraw_dismissed_update_version');
+  } catch {
+    // Ignore storage error
+  }
+
+  // Clear outdated CacheStorage entries before activating updated SW/page
+  try {
+    if ('caches' in window && typeof window.caches?.keys === 'function') {
+      const keys = await window.caches.keys();
+      await Promise.all(keys.map((k) => window.caches.delete(k)));
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  // Trigger SW skipWaiting & update
+  try {
+    if (typeof window.__QISMAT_UPDATE_SW__ === 'function') {
+      await Promise.race([
+        window.__QISMAT_UPDATE_SW__(false),
+        new Promise((res) => window.setTimeout(res, 2500)),
+      ]);
+    }
+    const reg =
+      window.__QISMAT_SW_REGISTRATION__ ||
+      ('serviceWorker' in navigator
+        ? await navigator.serviceWorker.getRegistration().catch(() => null)
+        : null);
+    if (reg) {
+      await reg.update().catch(() => undefined);
+      if (reg.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        await new Promise((res) => window.setTimeout(res, 400));
+      }
+    }
+  } catch {
+    // Proceed to hard reload
+  }
+
+  try {
+    const u = new URL(window.location.href);
+    u.searchParams.set('_app_v', params.targetBuildId || params.targetVersion || String(Date.now()));
+    window.location.replace(u.toString());
+  } catch {
+    window.location.reload();
+  }
+}
+

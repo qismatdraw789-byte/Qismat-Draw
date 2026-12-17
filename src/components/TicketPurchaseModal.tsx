@@ -43,14 +43,19 @@ import {
 import {
   createSafepaySession,
   fetchSafepayConfig,
-  isTrustedSafepayCheckoutUrl,
   linkSafepayPaymentIds,
   redirectToSafepayCheckout,
   releaseInventoryHold,
   requestOversoldRefundOrCancel,
   verifySafepayPayment,
 } from '../lib/safepayClient';
+import {
+  createMultiGatewayCheckoutSession,
+  fetchPublicPaymentGateways,
+  isTrustedGatewayCheckoutUrl,
+} from '../lib/paymentGatewayClient';
 import type {
+  GatewayPublicStatus,
   Payment,
   PaymentMethod,
   PaymentSettings,
@@ -108,6 +113,8 @@ const METHODS: Array<{ id: CheckoutUiMethod; label: string; subtitle: string }> 
   { id: 'jazzcash', label: 'JazzCash', subtitle: 'Mobile Wallet' },
   { id: 'easypaisa', label: 'Easypaisa', subtitle: 'Mobile Wallet' },
   { id: 'raast', label: 'Raast', subtitle: 'Instant SBP Pay' },
+  { id: 'cashmaal', label: 'CashMaal', subtitle: 'CashMaal PKR Gateway' },
+  { id: 'volzix', label: 'Volzix', subtitle: 'Volzix Digital Gateway' },
   { id: 'wallet', label: 'Wallet Balance', subtitle: 'QismatDraw PKR' },
   { id: 'bank_transfer', label: 'Bank Transfer', subtitle: 'Pakistani Bank IBFT' },
 ];
@@ -125,7 +132,12 @@ function toFirestorePaymentMethod(m: CheckoutUiMethod): PaymentMethod {
   return m === 'google_pay' ? 'card' : m;
 }
 
-function getSafepayMethodLabel(m?: SafepayPaymentMethodId): string {
+function getSafepayMethodLabel(
+  m?: SafepayPaymentMethodId,
+  gateway?: 'safepay' | 'cashmaal' | 'volzix'
+): string {
+  if (gateway === 'cashmaal') return 'CashMaal Checkout';
+  if (gateway === 'volzix') return 'Volzix Checkout';
   switch (m) {
     case 'google_pay':
       return 'Google Pay';
@@ -194,7 +206,6 @@ export function TicketPurchaseModal({
   const normalizedInitialMethod: CheckoutUiMethod = (() => {
     if (initialMethod === 'safepay') return 'card';
     if (initialMethod) return initialMethod;
-    if (isAdmin) return 'card';
     const firstEnabled = METHODS.find((m) => {
       switch (m.id) {
         case 'wallet':
@@ -210,6 +221,10 @@ export function TicketPurchaseModal({
           return paymentSettings.showEasypaisa !== false;
         case 'raast':
           return paymentSettings.showRaast !== false;
+        case 'cashmaal':
+          return false;
+        case 'volzix':
+          return false;
         case 'bank_transfer':
           return paymentSettings.showBankTransfer !== false;
       }
@@ -242,6 +257,9 @@ export function TicketPurchaseModal({
   const [error, setError] = useState('');
   const [safepayConfig, setSafepayConfig] = useState<SafepayConfigStatus | null>(null);
   const [safepayConfigUnreachable, setSafepayConfigUnreachable] = useState(false);
+  const [publicGateways, setPublicGateways] = useState<GatewayPublicStatus[]>([]);
+  const [manageOptionsOpen, setManageOptionsOpen] = useState(false);
+  const [togglingOptionKey, setTogglingOptionKey] = useState<string | null>(null);
   const [nativeWalletCheckoutOpenedUrl, setNativeWalletCheckoutOpenedUrl] = useState('');
   const autoStartedRef = useRef(false);
   const submitCheckoutRef = useRef<((methodOverride?: CheckoutUiMethod) => Promise<void>) | null>(null);
@@ -326,9 +344,6 @@ export function TicketPurchaseModal({
     drawScheduledAt: string;
   } | null>(null);
 
-  const [manageOptionsOpen, setManageOptionsOpen] = useState(false);
-  const [togglingOptionKey, setTogglingOptionKey] = useState<string>('');
-
   const isSafepayMethodEnabledOnMerchant = (id: CheckoutUiMethod): boolean => {
     const spId = mapToSafepayMethodId(id);
     if (!spId) return false;
@@ -338,10 +353,16 @@ export function TicketPurchaseModal({
     return Boolean(safepayConfig.paymentMethods[spId]?.enabled);
   };
 
+  const safepayPublicStatus = publicGateways.find((g) => g.id === 'safepay');
   const safepayGatewayActive =
     !safepayConfigUnreachable &&
-    paymentSettings.showSafepay !== false &&
+    (safepayPublicStatus ? safepayPublicStatus.enabled : paymentSettings.showSafepay !== false) &&
     (safepayConfig === null || safepayConfig.configured);
+
+  const isMultiGatewayReady = (gwId: 'cashmaal' | 'volzix'): boolean => {
+    const gw = publicGateways.find((g) => g.id === gwId);
+    return Boolean(gw?.checkoutReady);
+  };
 
   const isAdminOptionEnabled = (id: CheckoutUiMethod): boolean => {
     switch (id) {
@@ -351,13 +372,17 @@ export function TicketPurchaseModal({
       case 'card':
         return paymentSettings.showCard !== false;
       case 'google_pay':
-        return paymentSettings.showGooglePay !== false;
+        return paymentSettings.showGooglePay !== false && paymentSettings.showSafepay !== false;
       case 'jazzcash':
         return paymentSettings.showJazzcash !== false;
       case 'easypaisa':
         return paymentSettings.showEasypaisa !== false;
       case 'raast':
         return paymentSettings.showRaast !== false;
+      case 'cashmaal':
+        return paymentSettings.showCashmaal === true;
+      case 'volzix':
+        return paymentSettings.showVolzix === true;
       case 'bank_transfer':
         return paymentSettings.showBankTransfer !== false;
     }
@@ -365,50 +390,69 @@ export function TicketPurchaseModal({
 
   const isMethodVisible = (id: CheckoutUiMethod): boolean => {
     if (isAdmin) return true;
-    if (!isAdminOptionEnabled(id)) return false;
     switch (id) {
       case 'wallet':
-        return true;
+        return paymentSettings.showWallet !== false;
       case 'safepay':
       case 'card':
-        return safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('card') : true;
+        return (
+          paymentSettings.showCard !== false &&
+          (safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('card') : true)
+        );
       case 'google_pay':
         return (
-          (safepayGatewayActive && isSafepayMethodEnabledOnMerchant('google_pay')) ||
-          (isRunningInsideNativeWrapper() &&
-            safepayConfigUnreachable &&
-            paymentSettings.showSafepay !== false)
+          paymentSettings.showGooglePay !== false &&
+          ((safepayGatewayActive && isSafepayMethodEnabledOnMerchant('google_pay')) ||
+            (isRunningInsideNativeWrapper() &&
+              safepayConfigUnreachable &&
+              paymentSettings.showSafepay !== false))
         );
       case 'jazzcash':
-        return safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('jazzcash') : true;
+        return (
+          paymentSettings.showJazzcash !== false &&
+          (safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('jazzcash') : true)
+        );
       case 'easypaisa':
-        return safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('easypaisa') : true;
+        return (
+          paymentSettings.showEasypaisa !== false &&
+          (safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('easypaisa') : true)
+        );
       case 'raast':
-        return safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('raast') : true;
+        return (
+          paymentSettings.showRaast !== false &&
+          (safepayGatewayActive ? isSafepayMethodEnabledOnMerchant('raast') : true)
+        );
+      case 'cashmaal':
+        return paymentSettings.showCashmaal === true && isMultiGatewayReady('cashmaal');
+      case 'volzix':
+        return paymentSettings.showVolzix === true && isMultiGatewayReady('volzix');
       case 'bank_transfer':
-        return true;
+        return paymentSettings.showBankTransfer !== false;
     }
   };
 
   const handleAdminToggleCheckoutOption = async (
     key:
+      | 'showSafepay'
+      | 'showCashmaal'
+      | 'showVolzix'
+      | 'showWallet'
       | 'showCard'
       | 'showGooglePay'
       | 'showJazzcash'
       | 'showEasypaisa'
       | 'showRaast'
-      | 'showWallet'
-      | 'showBankTransfer'
+      | 'showBankTransfer',
+    nextEnabled: boolean
   ) => {
-    if (!isAdmin || !user) return;
+    if (!user || !isAdmin) return;
     setTogglingOptionKey(key);
     setError('');
     try {
-      const nextValue = paymentSettings[key] === false;
       await savePaymentSettings(
         {
           ...paymentSettings,
-          [key]: nextValue,
+          [key]: nextEnabled,
         },
         user.uid,
         user.email
@@ -416,17 +460,19 @@ export function TicketPurchaseModal({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update payment option.');
     } finally {
-      setTogglingOptionKey('');
+      setTogglingOptionKey(null);
     }
   };
 
   const visibleMethods = METHODS.filter((m) => isMethodVisible(m.id));
-  const unavailableSafepayMethods = safepayConfig?.configured && safepayConfig.paymentMethods
-    ? (['card', 'google_pay', 'jazzcash', 'easypaisa', 'raast'] as SafepayPaymentMethodId[])
-        .filter((id) => isAdminOptionEnabled(id))
-        .map((id) => safepayConfig.paymentMethods![id])
-        .filter((cap) => cap && !cap.enabled)
-    : [];
+
+  const unavailableSafepayMethods =
+    isAdmin && safepayConfig?.configured && safepayConfig?.paymentMethods
+      ? METHODS.filter((m) => {
+          const spId = mapToSafepayMethodId(m.id);
+          return spId !== null && safepayConfig.paymentMethods?.[spId]?.enabled === false;
+        })
+      : [];
 
   const isOpen = Boolean(prize || (cartItems && cartItems.length > 0));
   const wasOpenRef = useRef(false);
@@ -524,6 +570,13 @@ export function TicketPurchaseModal({
           setSafepayConfigUnreachable(true);
         }
       });
+    void fetchPublicPaymentGateways()
+      .then((gateways) => {
+        if (active) {
+          setPublicGateways(gateways);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -1344,8 +1397,11 @@ export function TicketPurchaseModal({
     method,
     safepayConfig,
     safepayConfigUnreachable,
+    publicGateways,
     paymentSettings.showWallet,
     paymentSettings.showSafepay,
+    paymentSettings.showCashmaal,
+    paymentSettings.showVolzix,
     paymentSettings.showCard,
     paymentSettings.showGooglePay,
     paymentSettings.showEasypaisa,
@@ -1644,16 +1700,19 @@ export function TicketPurchaseModal({
       return;
     }
 
+    const isExternalMultiGateway = activeMethod === 'cashmaal' || activeMethod === 'volzix';
+
     // Always attempt live Safepay session creation first when Safepay is enabled (even if the initial
     // background config probe timed out), so JazzCash/Easypaisa tests reach the Safepay server & history.
     const useAutoOnlineCheckout =
-      paymentSettings.showSafepay !== false &&
-      spMethodId !== null &&
-      !manualFallback &&
-      !safepayDefinitivelyDisabled &&
-      (!safepayConfigUnreachable ||
-        activeMethod === 'jazzcash' ||
-        activeMethod === 'easypaisa');
+      isExternalMultiGateway ||
+      (paymentSettings.showSafepay !== false &&
+        spMethodId !== null &&
+        !manualFallback &&
+        !safepayDefinitivelyDisabled &&
+        (!safepayConfigUnreachable ||
+          activeMethod === 'jazzcash' ||
+          activeMethod === 'easypaisa'));
 
     const firestoreMethod = toFirestorePaymentMethod(activeMethod);
 
@@ -1667,6 +1726,87 @@ export function TicketPurchaseModal({
     submittingLockRef.current = true;
     setSubmitting(true);
     try {
+      if (isExternalMultiGateway) {
+        const gatewayId = activeMethod as 'cashmaal' | 'volzix';
+        const gatewayLabel = gatewayId === 'cashmaal' ? 'CashMaal' : 'Volzix';
+        const checkoutItemsSnapshot = activeItems.map((i) => ({
+          prize: i.prize,
+          quantity: i.quantity,
+        }));
+        const idempotencyKey = `tkt_${user.uid.slice(0, 10)}_${gatewayId}_${checkoutItemsSnapshot.map((i) => `${i.prize.id}:${i.quantity}`).join('_')}_n${checkoutAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
+        const order = await createMultiGatewayCheckoutSession(gatewayId, {
+          amountPkr: totalPkr,
+          purpose: 'ticket',
+          idempotencyKey,
+          items: checkoutItemsSnapshot.map((i) => ({
+            prizeId: i.prize.id,
+            quantity: i.quantity,
+            totalTickets: i.prize.totalTickets,
+            soldTickets: i.prize.soldTickets,
+          })),
+          userId: user.uid,
+          userName: user.displayName,
+          userEmail: user.email,
+          userPhone: user.phone,
+          prizeId: checkoutItemsSnapshot.length === 1 ? checkoutItemsSnapshot[0].prize.id : 'cart_bundle',
+          prizeTitle:
+            checkoutItemsSnapshot.length === 1
+              ? checkoutItemsSnapshot[0].prize.title
+              : `Cart Bundle (${checkoutItemsSnapshot.length} campaigns)`,
+          ticketCount: totalTickets,
+        });
+
+        openedFullScreenRef.current = false;
+        setCheckoutIframeLoaded(false);
+        setCheckoutIframeSettling(false);
+        setPaymentConfirmedOnServer(false);
+        setCheckoutProcessing3ds(false);
+        pendingReservationRef.current = null;
+        activeCheckoutMetaRef.current = {
+          tracker: order.tracker,
+          items: checkoutItemsSnapshot,
+          method: firestoreMethod,
+          uiMethod: activeMethod,
+          methodDisplayName: gatewayLabel,
+          receiptNote,
+        };
+
+        const pendingPayload = JSON.stringify({
+          orderId: order.orderId,
+          tracker: order.tracker,
+          paymentIds: [],
+          method: firestoreMethod,
+          uiMethod: activeMethod,
+          methodDisplayName: gatewayLabel,
+          receiptNote,
+          items: checkoutItemsSnapshot.map((i) => ({
+            prizeId: i.prize.id,
+            quantity: i.quantity,
+          })),
+          createdAt: Date.now(),
+        });
+        try {
+          window.sessionStorage.setItem('qismat_pending_checkout', pendingPayload);
+          window.localStorage.setItem('qismat_pending_checkout', pendingPayload);
+        } catch {
+          // Ignore storage restrictions
+        }
+
+        const initialSession = {
+          order,
+          paymentIds: [] as string[],
+          ticketNumbers: [] as string[],
+          isTest: false,
+          autoRedirected: true,
+        };
+        activeSessionRef.current = initialSession;
+        setInlineMethodStep(null);
+        setSafepayRedirectSession(initialSession);
+        setOpeningMethodId(null);
+        setSubmitting(false);
+        return;
+      }
+
       if (useAutoOnlineCheckout && spMethodId) {
         const selectedOptionMeta = METHODS.find((m) => m.id === activeMethod);
         const methodDisplayName = selectedOptionMeta?.label || getSafepayMethodLabel(spMethodId);
@@ -1888,7 +2028,10 @@ export function TicketPurchaseModal({
   };
 
   const headerTitle = safepayRedirectSession
-    ? getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod)
+    ? getSafepayMethodLabel(
+        safepayRedirectSession.order.paymentMethod,
+        safepayRedirectSession.order.gateway
+      )
     : inlineMethodStep
       ? activeInlineMeta
         ? getLocalizedMethodLabel(activeInlineMeta.id, activeInlineMeta.label)
@@ -1910,6 +2053,8 @@ export function TicketPurchaseModal({
 
   const isDirectMobileWalletSession = Boolean(
     safepayRedirectSession &&
+      safepayRedirectSession.order.gateway !== 'cashmaal' &&
+      safepayRedirectSession.order.gateway !== 'volzix' &&
       (safepayRedirectSession.order.checkoutFlow === 'direct_wallet' ||
         safepayRedirectSession.order.paymentMethod === 'easypaisa' ||
         safepayRedirectSession.order.paymentMethod === 'jazzcash')
@@ -1917,6 +2062,9 @@ export function TicketPurchaseModal({
 
   const canMethodAutoLaunchOnline = (targetMethod: CheckoutUiMethod): boolean => {
     if (manualFallback) return false;
+    if (targetMethod === 'cashmaal' || targetMethod === 'volzix') {
+      return isMultiGatewayReady(targetMethod);
+    }
     const spId = mapToSafepayMethodId(targetMethod);
     if (!spId) return false;
     const gatewayReady =
@@ -2119,7 +2267,7 @@ export function TicketPurchaseModal({
               </span>
               <div className="flex items-center gap-2.5 shrink-0">
                 {!isDirectMobileWalletSession &&
-                  isTrustedSafepayCheckoutUrl(safepayRedirectSession.order.checkoutUrl) && (
+                  isTrustedGatewayCheckoutUrl(safepayRedirectSession.order.checkoutUrl) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2291,15 +2439,15 @@ export function TicketPurchaseModal({
                     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white gap-2.5">
                       <RefreshCw className="w-5 h-5 text-[#312ECB] animate-spin" />
                       <span className="text-xs font-semibold text-zinc-600">
-                        Loading {getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod)}...
+                        Loading {getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod, safepayRedirectSession.order.gateway)}...
                       </span>
                     </div>
                   )}
                   {!checkoutIframeSettling &&
-                    (isTrustedSafepayCheckoutUrl(safepayRedirectSession.order.checkoutUrl) ? (
+                    (isTrustedGatewayCheckoutUrl(safepayRedirectSession.order.checkoutUrl) ? (
                       <iframe
                         src={safepayRedirectSession.order.checkoutUrl}
-                        title={`QismatDraw ${getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod)} Checkout`}
+                        title={`QismatDraw ${getSafepayMethodLabel(safepayRedirectSession.order.paymentMethod, safepayRedirectSession.order.gateway)} Checkout`}
                         allow="payment *; clipboard-write"
                         referrerPolicy="strict-origin-when-cross-origin"
                         onLoad={handleCheckoutIframeLoad}
@@ -2639,14 +2787,14 @@ export function TicketPurchaseModal({
                         <button
                           type="button"
                           onClick={() => setManageOptionsOpen((prev) => !prev)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
                             manageOptionsOpen
                               ? 'bg-[#312ECB] text-white border-[#312ECB]'
-                              : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                              : 'bg-indigo-50 text-[#312ECB] border-indigo-200 hover:bg-indigo-100'
                           }`}
                         >
                           <SlidersHorizontal className="w-3 h-3" />
-                          <span>{manageOptionsOpen ? 'Done' : 'Enable / Disable'}</span>
+                          <span>{manageOptionsOpen ? 'Done' : 'Payment Options'}</span>
                         </button>
                       )}
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
@@ -2657,50 +2805,54 @@ export function TicketPurchaseModal({
                   </div>
 
                   {isAdmin && manageOptionsOpen && (
-                    <div className="p-2.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
-                      <div className="text-[11px] font-bold text-zinc-700">
-                        Select payment options shown to users (Admin always sees all options):
+                    <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
+                      <div className="text-[11px] font-bold text-zinc-800">
+                        Admin Payment Options (Show / Hide for Customers)
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                         {(
                           [
-                            { key: 'showCard', label: 'Card Payment' },
-                            { key: 'showGooglePay', label: 'Google Pay' },
-                            { key: 'showJazzcash', label: 'JazzCash' },
-                            { key: 'showEasypaisa', label: 'Easypaisa' },
-                            { key: 'showRaast', label: 'Raast' },
-                            { key: 'showWallet', label: 'Wallet Balance' },
-                            { key: 'showBankTransfer', label: 'Bank Transfer' },
-                          ] as const
-                        ).map((opt) => {
-                          const enabled = paymentSettings[opt.key] !== false;
-                          const busy = togglingOptionKey === opt.key;
-                          return (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleAdminToggleCheckoutOption(opt.key)}
-                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
-                                enabled
-                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                                  : 'bg-white border-zinc-200 text-zinc-500 hover:bg-zinc-100'
+                            { key: 'showSafepay' as const, label: 'SafePay Gateway', active: paymentSettings.showSafepay !== false },
+                            { key: 'showCashmaal' as const, label: 'CashMaal Gateway', active: paymentSettings.showCashmaal === true },
+                            { key: 'showVolzix' as const, label: 'Volzix Gateway', active: paymentSettings.showVolzix === true },
+                            { key: 'showCard' as const, label: 'Card Payment', active: paymentSettings.showCard !== false },
+                            { key: 'showGooglePay' as const, label: 'Google Pay', active: paymentSettings.showGooglePay !== false },
+                            { key: 'showJazzcash' as const, label: 'JazzCash', active: paymentSettings.showJazzcash !== false },
+                            { key: 'showEasypaisa' as const, label: 'Easypaisa', active: paymentSettings.showEasypaisa !== false },
+                            { key: 'showRaast' as const, label: 'Raast', active: paymentSettings.showRaast !== false },
+                            { key: 'showWallet' as const, label: 'Wallet Balance', active: paymentSettings.showWallet !== false },
+                            { key: 'showBankTransfer' as const, label: 'Bank IBFT', active: paymentSettings.showBankTransfer !== false },
+                          ]
+                        ).map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            disabled={togglingOptionKey === opt.key}
+                            onClick={() => void handleAdminToggleCheckoutOption(opt.key, !opt.active)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer ${
+                              opt.active
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                : 'bg-white border-zinc-300 text-zinc-600'
+                            }`}
+                          >
+                            <span className="truncate">{opt.label}</span>
+                            <span
+                              className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
+                                opt.active ? 'bg-emerald-600 text-white' : 'bg-zinc-300 text-zinc-700'
                               }`}
                             >
-                              <span className="truncate">{opt.label}</span>
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                  enabled
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'bg-zinc-200 text-zinc-600'
-                                }`}
-                              >
-                                {busy ? '...' : enabled ? 'On' : 'Off'}
-                              </span>
-                            </button>
-                          );
-                        })}
+                              {togglingOptionKey === opt.key ? '...' : opt.active ? 'ON' : 'OFF'}
+                            </span>
+                          </button>
+                        ))}
                       </div>
+                    </div>
+                  )}
+
+                  {isAdmin && unavailableSafepayMethods.length > 0 && (
+                    <div className="px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                      Safepay Sandbox merchant status currently disables:{' '}
+                      <strong>{unavailableSafepayMethods.map((u) => u.label).join(', ')}</strong> for online checkout.
                     </div>
                   )}
 
@@ -2713,7 +2865,7 @@ export function TicketPurchaseModal({
                       {visibleMethods.map((m) => {
                         const selected = method === m.id;
                         const isOpeningThis = submitting && openingMethodId === m.id;
-                        const hiddenFromUsers = isAdmin && !isAdminOptionEnabled(m.id);
+                        const disabledForCustomers = isAdmin && !isAdminOptionEnabled(m.id);
                         const badgeClass =
                           m.id === 'wallet'
                             ? 'bg-emerald-600 text-white'
@@ -2727,7 +2879,11 @@ export function TicketPurchaseModal({
                                     ? 'bg-[#D71920] text-white'
                                     : m.id === 'raast'
                                       ? 'bg-[#0F766E] text-white'
-                                      : 'bg-zinc-900 text-white';
+                                      : m.id === 'cashmaal'
+                                        ? 'bg-[#0369A1] text-white'
+                                        : m.id === 'volzix'
+                                          ? 'bg-[#6D28D9] text-white'
+                                          : 'bg-zinc-900 text-white';
                         const badgeText =
                           m.id === 'wallet'
                             ? 'Wallet'
@@ -2741,7 +2897,11 @@ export function TicketPurchaseModal({
                                     ? 'JC'
                                     : m.id === 'raast'
                                       ? 'Raast'
-                                      : 'IBFT';
+                                      : m.id === 'cashmaal'
+                                        ? 'CM'
+                                        : m.id === 'volzix'
+                                          ? 'VZ'
+                                          : 'IBFT';
 
                         return (
                           <button
@@ -2752,8 +2912,8 @@ export function TicketPurchaseModal({
                             className={`p-2.5 text-left rounded-xl transition-all cursor-pointer flex flex-col gap-1.5 touch-manipulation disabled:opacity-65 ${
                               selected
                                 ? 'border-2 border-[#312ECB] bg-indigo-50/60'
-                                : hiddenFromUsers
-                                  ? 'border border-dashed border-zinc-300 bg-zinc-50/80 hover:border-zinc-400'
+                                : disabledForCustomers
+                                  ? 'border border-dashed border-amber-300 bg-amber-50/35 hover:border-amber-400'
                                   : 'border border-zinc-200 bg-white hover:border-zinc-300'
                             }`}
                           >
@@ -2764,8 +2924,8 @@ export function TicketPurchaseModal({
                                 {badgeText}
                               </span>
                               <div className="flex items-center gap-1 min-w-0">
-                                {hiddenFromUsers && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-[9px] font-bold text-amber-800 whitespace-nowrap">
+                                {disabledForCustomers && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold uppercase whitespace-nowrap">
                                     Off for Users
                                   </span>
                                 )}
@@ -2793,12 +2953,6 @@ export function TicketPurchaseModal({
                           </button>
                         );
                       })}
-                    </div>
-                  )}
-
-                  {isAdmin && unavailableSafepayMethods.length > 0 && (
-                    <div className="text-[10px] text-zinc-500">
-                      Unavailable on merchant account: {unavailableSafepayMethods.map((m) => m.label).join(', ')}
                     </div>
                   )}
                 </div>
@@ -2983,6 +3137,26 @@ export function TicketPurchaseModal({
                       </button>
                     </div>
                   ) : null
+                ) : method === 'cashmaal' || method === 'volzix' ? (
+                  isMultiGatewayReady(method) ? (
+                    <div className="p-3.5 bg-white border border-zinc-200 rounded-xl text-[11px] text-zinc-700 space-y-1.5">
+                      <div className="font-bold text-zinc-900">
+                        {method === 'cashmaal' ? 'CashMaal' : 'Volzix'} Online PKR Gateway
+                      </div>
+                      <div>
+                        Complete your payment via {method === 'cashmaal' ? 'CashMaal' : 'Volzix'}. Tickets are verified and issued automatically after confirmation.
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed space-y-1.5">
+                      <div className="font-bold">
+                        {method === 'cashmaal' ? 'CashMaal' : 'Volzix'} Gateway Requires AI Studio Secrets
+                      </div>
+                      <div>
+                        Set {method === 'cashmaal' ? 'CASHMAAL_WEB_ID / CASHMAAL_ENABLED' : 'VOLZIX_API_KEY / VOLZIX_ENABLED'} in AI Studio Secrets and toggle {method === 'cashmaal' ? 'CashMaal' : 'Volzix'} ON under Admin Panel → Payment Options.
+                      </div>
+                    </div>
+                  )
                 ) : method === 'safepay' ? (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed">
                     Online checkout is temporarily unavailable. Please choose Wallet Balance or try again shortly.
@@ -3475,7 +3649,8 @@ export function TicketPurchaseModal({
                   totalTickets < 1 ||
                   visibleMethods.length === 0 ||
                   (method === 'wallet' && !walletHasEnough) ||
-                  (method === 'safepay' && (safepayConfigUnreachable || (safepayConfig !== null && !safepayConfig.configured)))
+                  (method === 'safepay' && (safepayConfigUnreachable || (safepayConfig !== null && !safepayConfig.configured))) ||
+                  ((method === 'cashmaal' || method === 'volzix') && !isMultiGatewayReady(method))
                 }
                 className="min-h-[46px] px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.98] disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold rounded-full transition-all cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 shadow-md shadow-[#312ECB]/20 touch-manipulation"
               >

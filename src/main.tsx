@@ -31,14 +31,39 @@ try {
     const isNativeWrapper = isRunningInsideNativeWrapper();
     // Native Capacitor shells bundle all assets locally and must never register a Workbox SW
     if (import.meta.env.PROD && !isAiStudioPreviewHost && !isNativeWrapper) {
-      registerSW({
+      const win = window as unknown as {
+        __QISMAT_SW_REGISTRATION__?: ServiceWorkerRegistration | null;
+        __QISMAT_SW_UPDATE_READY__?: boolean;
+      };
+      const updateSW = registerSW({
         immediate: true,
+        onNeedRefresh() {
+          win.__QISMAT_SW_UPDATE_READY__ = true;
+          window.dispatchEvent(new CustomEvent('qismat:sw-update-available'));
+        },
         onRegisteredSW(_swUrl, registration) {
           if (registration) {
+            win.__QISMAT_SW_REGISTRATION__ = registration;
+            if (registration.waiting) {
+              win.__QISMAT_SW_UPDATE_READY__ = true;
+              window.dispatchEvent(new CustomEvent('qismat:sw-update-available'));
+            }
+            registration.addEventListener('updatefound', () => {
+              const newWorker = registration.installing;
+              if (!newWorker) return;
+              newWorker.addEventListener('statechange', () => {
+                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                  win.__QISMAT_SW_UPDATE_READY__ = true;
+                  window.dispatchEvent(new CustomEvent('qismat:sw-update-available'));
+                }
+              });
+            });
             void registration.update().catch(() => {});
           }
         },
       });
+      (window as unknown as { __QISMAT_UPDATE_SW__?: (reloadPage?: boolean) => Promise<void> }).__QISMAT_UPDATE_SW__ =
+        updateSW;
     } else {
       void navigator.serviceWorker
         .getRegistrations()

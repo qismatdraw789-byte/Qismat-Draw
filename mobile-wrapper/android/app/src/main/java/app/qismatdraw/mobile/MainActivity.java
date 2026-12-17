@@ -1,13 +1,20 @@
 package app.qismatdraw.mobile;
 
+import android.Manifest;
 import android.app.DownloadManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.InstallSourceInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -20,6 +27,10 @@ import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import java.io.BufferedInputStream;
@@ -31,12 +42,19 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+
+    private static final int REQ_CODE_POST_NOTIFICATIONS = 7092;
+    private static final String PUSH_CHANNEL_ID = "qismatdraw_alerts";
 
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean updateInProgress = new AtomicBoolean(false);
@@ -115,6 +133,65 @@ public class MainActivity extends BridgeActivity {
                 );
             }
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CODE_POST_NOTIFICATIONS) {
+            boolean granted = grantResults != null
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            emitNativePushPermissionResult(granted ? "granted" : "denied");
+        }
+    }
+
+    private void ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            NotificationChannel existing = nm.getNotificationChannel(PUSH_CHANNEL_ID);
+            if (existing == null) {
+                NotificationChannel channel = new NotificationChannel(
+                    PUSH_CHANNEL_ID,
+                    "QismatDraw Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                );
+                channel.setDescription("Live draw reminders, ticket confirmations, winner announcements, and app updates");
+                channel.enableLights(true);
+                channel.enableVibration(true);
+                nm.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private String resolveNativeNotificationPermissionState() {
+        boolean notificationsEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            int perm = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS);
+            if (perm == PackageManager.PERMISSION_GRANTED && notificationsEnabled) {
+                return "granted";
+            }
+            if (!notificationsEnabled && perm == PackageManager.PERMISSION_GRANTED) {
+                return "denied";
+            }
+            SharedPreferences prefs = getSharedPreferences("qismatdraw_push_prefs", Context.MODE_PRIVATE);
+            boolean promptedBefore = prefs.getBoolean("prompted_post_notifications", false);
+            if (promptedBefore && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)) {
+                return "denied";
+            }
+            return "default";
+        }
+        return notificationsEnabled ? "granted" : "denied";
+    }
+
+    private void emitNativePushPermissionResult(String state) {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String safeState = "granted".equals(state) ? "granted" : "denied".equals(state) ? "denied" : "default";
+        final String js = "window.__onQismatNativePushPermissionResult && window.__onQismatNativePushPermissionResult("
+            + JSONObject.quote(safeState) + ");";
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
     @Override
@@ -252,9 +329,93 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private Set<String> extractCertSha256Digests(PackageInfo pkgInfo) {
+        Set<String> digests = new HashSet<>();
+        if (pkgInfo == null) return digests;
+        try {
+            Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && pkgInfo.signingInfo != null) {
+                SigningInfo signingInfo = pkgInfo.signingInfo;
+                sigs = signingInfo.hasMultipleSigners()
+                    ? signingInfo.getApkContentsSigners()
+                    : signingInfo.getSigningCertificateHistory();
+            }
+            if ((sigs == null || sigs.length == 0) && pkgInfo.signatures != null) {
+                sigs = pkgInfo.signatures;
+            }
+            if (sigs != null) {
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                for (Signature sig : sigs) {
+                    if (sig == null) continue;
+                    byte[] hash = md.digest(sig.toByteArray());
+                    StringBuilder sb = new StringBuilder(hash.length * 2);
+                    for (byte b : hash) {
+                        sb.append(String.format(Locale.US, "%02x", b));
+                    }
+                    digests.add(sb.toString());
+                    md.reset();
+                }
+            }
+        } catch (Throwable ignored) {
+            // Leave empty if digest extraction fails
+        }
+        return digests;
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean isVerifiedApkPackage(File apkFile) {
+        if (apkFile == null || !apkFile.exists() || !apkFile.isFile()) return false;
+        try {
+            PackageManager pm = getPackageManager();
+            int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? PackageManager.GET_SIGNING_CERTIFICATES
+                : PackageManager.GET_SIGNATURES;
+
+            PackageInfo installedInfo = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? pm.getPackageInfo(getPackageName(), PackageManager.PackageInfoFlags.of(sigFlags))
+                : pm.getPackageInfo(getPackageName(), sigFlags);
+
+            PackageInfo archiveInfo = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.PackageInfoFlags.of(sigFlags))
+                : pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), sigFlags);
+
+            if (archiveInfo == null || !getPackageName().equals(archiveInfo.packageName)) {
+                return false;
+            }
+
+            Set<String> installedDigests = extractCertSha256Digests(installedInfo);
+            Set<String> archiveDigests = extractCertSha256Digests(archiveInfo);
+            if (installedDigests.isEmpty() || archiveDigests.isEmpty()) {
+                return false;
+            }
+            for (String digest : archiveDigests) {
+                if (installedDigests.contains(digest)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable err) {
+            return false;
+        }
+    }
+
     private void launchApkInstaller(File apkFile) {
         if (apkFile == null || !apkFile.exists()) {
             emitUpdateEvent("error", 0, 0, 0, "Downloaded APK file was not found.");
+            return;
+        }
+        if (!isVerifiedApkPackage(apkFile)) {
+            //noinspection ResultOfMethodCallIgnored
+            apkFile.delete();
+            pendingInstallApk = null;
+            emitUpdateEvent(
+                "error",
+                0,
+                0,
+                0,
+                "APK signature verification failed. Unverified package blocked for your security."
+            );
             return;
         }
         try {
@@ -318,9 +479,261 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getNotificationPermissionState() {
+            return resolveNativeNotificationPermissionState();
+        }
+
+        @JavascriptInterface
+        public String requestNotificationPermission() {
+            String current = resolveNativeNotificationPermissionState();
+            if ("granted".equals(current)) {
+                emitNativePushPermissionResult("granted");
+                return "granted";
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                SharedPreferences prefs = getSharedPreferences("qismatdraw_push_prefs", Context.MODE_PRIVATE);
+                boolean promptedBefore = prefs.getBoolean("prompted_post_notifications", false);
+                if (promptedBefore && !ActivityCompat.shouldShowRequestPermissionRationale(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)) {
+                    emitNativePushPermissionResult("denied");
+                    return "denied";
+                }
+                prefs.edit().putBoolean("prompted_post_notifications", true).apply();
+                runOnUiThread(() -> ActivityCompat.requestPermissions(
+                    MainActivity.this,
+                    new String[] { Manifest.permission.POST_NOTIFICATIONS },
+                    REQ_CODE_POST_NOTIFICATIONS
+                ));
+                return "requested";
+            }
+            emitNativePushPermissionResult("denied");
+            return "denied";
+        }
+
+        @JavascriptInterface
+        public boolean openNotificationSettings() {
+            try {
+                runOnUiThread(() -> {
+                    Intent intent;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else {
+                        intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.parse("package:" + getPackageName()));
+                    }
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                });
+                return true;
+            } catch (Throwable err) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean showNativeNotification(String title, String body, String tag, String targetPath) {
+            if (!"granted".equals(resolveNativeNotificationPermissionState())) {
+                return false;
+            }
+            try {
+                ensureNotificationChannel();
+                String safeTitle = (title == null || title.trim().isEmpty()) ? "QismatDraw Alert" : title.trim();
+                String safeBody = body == null ? "" : body.trim();
+                Intent launchIntent = new Intent(MainActivity.this, MainActivity.class);
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                if (targetPath != null && !targetPath.trim().isEmpty()) {
+                    launchIntent.putExtra("qismat_target_path", targetPath.trim());
+                }
+                int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+                int notifId = tag != null && !tag.isEmpty()
+                    ? Math.abs(tag.hashCode())
+                    : (int) (System.currentTimeMillis() & 0x7fffffff);
+                PendingIntent pi = PendingIntent.getActivity(MainActivity.this, notifId, launchIntent, pendingFlags);
+
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, PUSH_CHANNEL_ID)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(safeTitle)
+                    .setContentText(safeBody)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+
+                NotificationManagerCompat.from(MainActivity.this).notify(notifId, builder.build());
+                return true;
+            } catch (Throwable err) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean verifyApkSignature(String filePath) {
+            if (filePath == null || filePath.trim().isEmpty()) {
+                return false;
+            }
+            return isVerifiedApkPackage(new File(filePath.trim()));
+        }
+
+        @JavascriptInterface
+        public boolean isPlayStoreInstalled() {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    getPackageManager().getPackageInfo(
+                        "com.android.vending",
+                        PackageManager.PackageInfoFlags.of(0)
+                    );
+                } else {
+                    getPackageManager().getPackageInfo("com.android.vending", 0);
+                }
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @SuppressWarnings("deprecation")
+        @JavascriptInterface
+        public boolean isInstalledFromPlayStore() {
+            try {
+                PackageManager pm = getPackageManager();
+                String installer = null;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    InstallSourceInfo sourceInfo = pm.getInstallSourceInfo(getPackageName());
+                    if (sourceInfo != null) {
+                        installer = sourceInfo.getInstallingPackageName();
+                    }
+                } else {
+                    installer = pm.getInstallerPackageName(getPackageName());
+                }
+                return "com.android.vending".equals(installer);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openPlayStorePage(String fallbackHttpsUrl) {
+            String pkg = getPackageName();
+            String safeHttps = (fallbackHttpsUrl != null && fallbackHttpsUrl.trim().startsWith("https://"))
+                ? fallbackHttpsUrl.trim()
+                : ("https://play.google.com/store/apps/details?id=" + pkg);
+            try {
+                Intent marketIntent = new Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("market://details?id=" + pkg)
+                );
+                marketIntent.setPackage("com.android.vending");
+                marketIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(marketIntent);
+                return true;
+            } catch (Throwable ignored) {
+                try {
+                    Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(safeHttps));
+                    browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(browserIntent);
+                    return true;
+                } catch (Throwable err) {
+                    return false;
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public boolean startPlayInAppUpdate(boolean immediate) {
+            try {
+                Class<?> factoryClass = Class.forName(
+                    "com.google.android.play.core.appupdate.AppUpdateManagerFactory"
+                );
+                Object manager = factoryClass
+                    .getMethod("create", Context.class)
+                    .invoke(null, MainActivity.this);
+                Object task = manager.getClass().getMethod("getAppUpdateInfo").invoke(manager);
+
+                Class<?> onSuccessListenerClass = Class.forName(
+                    "com.google.android.gms.tasks.OnSuccessListener"
+                );
+                Object successProxy = java.lang.reflect.Proxy.newProxyInstance(
+                    MainActivity.class.getClassLoader(),
+                    new Class<?>[] { onSuccessListenerClass },
+                    (proxy, method, args) -> {
+                        if (!"onSuccess".equals(method.getName()) || args == null || args.length == 0) {
+                            return null;
+                        }
+                        try {
+                            Object info = args[0];
+                            int availability = (int) info.getClass().getMethod("updateAvailability").invoke(info);
+                            int updateType = immediate ? 1 : 0; // IMMEDIATE=1, FLEXIBLE=0
+                            boolean allowed = (boolean) info
+                                .getClass()
+                                .getMethod("isUpdateTypeAllowed", int.class)
+                                .invoke(info, updateType);
+                            // UpdateAvailability.UPDATE_AVAILABLE == 2
+                            if (availability == 2 && allowed) {
+                                Class<?> appUpdateInfoClass = Class.forName(
+                                    "com.google.android.play.core.appupdate.AppUpdateInfo"
+                                );
+                                manager
+                                    .getClass()
+                                    .getMethod(
+                                        "startUpdateFlowForResult",
+                                        appUpdateInfoClass,
+                                        int.class,
+                                        android.app.Activity.class,
+                                        int.class
+                                    )
+                                    .invoke(manager, info, updateType, MainActivity.this, 7091);
+                                emitUpdateEvent("play_update_started", 50, 0, 0, "Google Play update launched.");
+                            } else {
+                                emitUpdateEvent("play_update_unavailable", 0, 0, 0, "Google Play In-App Update not available.");
+                            }
+                        } catch (Throwable innerErr) {
+                            emitUpdateEvent("play_update_unavailable", 0, 0, 0, "Google Play In-App Update unavailable.");
+                        }
+                        return null;
+                    }
+                );
+                task.getClass().getMethod("addOnSuccessListener", onSuccessListenerClass).invoke(task, successProxy);
+
+                Class<?> onFailureListenerClass = Class.forName(
+                    "com.google.android.gms.tasks.OnFailureListener"
+                );
+                Object failProxy = java.lang.reflect.Proxy.newProxyInstance(
+                    MainActivity.class.getClassLoader(),
+                    new Class<?>[] { onFailureListenerClass },
+                    (proxy, method, args) -> {
+                        if ("onFailure".equals(method.getName())) {
+                            emitUpdateEvent("play_update_unavailable", 0, 0, 0, "Google Play update service unavailable.");
+                        }
+                        return null;
+                    }
+                );
+                task.getClass().getMethod("addOnFailureListener", onFailureListenerClass).invoke(task, failProxy);
+                return true;
+            } catch (Throwable err) {
+                emitUpdateEvent("play_update_unavailable", 0, 0, 0, "Opening Google Play Store page.");
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public boolean triggerPendingInstall() {
             File apk = pendingInstallApk;
             if (apk == null || !apk.exists()) {
+                return false;
+            }
+            if (!isVerifiedApkPackage(apk)) {
+                //noinspection ResultOfMethodCallIgnored
+                apk.delete();
+                pendingInstallApk = null;
+                emitUpdateEvent(
+                    "error",
+                    0,
+                    0,
+                    0,
+                    "APK signature verification failed. Unverified package blocked for your security."
+                );
                 return false;
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
@@ -779,8 +1192,22 @@ public class MainActivity extends BridgeActivity {
                         partFile.delete();
                     }
 
+                    if (!isVerifiedApkPackage(finalFile)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        finalFile.delete();
+                        pendingInstallApk = null;
+                        emitUpdateEvent(
+                            "error",
+                            0,
+                            0,
+                            0,
+                            "APK signature verification failed. Unverified package blocked for your security."
+                        );
+                        return;
+                    }
+
                     pendingInstallApk = finalFile;
-                    emitUpdateEvent("installing", 100, receivedBytes, receivedBytes, "Opening Android installer...");
+                    emitUpdateEvent("installing", 100, receivedBytes, receivedBytes, "Verified APK signature. Opening Android installer...");
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
                         waitingForInstallPermission = true;

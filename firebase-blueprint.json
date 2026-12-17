@@ -137,7 +137,7 @@
         "ticketNumbers": { "type": "array" },
         "ticketCount": { "type": "number" },
         "amountPkr": { "type": "number" },
-        "method": { "type": "string", "enum": ["card", "easypaisa", "jazzcash", "bank_transfer", "raast", "wallet", "safepay"] },
+        "method": { "type": "string", "enum": ["card", "easypaisa", "jazzcash", "bank_transfer", "raast", "wallet", "safepay", "cashmaal", "volzix"] },
         "billingCountry": { "type": "string", "maxLength": 80 },
         "transactionId": { "type": "string", "minLength": 4, "maxLength": 80 },
         "senderAccount": { "type": "string", "minLength": 4, "maxLength": 80 },
@@ -256,6 +256,8 @@
         "showRaast": { "type": "boolean" },
         "showWallet": { "type": "boolean" },
         "showSafepay": { "type": "boolean" },
+        "showCashmaal": { "type": "boolean" },
+        "showVolzix": { "type": "boolean" },
         "cardSettlementBank": { "type": "string", "maxLength": 100 },
         "cardSettlementHolder": { "type": "string", "maxLength": 100 },
         "cardSettlementIban": { "type": "string", "maxLength": 60 },
@@ -400,7 +402,7 @@
         "userName": { "type": "string", "maxLength": 100 },
         "userPhone": { "type": "string", "maxLength": 24 },
         "amountPkr": { "type": "number" },
-        "method": { "type": "string", "enum": ["card", "easypaisa", "jazzcash", "bank_transfer", "raast"] },
+        "method": { "type": "string", "enum": ["card", "easypaisa", "jazzcash", "bank_transfer", "raast", "safepay", "cashmaal", "volzix"] },
         "billingCountry": { "type": "string", "maxLength": 80 },
         "transactionId": { "type": "string", "minLength": 4, "maxLength": 80 },
         "senderAccount": { "type": "string", "minLength": 4, "maxLength": 80 },
@@ -453,6 +455,60 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "sealedAuthEmail", "createdAt", "updatedAt"]
+    },
+    "AppReleaseSettings": {
+      "title": "AppReleaseSettings",
+      "description": "Centralized multi-platform release manifest for Android, iOS, and Web automatic app updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["appRelease"] },
+        "latestVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "androidVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "iosVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "webVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "minSupportedVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "mandatory": { "type": "boolean" },
+        "releaseNotes": { "type": "string", "maxLength": 1000 },
+        "publishedReleaseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "androidChannel": { "type": "string", "enum": ["play_store_or_apk", "play_store", "verified_apk"] },
+        "androidPlayStoreUrl": { "type": "string", "maxLength": 300 },
+        "androidApkUrl": { "type": "string", "maxLength": 300 },
+        "iosAppStoreUrl": { "type": "string", "maxLength": 300 },
+        "publishedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "publishedByEmail": { "type": "string", "maxLength": 160 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "latestVersion", "androidVersion", "iosVersion", "webVersion",
+        "minSupportedVersion", "mandatory", "releaseNotes", "publishedReleaseId",
+        "androidChannel", "publishedByUid", "publishedByEmail", "publishedAt", "updatedAt"
+      ]
+    },
+    "AppUpdateStatus": {
+      "title": "AppUpdateStatus",
+      "description": "Per-user per-platform installed version and update verification status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "platform": { "type": "string", "enum": ["android", "ios", "web"] },
+        "installedVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "targetVersion": { "type": "string", "maxLength": 24, "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+        "buildId": { "type": "string", "maxLength": 80 },
+        "publishedReleaseId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["up_to_date", "update_available", "updating", "updated", "failed"] },
+        "errorMessage": { "type": "string", "maxLength": 300 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "platform", "installedVersion", "targetVersion",
+        "buildId", "publishedReleaseId", "status", "errorMessage", "verifiedAt",
+        "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -503,6 +559,14 @@
     "/settings/maintenance": {
       "schema": { "$ref": "#/entities/MaintenanceSettings" },
       "description": "Application maintenance mode status and customer-facing message controlled exclusively by administrators."
+    },
+    "/settings/appRelease": {
+      "schema": { "$ref": "#/entities/AppReleaseSettings" },
+      "description": "Centralized multi-platform release manifest for Android, iOS, and Web automatic app updates."
+    },
+    "/appUpdateStatuses/{statusId}": {
+      "schema": { "$ref": "#/entities/AppUpdateStatus" },
+      "description": "Per-user per-platform installed version and post-update verification telemetry."
     },
     "/referralCodes/{code}": {
       "schema": { "$ref": "#/entities/ReferralCode" },

@@ -8,10 +8,18 @@ import {
   INSTALLED_MOBILE_APP_VERSION,
   compareSemver,
   computeAndroidUpdateState,
+  computeUniversalUpdateState,
+  evaluateAndVerifyPostUpdate,
   getInstalledMobileAppVersion,
   isSelfHostedDefaultUpdateUrl,
+  markPendingUpdateVerification,
   normalizeAppVersion,
 } from '../src/lib/mobileAppConfig.ts';
+import {
+  dispatchLocalAppNotification,
+  getPushPermissionState,
+  requestAppPushPermission,
+} from '../src/lib/pushNotificationService.ts';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(testDir, '..');
@@ -19,15 +27,32 @@ const rootDir = path.resolve(testDir, '..');
 function withMockWindow(mockWin, fn) {
   const prevWindow = globalThis.window;
   globalThis.window = mockWin;
+  let result;
   try {
-    return fn();
-  } finally {
+    result = fn();
+  } catch (err) {
     if (prevWindow === undefined) {
       delete globalThis.window;
     } else {
       globalThis.window = prevWindow;
     }
+    throw err;
   }
+  if (result && typeof result.then === 'function') {
+    return result.finally(() => {
+      if (prevWindow === undefined) {
+        delete globalThis.window;
+      } else {
+        globalThis.window = prevWindow;
+      }
+    });
+  }
+  if (prevWindow === undefined) {
+    delete globalThis.window;
+  } else {
+    globalThis.window = prevWindow;
+  }
+  return result;
 }
 
 function readApkManifestVersionName(apkPath) {
@@ -352,4 +377,425 @@ test('Hosted public/downloads/qismatdraw.apk manifest version matches /api/mobil
 
   const healthResp = await fetch(`${baseUrl}/api/health`);
   assert.equal(healthResp.status, 200);
+
+  const verResp = await fetch(`${baseUrl}/api/app-version?force=1`, {
+    headers: { Accept: 'application/json' },
+  });
+  assert.equal(verResp.status, 200);
+  const verPayload = await verResp.json();
+  assert.ok(normalizeAppVersion(verPayload.version), 'Expected valid /api/app-version version');
+  assert.ok(normalizeAppVersion(verPayload.androidVersion), 'Expected androidVersion');
+  assert.ok(normalizeAppVersion(verPayload.iosVersion), 'Expected iosVersion');
+  assert.ok(normalizeAppVersion(verPayload.webVersion), 'Expected webVersion');
+  assert.ok(typeof verPayload.webBuildId === 'string' && verPayload.webBuildId.length > 0);
+  assert.ok(verPayload.iosAppStoreUrl !== undefined);
+
+  const iosLookupResp = await fetch(
+    `${baseUrl}/api/mobile-app/ios-store-lookup?bundleId=app.qismatdraw.mobile`,
+    { headers: { Accept: 'application/json' } }
+  );
+  assert.equal(iosLookupResp.status, 200);
+  const iosLookupPayload = await iosLookupResp.json();
+  assert.equal(typeof iosLookupPayload.found, 'boolean');
+  assert.equal(iosLookupPayload.bundleId, 'app.qismatdraw.mobile');
 });
+
+test('computeUniversalUpdateState routes Android via Play Store or verified APK and respects minSupportedVersion', () => {
+  const playAvailableState = computeUniversalUpdateState({
+    platform: 'android',
+    isNativeShell: true,
+    isIosDevice: false,
+    installedVersion: '1.0.7',
+    appRelease: {
+      latestVersion: '1.1.0',
+      androidVersion: '1.1.0',
+      minSupportedVersion: '1.0.8',
+      mandatory: false,
+      androidChannel: 'play_store_or_apk',
+      androidPlayStoreUrl: 'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile',
+      releaseNotes: 'Security & performance upgrade',
+    },
+    playStoreAvailableOnDevice: true,
+    installedFromPlayStore: true,
+    serverConfigChecked: true,
+  });
+
+  assert.equal(playAvailableState.platform, 'android');
+  assert.equal(playAvailableState.hasUpdate, true);
+  assert.equal(playAvailableState.latestVersion, '1.1.0');
+  assert.equal(playAvailableState.isMandatory, true, 'Below minSupportedVersion must force mandatory');
+  assert.equal(playAvailableState.canDismissLater, false);
+  assert.equal(playAvailableState.destination, 'play_in_app_or_store');
+
+  const verifiedApkState = computeUniversalUpdateState({
+    platform: 'android',
+    isNativeShell: true,
+    isIosDevice: false,
+    installedVersion: '1.0.7',
+    appRelease: {
+      latestVersion: '1.1.0',
+      androidVersion: '1.1.0',
+      minSupportedVersion: '1.0.0',
+      mandatory: false,
+      androidChannel: 'verified_apk',
+      androidApkUrl: 'https://cdn.example.com/releases/qismatdraw-v1.1.0.apk',
+    },
+    serverConfigChecked: true,
+  });
+  assert.equal(verifiedApkState.hasUpdate, true);
+  assert.equal(verifiedApkState.destination, 'verified_apk');
+  assert.equal(verifiedApkState.canDismissLater, true);
+  assert.equal(verifiedApkState.directApkUrl, 'https://cdn.example.com/releases/qismatdraw-v1.1.0.apk');
+});
+
+test('computeUniversalUpdateState detects iOS App Store updates and NEVER exposes Android APK URLs to iPhone', () => {
+  const iosState = computeUniversalUpdateState({
+    platform: 'ios',
+    isNativeShell: true,
+    isIosDevice: true,
+    installedVersion: '1.0.8',
+    appRelease: {
+      latestVersion: '1.2.0',
+      androidVersion: '1.2.0',
+      iosVersion: '1.1.5',
+      androidApkUrl: 'https://cdn.example.com/qismatdraw-v1.2.0.apk',
+      iosAppStoreUrl: 'https://apps.apple.com/app/qismat-draw/id1234567890',
+      mandatory: false,
+    },
+    iosStoreLookup: {
+      found: true,
+      bundleId: 'app.qismatdraw.mobile',
+      version: '1.1.9',
+      trackViewUrl: 'https://apps.apple.com/us/app/qismat-draw/id1234567890',
+      releaseNotes: 'App Store release',
+    },
+    serverConfigChecked: true,
+  });
+
+  assert.equal(iosState.platform, 'ios');
+  assert.equal(iosState.isIosDevice, true);
+  assert.equal(iosState.hasUpdate, true);
+  assert.equal(iosState.latestVersion, '1.1.9');
+  assert.equal(iosState.destination, 'app_store');
+  assert.equal(iosState.directApkUrl, '', 'iOS must NEVER receive an Android APK download URL');
+  assert.ok(!iosState.updatePageUrl.includes('.apk'));
+  assert.ok(iosState.iosAppStoreUrl.startsWith('https://apps.apple.com/'));
+
+  const iosSafariVisitor = computeUniversalUpdateState({
+    platform: 'web',
+    isNativeShell: false,
+    isIosDevice: true,
+    installedVersion: '1.0.8',
+    appRelease: {
+      iosVersion: '1.2.0',
+      androidApkUrl: '/downloads/qismatdraw.apk',
+      iosAppStoreUrl: 'https://apps.apple.com/app/qismat-draw/id1234567890',
+    },
+    serverConfigChecked: true,
+  });
+  assert.equal(iosSafariVisitor.directApkUrl, '', 'iOS Safari visitor must never see APK URL');
+});
+
+test('computeUniversalUpdateState detects Web updates via webVersion, webBuildId, or waiting SW without false loops', () => {
+  const sameBuild = computeUniversalUpdateState({
+    platform: 'web',
+    isNativeShell: false,
+    isIosDevice: false,
+    installedVersion: '1.0.8',
+    currentBuildId: 'build_abc_123',
+    appRelease: {
+      webVersion: '1.0.8',
+    },
+    appVersionInfo: {
+      webVersion: '1.0.8',
+      webBuildId: 'build_abc_123',
+    },
+    swUpdateAvailable: false,
+    serverConfigChecked: true,
+  });
+  assert.equal(sameBuild.hasUpdate, false);
+
+  const newBuild = computeUniversalUpdateState({
+    platform: 'web',
+    isNativeShell: false,
+    isIosDevice: false,
+    installedVersion: '1.0.8',
+    currentBuildId: 'build_abc_123',
+    appRelease: {
+      webVersion: '1.0.9',
+    },
+    appVersionInfo: {
+      webVersion: '1.0.9',
+      webBuildId: 'build_xyz_999',
+    },
+    swUpdateAvailable: false,
+    serverConfigChecked: true,
+  });
+  assert.equal(newBuild.hasUpdate, true);
+  assert.equal(newBuild.destination, 'web_sw_refresh');
+  assert.equal(newBuild.latestVersion, '1.0.9');
+  assert.equal(newBuild.webBuildChanged, true);
+
+  const swOnly = computeUniversalUpdateState({
+    platform: 'web',
+    isNativeShell: false,
+    isIosDevice: false,
+    installedVersion: '1.0.8',
+    currentBuildId: 'build_abc_123',
+    appRelease: {
+      webVersion: '1.0.8',
+    },
+    appVersionInfo: {
+      webVersion: '1.0.8',
+      webBuildId: 'build_abc_123',
+    },
+    swUpdateAvailable: true,
+    serverConfigChecked: true,
+  });
+  assert.equal(swOnly.hasUpdate, true);
+  assert.equal(swOnly.destination, 'web_sw_refresh');
+});
+
+test('markPendingUpdateVerification and evaluateAndVerifyPostUpdate confirm upgrades once and suppress repeats', () => {
+  const store = new Map();
+  const sessStore = new Map();
+  const mockStorage = (backing) => ({
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => backing.set(k, String(v)),
+    removeItem: (k) => backing.delete(k),
+  });
+
+  withMockWindow(
+    {
+      localStorage: mockStorage(store),
+      sessionStorage: mockStorage(sessStore),
+    },
+    () => {
+      markPendingUpdateVerification({
+        targetVersion: '1.1.0',
+        previousVersion: '1.0.8',
+        platform: 'android',
+        publishedReleaseId: 'rel_1_1_0',
+      });
+
+      const notYet = evaluateAndVerifyPostUpdate({
+        runningVersion: '1.0.8',
+        platform: 'android',
+      });
+      assert.equal(notYet.justVerified, false);
+      assert.equal(notYet.verifiedVersion, '1.0.8');
+
+      const upgraded = evaluateAndVerifyPostUpdate({
+        runningVersion: '1.1.0',
+        platform: 'android',
+      });
+      assert.equal(upgraded.justVerified, true);
+      assert.equal(upgraded.verifiedVersion, '1.1.0');
+      assert.equal(upgraded.previousVersion, '1.0.8');
+
+      // Second launch with same version must not re-fire
+      const repeatCheck = evaluateAndVerifyPostUpdate({
+        runningVersion: '1.1.0',
+        platform: 'android',
+      });
+      assert.equal(repeatCheck.justVerified, false);
+    }
+  );
+});
+
+test('MainActivity enforces APK signing verification, dist/app-version.json exists, and firestore.rules secures appRelease', () => {
+  const mainActivity = fs.readFileSync(
+    path.join(
+      rootDir,
+      'mobile-wrapper',
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'app',
+      'qismatdraw',
+      'mobile',
+      'MainActivity.java'
+    ),
+    'utf8'
+  );
+  assert.ok(mainActivity.includes('isVerifiedApkPackage('));
+  assert.ok(mainActivity.includes('extractCertSha256Digests('));
+  assert.ok(mainActivity.includes('public boolean isPlayStoreInstalled()'));
+  assert.ok(mainActivity.includes('public boolean openPlayStorePage('));
+  assert.ok(mainActivity.includes('public boolean startPlayInAppUpdate('));
+
+  const manifestXml = fs.readFileSync(
+    path.join(rootDir, 'mobile-wrapper', 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+    'utf8'
+  );
+  assert.ok(manifestXml.includes('com.android.vending'), 'AndroidManifest must declare Play Store query visibility');
+  assert.ok(manifestXml.includes('android:scheme="market"'), 'AndroidManifest must declare market:// intent query');
+
+  const versionJsonPath = path.join(rootDir, 'dist', 'app-version.json');
+  assert.ok(fs.existsSync(versionJsonPath), 'dist/app-version.json must be generated during Vite build');
+  const versionMeta = JSON.parse(fs.readFileSync(versionJsonPath, 'utf8'));
+  assert.ok(normalizeAppVersion(versionMeta.version), 'dist/app-version.json must contain valid version');
+  assert.ok(typeof versionMeta.buildId === 'string' && versionMeta.buildId.length > 0);
+
+  const rules = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  assert.ok(rules.includes("settingId == 'appRelease'"));
+  assert.ok(rules.includes('match /appUpdateStatuses/{statusId}'));
+
+  assert.ok(mainActivity.includes('public String getNotificationPermissionState()'));
+  assert.ok(mainActivity.includes('public String requestNotificationPermission()'));
+  assert.ok(mainActivity.includes('public boolean openNotificationSettings()'));
+  assert.ok(mainActivity.includes('public boolean showNativeNotification('));
+  assert.ok(mainActivity.includes('onRequestPermissionsResult('));
+});
+
+test('Push alerts work across Native Android, Web browsers, and embedded iframes', async () => {
+  const store = new Map();
+  const dispatched = [];
+  const mockStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  // 1. Android Native APK via QismatNativeUpdater (works even without google-services.json)
+  const androidRes = await withMockWindow(
+    {
+      localStorage: mockStorage,
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+      dispatchEvent: () => true,
+      CustomEvent: class CustomEvent {
+        constructor(type, init) {
+          this.type = type;
+          this.detail = init?.detail;
+        }
+      },
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {},
+      },
+      QismatNativeUpdater: {
+        getNotificationPermissionState: () => 'granted',
+        requestNotificationPermission: () => 'granted',
+        openNotificationSettings: () => true,
+        showNativeNotification: (title, body, tag, url) => {
+          dispatched.push({ title, body, tag, url });
+          return true;
+        },
+      },
+    },
+    async () => {
+      const res = await requestAppPushPermission();
+      const state = getPushPermissionState();
+      const sent = await dispatchLocalAppNotification({
+        title: 'Live Draw Starting',
+        body: 'Prize draw opens in 5 minutes',
+        tag: 'test-native-tag',
+        url: '/',
+      });
+      return { res, state, sent };
+    }
+  );
+  assert.equal(androidRes.res.ok, true);
+  assert.equal(androidRes.res.state, 'granted');
+  assert.equal(androidRes.state, 'granted');
+  assert.equal(androidRes.sent, true);
+  assert.ok(dispatched.some((n) => n.title === 'Live Draw Starting'));
+
+  // 2. Web browser inside iframe where permission prompt is blocked
+  store.clear();
+  const iframeBlockedRes = await withMockWindow(
+    {
+      localStorage: mockStorage,
+      self: { id: 'child' },
+      top: { id: 'parent' },
+      dispatchEvent: () => true,
+      CustomEvent: class CustomEvent {},
+      Notification: Object.assign(
+        function FakeNotification() {},
+        {
+          permission: 'denied',
+          requestPermission: async () => 'denied',
+        }
+      ),
+    },
+    () => requestAppPushPermission()
+  );
+  assert.equal(iframeBlockedRes.ok, false);
+  assert.equal(iframeBlockedRes.needsNewTab, true);
+
+  // 3. Top-level Web browser granting notification permission
+  store.clear();
+  let webNotifTitle = '';
+  const webGrantRes = await withMockWindow(
+    {
+      localStorage: mockStorage,
+      self: null,
+      top: null,
+      dispatchEvent: () => true,
+      CustomEvent: class CustomEvent {},
+      Notification: Object.assign(
+        function FakeNotification(title) {
+          webNotifTitle = title;
+        },
+        {
+          permission: 'default',
+          requestPermission: async function () {
+            this.permission = 'granted';
+            return 'granted';
+          },
+        }
+      ),
+    },
+    () => requestAppPushPermission()
+  );
+  assert.equal(webGrantRes.ok, true);
+  assert.equal(webGrantRes.state, 'granted');
+  assert.equal(webNotifTitle, 'QismatDraw Alerts Enabled');
+
+  // 3b. Returning from Android OS Notification Settings after prior denial reflects granted immediately
+  store.set('qismatdraw_push_enabled', '0');
+  const recoveredState = withMockWindow(
+    {
+      localStorage: mockStorage,
+      QismatNativeUpdater: {
+        getNotificationPermissionState: () => 'granted',
+      },
+    },
+    () => getPushPermissionState()
+  );
+  assert.equal(recoveredState, 'granted');
+
+  // 4. Live backend /api/push/register accepts both web & android tokens
+  const baseUrl = 'http://127.0.0.1:3000';
+  const webRegResp = await fetch(`${baseUrl}/api/push/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      token: 'web-browser-test-verification-001',
+      platform: 'web',
+    }),
+  });
+  assert.equal(webRegResp.status, 200);
+  const webRegJson = await webRegResp.json();
+  assert.equal(webRegJson.ok, true);
+  assert.equal(webRegJson.platform, 'web');
+
+  const androidRegResp = await fetch(`${baseUrl}/api/push/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      token: 'android-native-test-verification-001',
+      platform: 'android',
+    }),
+  });
+  assert.equal(androidRegResp.status, 200);
+  const androidRegJson = await androidRegResp.json();
+  assert.equal(androidRegJson.ok, true);
+  assert.equal(androidRegJson.platform, 'android');
+});
+
+

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   ChevronLeft,
   Minus,
@@ -9,7 +10,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { formatPkr } from '../lib/formatters';
-import type { PaymentSettings, Prize, UserProfile } from '../types/draw';
+import { fetchPublicPaymentGateways } from '../lib/paymentGatewayClient';
+import type { GatewayPublicStatus, PaymentSettings, Prize, UserProfile } from '../types/draw';
 import { CurrencySelector } from './CurrencySelector';
 import { PrizePhotoFrame } from './PrizePhotoFrame';
 
@@ -65,6 +67,20 @@ export function CartView({
   paymentSettings,
   onBrowsePrizes,
 }: CartViewProps) {
+  const [publicGateways, setPublicGateways] = useState<GatewayPublicStatus[]>([]);
+  useEffect(() => {
+    let active = true;
+    void fetchPublicPaymentGateways()
+      .then((list) => {
+        if (active) setPublicGateways(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const cashmaalReady = Boolean(publicGateways.find((g) => g.id === 'cashmaal')?.checkoutReady);
+  const volzixReady = Boolean(publicGateways.find((g) => g.id === 'volzix')?.checkoutReady);
   const totalTickets = items.reduce((sum, item) => sum + item.quantity, 0);
   const grandTotal = items.reduce(
     (sum, item) => sum + item.prize.ticketPricePkr * item.quantity,
@@ -337,61 +353,81 @@ export function CartView({
               {(isAdmin || (showWallet && paymentSettings?.showWallet !== false)) && (
                 <span
                   className={`px-2.5 py-1 rounded-md border border-zinc-200 bg-zinc-50 text-zinc-900 ${
-                    isAdmin && paymentSettings?.showWallet === false ? 'opacity-50' : ''
+                    isAdmin && paymentSettings?.showWallet === false ? 'opacity-55 border-dashed border-amber-400' : ''
                   }`}
                 >
-                  Wallet
+                  Wallet{isAdmin && paymentSettings?.showWallet === false ? ' (Off)' : ''}
                 </span>
               )}
               {(isAdmin || (paymentSettings?.showGooglePay !== false && paymentSettings?.showSafepay !== false)) && (
                 <span
                   className={`px-2.5 py-1 rounded-md bg-zinc-950 text-white ${
-                    isAdmin && paymentSettings?.showGooglePay === false ? 'opacity-50' : ''
+                    isAdmin && (paymentSettings?.showGooglePay === false || paymentSettings?.showSafepay === false)
+                      ? 'opacity-55'
+                      : ''
                   }`}
                 >
-                  GPay
+                  GPay{isAdmin && (paymentSettings?.showGooglePay === false || paymentSettings?.showSafepay === false) ? ' (Off)' : ''}
                 </span>
               )}
               {(isAdmin || paymentSettings?.showRaast !== false) && (
                 <span
                   className={`px-2.5 py-1 rounded-md bg-[#0F766E] text-white ${
-                    isAdmin && paymentSettings?.showRaast === false ? 'opacity-50' : ''
+                    isAdmin && paymentSettings?.showRaast === false ? 'opacity-55' : ''
                   }`}
                 >
-                  Raast
+                  Raast{isAdmin && paymentSettings?.showRaast === false ? ' (Off)' : ''}
+                </span>
+              )}
+              {(isAdmin || (paymentSettings?.showCashmaal === true && cashmaalReady)) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md bg-[#0369A1] text-white ${
+                    isAdmin && (!paymentSettings?.showCashmaal || !cashmaalReady) ? 'opacity-55' : ''
+                  }`}
+                >
+                  CashMaal{isAdmin && (!paymentSettings?.showCashmaal || !cashmaalReady) ? ' (Off)' : ''}
+                </span>
+              )}
+              {(isAdmin || (paymentSettings?.showVolzix === true && volzixReady)) && (
+                <span
+                  className={`px-2.5 py-1 rounded-md bg-[#6D28D9] text-white ${
+                    isAdmin && (!paymentSettings?.showVolzix || !volzixReady) ? 'opacity-55' : ''
+                  }`}
+                >
+                  Volzix{isAdmin && (!paymentSettings?.showVolzix || !volzixReady) ? ' (Off)' : ''}
                 </span>
               )}
               {(isAdmin || paymentSettings?.showEasypaisa !== false) && (
                 <span
                   className={`px-2.5 py-1 rounded-md bg-emerald-700 text-white ${
-                    isAdmin && paymentSettings?.showEasypaisa === false ? 'opacity-50' : ''
+                    isAdmin && paymentSettings?.showEasypaisa === false ? 'opacity-55' : ''
                   }`}
                 >
-                  Easypaisa
+                  Easypaisa{isAdmin && paymentSettings?.showEasypaisa === false ? ' (Off)' : ''}
                 </span>
               )}
               {(isAdmin || paymentSettings?.showJazzcash !== false) && (
                 <span
                   className={`px-2.5 py-1 rounded-md bg-rose-600 text-white ${
-                    isAdmin && paymentSettings?.showJazzcash === false ? 'opacity-50' : ''
+                    isAdmin && paymentSettings?.showJazzcash === false ? 'opacity-55' : ''
                   }`}
                 >
-                  JazzCash
+                  JazzCash{isAdmin && paymentSettings?.showJazzcash === false ? ' (Off)' : ''}
                 </span>
               )}
               {(isAdmin || paymentSettings?.showBankTransfer !== false) && (
                 <span
                   className={`px-2.5 py-1 rounded-md bg-zinc-700 text-white ${
-                    isAdmin && paymentSettings?.showBankTransfer === false ? 'opacity-50' : ''
+                    isAdmin && paymentSettings?.showBankTransfer === false ? 'opacity-55' : ''
                   }`}
                 >
-                  IBFT
+                  IBFT{isAdmin && paymentSettings?.showBankTransfer === false ? ' (Off)' : ''}
                 </span>
               )}
               {(isAdmin || paymentSettings?.showCard !== false) && (
                 <span
                   className={`inline-flex items-center gap-1 ${
-                    isAdmin && paymentSettings?.showCard === false ? 'opacity-50' : ''
+                    isAdmin && paymentSettings?.showCard === false ? 'opacity-55' : ''
                   }`}
                 >
                   <span className="px-2.5 py-1 rounded-md bg-[#1A1F71] text-white tracking-wider">
@@ -426,7 +462,7 @@ export function CartView({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {user && (isAdmin || showWallet) && walletBalancePkr >= grandTotal && onCheckoutWithWallet && (
+              {user && showWallet && walletBalancePkr >= grandTotal && onCheckoutWithWallet && (
                 <button
                   type="button"
                   disabled={hasBlockedItem}

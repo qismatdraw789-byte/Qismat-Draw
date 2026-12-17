@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface CountdownTimerProps {
   targetIso: string;
   compact?: boolean;
   variant?: 'default' | 'highlight' | 'stage' | 'refined';
+  onComplete?: () => void;
 }
 
 interface TimeParts {
@@ -35,13 +36,27 @@ export function CountdownTimer({
   targetIso,
   compact = false,
   variant = 'default',
+  onComplete,
 }: CountdownTimerProps) {
   const [parts, setParts] = useState<TimeParts>(() => getRemainingParts(targetIso));
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+  const completedTargetRef = useRef('');
 
   useEffect(() => {
-    setParts(getRemainingParts(targetIso));
+    const initial = getRemainingParts(targetIso);
+    setParts(initial);
     const interval = window.setInterval(() => {
-      setParts(getRemainingParts(targetIso));
+      const next = getRemainingParts(targetIso);
+      setParts((prev) => {
+        if (!prev.expired && next.expired && completedTargetRef.current !== targetIso) {
+          completedTargetRef.current = targetIso;
+          window.setTimeout(() => {
+            onCompleteRef.current?.();
+          }, 0);
+        }
+        return next;
+      });
     }, 1000);
     return () => window.clearInterval(interval);
   }, [targetIso]);

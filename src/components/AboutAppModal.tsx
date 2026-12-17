@@ -12,25 +12,37 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { PaymentSettings } from '../types/draw';
+import type { AppReleaseSettings, PaymentSettings } from '../types/draw';
 import { db } from '../lib/firebase';
 import { detectDeviceInfo } from '../lib/deviceDetection';
 import {
+  APP_BUILD_ID,
   INSTALLED_MOBILE_APP_VERSION,
   appendRequestedFilename,
+  applyWebAppUpdateSafely,
   buildCurrentOriginDownloadUrl,
-  computeAndroidUpdateState,
+  computeUniversalUpdateState,
   downloadVerifiedApkFile,
   downloadVerifiedIosProfileFile,
+  fetchAppVersionInfo,
+  fetchIosStoreLookup,
   fetchMobileAppConfig,
   getInstalledMobileAppVersion,
+  getNativeCapacitorAppVersionAsync,
   isNativeDownloadsFolderSaverAvailable,
+  markPendingUpdateVerification,
   normalizeAppVersion,
+  openAndroidPlayStorePage,
   resolvePublicMobilePackageUrl,
+  startGooglePlayInAppUpdateFlow,
   startSameWindowApkUpdate,
   triggerPendingNativeApkInstall,
   type ApkDownloadProgress,
+  type AppVersionApiResponse,
+  type IosStoreLookupResult,
+  type MobileAppConfig,
   type SameWindowUpdateMode,
+  type UniversalUpdateState,
 } from '../lib/mobileAppConfig';
 import {
   isRunningInsideNativeWrapper,
@@ -45,6 +57,11 @@ interface AboutAppModalProps {
   onClose: () => void;
   paymentSettings: PaymentSettings;
   publicShareOrigin?: string;
+  appRelease?: Omit<AppReleaseSettings, 'updatedAt'> | null;
+  appVersionInfo?: AppVersionApiResponse | null;
+  iosStoreLookup?: IosStoreLookupResult | null;
+  swUpdateAvailable?: boolean;
+  universalUpdateState?: UniversalUpdateState;
   onOpenRules?: () => void;
   onOpenFaq?: () => void;
 }
@@ -59,6 +76,11 @@ export function AboutAppModal({
   onClose,
   paymentSettings,
   publicShareOrigin = '',
+  appRelease: externalAppRelease = null,
+  appVersionInfo: externalVersionInfo = null,
+  iosStoreLookup: externalIosLookup = null,
+  swUpdateAvailable = false,
+  universalUpdateState: _externalUniversalState,
   onOpenRules,
   onOpenFaq,
 }: AboutAppModalProps) {
@@ -66,6 +88,15 @@ export function AboutAppModal({
   const [serverApkVersion, setServerApkVersion] = useState('');
   const [serverApkUrl, setServerApkUrl] = useState('');
   const [serverApkSizeBytes, setServerApkSizeBytes] = useState(0);
+  const [serverMobileConfig, setServerMobileConfig] = useState<MobileAppConfig | null>(null);
+  const [liveAppRelease, setLiveAppRelease] = useState<Omit<AppReleaseSettings, 'updatedAt'> | null>(
+    externalAppRelease
+  );
+  const [liveVersionInfo, setLiveVersionInfo] = useState<AppVersionApiResponse | null>(
+    externalVersionInfo
+  );
+  const [liveIosLookup, setLiveIosLookup] = useState<IosStoreLookupResult | null>(externalIosLookup);
+  const [nativeInstalledVersion, setNativeInstalledVersion] = useState('');
   const [serverIosIpaUrl, setServerIosIpaUrl] = useState('');
   const [serverIosIpaAvailable, setServerIosIpaAvailable] = useState(false);
   const [serverIosIpaSizeBytes, setServerIosIpaSizeBytes] = useState(0);
@@ -93,6 +124,28 @@ export function AboutAppModal({
   const isIOSDevice = device.isIOS;
 
   useEffect(() => {
+    let active = true;
+    void getNativeCapacitorAppVersionAsync().then((ver) => {
+      if (active && ver) setNativeInstalledVersion(ver);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (externalAppRelease) setLiveAppRelease(externalAppRelease);
+  }, [externalAppRelease]);
+
+  useEffect(() => {
+    if (externalVersionInfo) setLiveVersionInfo(externalVersionInfo);
+  }, [externalVersionInfo]);
+
+  useEffect(() => {
+    if (externalIosLookup) setLiveIosLookup(externalIosLookup);
+  }, [externalIosLookup]);
+
+  useEffect(() => {
     return () => {
       if (readyBlobUrl) {
         try {
@@ -110,6 +163,12 @@ export function AboutAppModal({
     publicShareOrigin,
     serverApkUrl,
     serverApkVersion,
+    liveAppRelease,
+    liveVersionInfo,
+    liveIosLookup,
+    serverMobileConfig,
+    nativeInstalledVersion,
+    swUpdateAvailable,
   });
   latestCheckContextRef.current = {
     liveFirestoreSettings,
@@ -117,6 +176,12 @@ export function AboutAppModal({
     publicShareOrigin,
     serverApkUrl,
     serverApkVersion,
+    liveAppRelease,
+    liveVersionInfo,
+    liveIosLookup,
+    serverMobileConfig,
+    nativeInstalledVersion,
+    swUpdateAvailable,
   };
   const checkingInFlightRef = useRef(false);
 
@@ -136,8 +201,10 @@ export function AboutAppModal({
       let firestoreOk = false;
       let serverHttpOk = false;
       let freshFsSettings: Partial<PaymentSettings> = {};
-      let freshServerVer = '';
-      let freshServerUrl = '';
+      let freshAppRelease = ctx.liveAppRelease;
+      let freshVerInfo = ctx.liveVersionInfo;
+      let freshIosLookup = ctx.liveIosLookup;
+      let freshMobileCfg = ctx.serverMobileConfig;
 
       const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
         new Promise<T>((resolve, reject) => {
@@ -154,10 +221,14 @@ export function AboutAppModal({
           );
         });
 
-      const [fsResult, httpResult] = await Promise.allSettled([
-        withTimeout(getDocFromServer(doc(db, 'settings', 'paymentConfig')), 6000),
-        fetchMobileAppConfig(true),
-      ]);
+      const [fsResult, releaseResult, httpResult, appVerResult, iosStoreResult] =
+        await Promise.allSettled([
+          withTimeout(getDocFromServer(doc(db, 'settings', 'paymentConfig')), 6000),
+          withTimeout(getDocFromServer(doc(db, 'settings', 'appRelease')), 6000),
+          fetchMobileAppConfig(true),
+          fetchAppVersionInfo(true),
+          fetchIosStoreLookup(),
+        ]);
 
       if (fsResult.status === 'fulfilled') {
         firestoreOk = true;
@@ -167,18 +238,23 @@ export function AboutAppModal({
         }
       }
 
+      if (releaseResult.status === 'fulfilled') {
+        firestoreOk = true;
+        if (releaseResult.value.exists()) {
+          freshAppRelease = releaseResult.value.data() as Omit<AppReleaseSettings, 'updatedAt'>;
+          setLiveAppRelease(freshAppRelease);
+        }
+      }
+
       if (httpResult.status === 'fulfilled') {
         serverHttpOk = true;
         const cfg = httpResult.value;
-        freshServerVer = normalizeAppVersion(cfg.androidApkVersion || cfg.iosAppVersion);
+        freshMobileCfg = cfg;
+        setServerMobileConfig(cfg);
+        const freshServerVer = normalizeAppVersion(cfg.androidApkVersion || cfg.iosAppVersion);
         if (freshServerVer) setServerApkVersion(freshServerVer);
-        if (cfg.androidApkUrl) {
-          freshServerUrl = cfg.androidApkUrl;
-          setServerApkUrl(cfg.androidApkUrl);
-        }
-        if (cfg.androidApkSizeBytes > 0) {
-          setServerApkSizeBytes(cfg.androidApkSizeBytes);
-        }
+        if (cfg.androidApkUrl) setServerApkUrl(cfg.androidApkUrl);
+        if (cfg.androidApkSizeBytes > 0) setServerApkSizeBytes(cfg.androidApkSizeBytes);
         if (cfg.iosIpaUrl) setServerIosIpaUrl(cfg.iosIpaUrl);
         setServerIosIpaAvailable(Boolean(cfg.iosIpaAvailable && cfg.iosIpaUrl));
         if (cfg.iosIpaSizeBytes > 0) setServerIosIpaSizeBytes(cfg.iosIpaSizeBytes);
@@ -187,36 +263,42 @@ export function AboutAppModal({
         if (cfg.minIosVersion) setMinIosVersion(cfg.minIosVersion);
       }
 
-      const effectiveLatestInput =
-        normalizeAppVersion(freshFsSettings.androidLatestVersion) ||
-        normalizeAppVersion(ctx.liveFirestoreSettings?.androidLatestVersion) ||
-        ctx.paymentSettings.androidLatestVersion;
-      const effectiveUpdateUrl =
-        freshFsSettings.androidUpdateUrl ??
-        ctx.liveFirestoreSettings?.androidUpdateUrl ??
-        ctx.paymentSettings.androidUpdateUrl;
-      const effectiveNotes =
-        freshFsSettings.androidUpdateNotes ??
-        ctx.liveFirestoreSettings?.androidUpdateNotes ??
-        ctx.paymentSettings.androidUpdateNotes;
-      const effectiveForce =
-        freshFsSettings.forceAndroidUpdate ??
-        ctx.liveFirestoreSettings?.forceAndroidUpdate ??
-        ctx.paymentSettings.forceAndroidUpdate;
-      const effectiveOrigin =
-        freshFsSettings.publicShareOrigin ||
-        ctx.liveFirestoreSettings?.publicShareOrigin ||
-        ctx.paymentSettings.publicShareOrigin;
+      if (appVerResult.status === 'fulfilled' && appVerResult.value) {
+        serverHttpOk = true;
+        freshVerInfo = appVerResult.value;
+        setLiveVersionInfo(appVerResult.value);
+      }
 
-      const nextState = computeAndroidUpdateState({
-        androidLatestVersion: effectiveLatestInput,
-        androidUpdateUrl: effectiveUpdateUrl,
-        androidUpdateNotes: effectiveNotes,
-        forceAndroidUpdate: effectiveForce,
-        paymentSettingsOrigin: effectiveOrigin,
-        publicShareOrigin: ctx.publicShareOrigin,
-        serverApkVersion: freshServerVer || ctx.serverApkVersion,
-        serverApkUrl: freshServerUrl || ctx.serverApkUrl,
+      if (iosStoreResult.status === 'fulfilled' && iosStoreResult.value) {
+        freshIosLookup = iosStoreResult.value;
+        setLiveIosLookup(iosStoreResult.value);
+      }
+
+      const nextState = computeUniversalUpdateState({
+        installedVersion: ctx.nativeInstalledVersion || undefined,
+        currentBuildId: APP_BUILD_ID,
+        appRelease: freshAppRelease,
+        legacyPaymentSettings: {
+          androidLatestVersion:
+            normalizeAppVersion(freshFsSettings.androidLatestVersion) ||
+            ctx.paymentSettings.androidLatestVersion,
+          androidUpdateUrl:
+            freshFsSettings.androidUpdateUrl ?? ctx.paymentSettings.androidUpdateUrl,
+          androidUpdateNotes:
+            freshFsSettings.androidUpdateNotes ?? ctx.paymentSettings.androidUpdateNotes,
+          forceAndroidUpdate:
+            freshFsSettings.forceAndroidUpdate ?? ctx.paymentSettings.forceAndroidUpdate,
+          publicShareOrigin:
+            freshFsSettings.publicShareOrigin ||
+            ctx.paymentSettings.publicShareOrigin ||
+            ctx.publicShareOrigin,
+        },
+        appVersionInfo: freshVerInfo,
+        mobileAppConfig: freshMobileCfg,
+        iosStoreLookup: freshIosLookup,
+        swUpdateAvailable:
+          ctx.swUpdateAvailable ||
+          (typeof window !== 'undefined' && Boolean(window.__QISMAT_SW_UPDATE_READY__)),
         serverConfigChecked: true,
       });
 
@@ -225,9 +307,11 @@ export function AboutAppModal({
       if (!firestoreOk && !serverHttpOk) {
         setCheckFailed(true);
         if (showFeedback) {
-          setCookieBlocked(true);
+          if (!isIOSDevice) setCookieBlocked(true);
           setStatusMessage(
-            'Could not reach live update server right now. Check your internet connection or tap "Open Download Page in New Tab" below to get the latest APK.'
+            isIOSDevice
+              ? 'Could not reach live update server right now. Please check your internet connection and try again.'
+              : 'Could not reach live update server right now. Check your internet connection or tap "Open Download Page in New Tab" below.'
           );
         }
         return;
@@ -236,15 +320,15 @@ export function AboutAppModal({
       if (showFeedback) {
         setStatusMessage(
           nextState.hasUpdate
-            ? `New version v${nextState.latestVersion} found! Tap "Update App Now" below to download and install automatically.`
-            : `Verified live firmware — you are running the latest version (v${nextState.installedVersion}).`
+            ? `New version v${nextState.latestVersion} found! Tap "Update Now" below to apply the update safely.`
+            : `Verified live release — you are running the latest version (v${nextState.installedVersion}).`
         );
       }
     } finally {
       checkingInFlightRef.current = false;
       setChecking(false);
     }
-  }, []);
+  }, [isIOSDevice]);
 
   useEffect(() => {
     if (!open) return;
@@ -255,24 +339,36 @@ export function AboutAppModal({
 
   const updateInfo = useMemo(
     () =>
-      computeAndroidUpdateState({
-        androidLatestVersion:
-          normalizeAppVersion(liveFirestoreSettings?.androidLatestVersion) ||
-          paymentSettings.androidLatestVersion,
-        androidUpdateUrl:
-          liveFirestoreSettings?.androidUpdateUrl ?? paymentSettings.androidUpdateUrl,
-        androidUpdateNotes:
-          liveFirestoreSettings?.androidUpdateNotes ?? paymentSettings.androidUpdateNotes,
-        forceAndroidUpdate:
-          liveFirestoreSettings?.forceAndroidUpdate ?? paymentSettings.forceAndroidUpdate,
-        paymentSettingsOrigin:
-          liveFirestoreSettings?.publicShareOrigin || paymentSettings.publicShareOrigin,
-        publicShareOrigin,
-        serverApkVersion,
-        serverApkUrl,
+      computeUniversalUpdateState({
+        installedVersion: nativeInstalledVersion || undefined,
+        currentBuildId: APP_BUILD_ID,
+        appRelease: liveAppRelease,
+        legacyPaymentSettings: {
+          androidLatestVersion:
+            normalizeAppVersion(liveFirestoreSettings?.androidLatestVersion) ||
+            paymentSettings.androidLatestVersion,
+          androidUpdateUrl:
+            liveFirestoreSettings?.androidUpdateUrl ?? paymentSettings.androidUpdateUrl,
+          androidUpdateNotes:
+            liveFirestoreSettings?.androidUpdateNotes ?? paymentSettings.androidUpdateNotes,
+          forceAndroidUpdate:
+            liveFirestoreSettings?.forceAndroidUpdate ?? paymentSettings.forceAndroidUpdate,
+          publicShareOrigin:
+            liveFirestoreSettings?.publicShareOrigin ||
+            paymentSettings.publicShareOrigin ||
+            publicShareOrigin,
+        },
+        appVersionInfo: liveVersionInfo,
+        mobileAppConfig: serverMobileConfig,
+        iosStoreLookup: liveIosLookup,
+        swUpdateAvailable:
+          swUpdateAvailable ||
+          (typeof window !== 'undefined' && Boolean(window.__QISMAT_SW_UPDATE_READY__)),
         serverConfigChecked: checkedOnce,
       }),
     [
+      nativeInstalledVersion,
+      liveAppRelease,
       liveFirestoreSettings,
       paymentSettings.androidLatestVersion,
       paymentSettings.androidUpdateUrl,
@@ -280,8 +376,10 @@ export function AboutAppModal({
       paymentSettings.forceAndroidUpdate,
       paymentSettings.publicShareOrigin,
       publicShareOrigin,
-      serverApkVersion,
-      serverApkUrl,
+      liveVersionInfo,
+      serverMobileConfig,
+      liveIosLookup,
+      swUpdateAvailable,
       checkedOnce,
     ]
   );
@@ -310,6 +408,20 @@ export function AboutAppModal({
 
     if (isIOSDevice) {
       setDownloadProgress(null);
+      if (updateInfo.iosAppStoreUrl) {
+        markPendingUpdateVerification({
+          targetVersion,
+          previousVersion: updateInfo.installedVersion,
+          platform: updateInfo.platform,
+          publishedReleaseId: updateInfo.publishedReleaseId,
+        });
+        await openExternalUrlInBrowser(updateInfo.iosAppStoreUrl);
+        setResultMode('direct_download');
+        setStatusMessage(
+          `Opened Apple App Store for QismatDraw iOS v${targetVersion}. Tap Update in App Store.`
+        );
+        return;
+      }
       const effectiveOrigin =
         liveFirestoreSettings?.publicShareOrigin ||
         paymentSettings.publicShareOrigin ||
@@ -411,6 +523,38 @@ export function AboutAppModal({
       return;
     }
 
+    // On Web (non-native desktop/mobile browser), updates refresh caches & SW safely when updating
+    if (!saveToDownloadsOnly && updateInfo.destination === 'web_sw_refresh') {
+      setStatusMessage('Updating web application cache and reloading...');
+      await applyWebAppUpdateSafely({
+        targetVersion,
+        targetBuildId: liveVersionInfo?.webBuildId,
+        publishedReleaseId: updateInfo.publishedReleaseId,
+      });
+      return;
+    }
+
+    // On Android native when Play Store / In-App Update is active
+    if (!saveToDownloadsOnly && updateInfo.destination === 'play_in_app_or_store') {
+      markPendingUpdateVerification({
+        targetVersion,
+        previousVersion: updateInfo.installedVersion,
+        platform: 'android',
+        publishedReleaseId: updateInfo.publishedReleaseId,
+      });
+      const playRes = await startGooglePlayInAppUpdateFlow(updateInfo.isMandatory);
+      if (playRes === 'started') {
+        setResultMode('direct_download');
+        setStatusMessage(`Google Play In-App Update started for v${targetVersion}.`);
+        return;
+      }
+      if (openAndroidPlayStorePage(updateInfo.playStoreUrl)) {
+        setResultMode('direct_download');
+        setStatusMessage(`Opened Google Play Store for QismatDraw v${targetVersion}.`);
+        return;
+      }
+    }
+
     const targetFilename = `QismatDraw-v${targetVersion}.apk`;
 
     if (saveToDownloadsOnly && isNative && !isNativeDownloadsFolderSaverAvailable()) {
@@ -436,7 +580,23 @@ export function AboutAppModal({
     });
 
     const res = await startSameWindowApkUpdate({
-      updateInfo,
+      updateInfo: {
+        hasUpdate: updateInfo.hasUpdate,
+        latestVersion: updateInfo.latestVersion,
+        installedVersion: updateInfo.installedVersion,
+        hostedApkVersion: updateInfo.hostedApkVersion,
+        updateUrl: updateInfo.updatePageUrl,
+        directApkUrl: updateInfo.directApkUrl,
+        hasCustomUpdateUrl: Boolean(
+          liveAppRelease?.androidApkUrl || paymentSettings.androidUpdateUrl
+        ),
+        hasExternalUpdateUrl: Boolean(
+          updateInfo.directApkUrl && !updateInfo.directApkUrl.includes('/downloads/qismatdraw.apk')
+        ),
+        staleServerApkMismatch: updateInfo.staleServerApkMismatch,
+        releaseNotes: updateInfo.releaseNotes,
+        isForced: updateInfo.isMandatory,
+      },
       isNative,
       overrideUrls,
       targetVersionOverride: targetVersion,
@@ -564,9 +724,17 @@ export function AboutAppModal({
           <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 space-y-3">
             <button
               type="button"
-              disabled={isBusyDownloading}
-              onClick={() => void handleDownloadCurrentVersion()}
-              title={`Tap to download v${updateInfo.installedVersion} directly to mobile Downloads`}
+              disabled={isBusyDownloading || checking}
+              onClick={() =>
+                void (!isIOSDevice && updateInfo.destination !== 'web_sw_refresh'
+                  ? handleDownloadCurrentVersion()
+                  : checkForUpdates(true))
+              }
+              title={
+                !isIOSDevice && updateInfo.destination !== 'web_sw_refresh'
+                  ? `Tap to download v${updateInfo.installedVersion} directly to mobile Downloads`
+                  : `Check live release status for v${updateInfo.installedVersion}`
+              }
               className="w-full flex items-center justify-between gap-2 text-left rounded-xl px-2 py-1.5 -mx-2 hover:bg-indigo-50/90 active:bg-indigo-100/80 transition-colors cursor-pointer disabled:opacity-65 group"
             >
               <div className="min-w-0">
@@ -577,14 +745,18 @@ export function AboutAppModal({
                 <div className="text-[10px] text-[#312ECB] font-semibold pl-6">
                   {downloadingCurrent
                     ? t('about.downloadingCurrent')
-                    : 'Tap version to save to mobile Downloads'}
+                    : !isIOSDevice && updateInfo.destination !== 'web_sw_refresh'
+                      ? 'Tap version to save to mobile Downloads'
+                      : 'Verified active build · Tap to check updates'}
                 </div>
               </div>
               <span className="font-mono-tabular text-xs font-extrabold text-white bg-[#312ECB] group-hover:bg-[#2522B4] px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 shrink-0 shadow-xs">
-                {downloadingCurrent ? (
+                {downloadingCurrent || checking ? (
                   <RefreshCw className="w-3 h-3 animate-spin" />
-                ) : (
+                ) : !isIOSDevice && updateInfo.destination !== 'web_sw_refresh' ? (
                   <Download className="w-3 h-3" />
+                ) : (
+                  <CheckCircle2 className="w-3 h-3" />
                 )}
                 <span>v{updateInfo.installedVersion}</span>
               </span>
@@ -609,7 +781,9 @@ export function AboutAppModal({
               onClick={() =>
                 void (updateInfo.hasUpdate
                   ? handleStartUpdateDownload()
-                  : handleDownloadCurrentVersion())
+                  : !isIOSDevice && updateInfo.destination !== 'web_sw_refresh'
+                    ? handleDownloadCurrentVersion()
+                    : checkForUpdates(true))
               }
               className="w-full flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-200/80 text-left hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-65"
             >
@@ -706,30 +880,32 @@ export function AboutAppModal({
                 )}
               </button>
 
-              <button
-                type="button"
-                disabled={isBusyDownloading}
-                onClick={() => void handleDownloadCurrentVersion()}
-                className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-50 border border-indigo-200 disabled:opacity-65 text-[#312ECB] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                {downloadingCurrent ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>
-                      {downloadProgress && downloadProgress.percent !== null
-                        ? `${t('about.downloadingCurrent')} ${downloadProgress.percent}%`
-                        : t('about.downloadingCurrent')}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-3.5 h-3.5" />
-                    <span>
-                      {t('about.downloadCurrentVersion')} (v{updateInfo.installedVersion})
-                    </span>
-                  </>
-                )}
-              </button>
+              {!isIOSDevice && updateInfo.destination !== 'web_sw_refresh' && (
+                <button
+                  type="button"
+                  disabled={isBusyDownloading}
+                  onClick={() => void handleDownloadCurrentVersion()}
+                  className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-50 border border-indigo-200 disabled:opacity-65 text-[#312ECB] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  {downloadingCurrent ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>
+                        {downloadProgress && downloadProgress.percent !== null
+                          ? `${t('about.downloadingCurrent')} ${downloadProgress.percent}%`
+                          : t('about.downloadingCurrent')}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3.5 h-3.5" />
+                      <span>
+                        {t('about.downloadCurrentVersion')} (v{updateInfo.installedVersion})
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
 
               <div className="flex items-start gap-1.5 text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
@@ -752,30 +928,32 @@ export function AboutAppModal({
               </div>
 
               <div className="space-y-2">
-                <button
-                  type="button"
-                  disabled={isBusyDownloading}
-                  onClick={() => void handleDownloadCurrentVersion()}
-                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer disabled:opacity-60"
-                >
-                  {downloadingCurrent ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>
-                        {downloadProgress && downloadProgress.percent !== null
-                          ? `${t('about.downloadingCurrent')} ${downloadProgress.percent}%`
-                          : t('about.downloadingCurrent')}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Download className="w-3.5 h-3.5" />
-                      <span>
-                        {t('about.downloadCurrentVersion')} (v{updateInfo.installedVersion})
-                      </span>
-                    </>
-                  )}
-                </button>
+                {!isIOSDevice && updateInfo.destination !== 'web_sw_refresh' && (
+                  <button
+                    type="button"
+                    disabled={isBusyDownloading}
+                    onClick={() => void handleDownloadCurrentVersion()}
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer disabled:opacity-60"
+                  >
+                    {downloadingCurrent ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>
+                          {downloadProgress && downloadProgress.percent !== null
+                            ? `${t('about.downloadingCurrent')} ${downloadProgress.percent}%`
+                            : t('about.downloadingCurrent')}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>
+                          {t('about.downloadCurrentVersion')} (v{updateInfo.installedVersion})
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={checking || isBusyDownloading}

@@ -28,6 +28,7 @@ import {
   downloadVerifiedApkFile,
   downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
+  openInstalledApplication,
   resolvePublicMobilePackageUrl,
   type ApkDownloadProgress,
   type MobileAppConfig,
@@ -38,14 +39,19 @@ import {
 } from '../lib/mobileSessionBridge';
 import {
   getPushPermissionState,
+  openNativeAppNotificationSettings,
   requestAppPushPermission,
+  sendTestPushNotification,
+  subscribePushStateChanges,
   type PushPermissionState,
 } from '../lib/pushNotificationService';
+import type { AppReleaseSettings } from '../types/draw';
 import { BrandLogo } from './BrandLogo';
 
 interface AppDownloadOptionsProps {
   compact?: boolean;
   publicShareOrigin?: string;
+  appRelease?: Omit<AppReleaseSettings, 'updatedAt'> | null;
   onSuccessClose?: () => void;
 }
 
@@ -91,19 +97,32 @@ async function openUrlInNativeOrSystemBrowser(targetUrl: string): Promise<boolea
 export function AppDownloadOptions({
   compact = false,
   publicShareOrigin,
+  appRelease = null,
   onSuccessClose,
 }: AppDownloadOptionsProps) {
-  const { isInstallable, isInstalled, install, markInstalled } = usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    installMethod,
+    install,
+    markInstalled,
+    markNativeAppInstalled,
+    recheckInstalled,
+  } = usePWAInstall();
   const [device, setDevice] = useState<DetectedDeviceInfo>(() => detectDeviceInfo());
   const [config, setConfig] = useState<MobileAppConfig>(DEFAULT_MOBILE_APP_CONFIG);
   const [configLoading, setConfigLoading] = useState(true);
   const [configError, setConfigError] = useState(false);
   const [installingPwa, setInstallingPwa] = useState(false);
+  const [openingPlatform, setOpeningPlatform] = useState<'android' | 'ios' | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedDeviceLink, setCopiedDeviceLink] = useState(false);
-  const [showAlternateMobilePlatform, setShowAlternateMobilePlatform] = useState(false);
   const [pushState, setPushState] = useState<PushPermissionState>(() => getPushPermissionState());
   const [pushFeedback, setPushFeedback] = useState<string>('');
+  const [pushActionHint, setPushActionHint] = useState<{
+    needsNewTab?: boolean;
+    needsAppSettings?: boolean;
+  }>({});
   const [pushBusy, setPushBusy] = useState(false);
   const [apkDownloading, setApkDownloading] = useState(false);
   const [iosDownloading, setIosDownloading] = useState(false);
@@ -123,6 +142,50 @@ export function AppDownloadOptions({
   const autoDownloadTriggeredRef = useRef(false);
   const readyBlobUrlRef = useRef<string>('');
   const iosReadyBlobUrlRef = useRef<string>('');
+  const pendingInstallRef = useRef<{
+    platform: 'android' | 'ios';
+    source: 'native' | 'webclip';
+    leftAt: number | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleVisibility = () => {
+      const pending = pendingInstallRef.current;
+      if (!pending) return;
+      if (document.visibilityState === 'hidden') {
+        pending.leftAt = Date.now();
+      } else if (document.visibilityState === 'visible' && pending.leftAt) {
+        if (Date.now() - pending.leftAt >= 1200) {
+          markNativeAppInstalled(pending.platform, pending.source);
+          pendingInstallRef.current = null;
+          void recheckInstalled();
+        }
+      }
+    };
+    const handleBlur = () => {
+      const pending = pendingInstallRef.current;
+      if (pending && !pending.leftAt) {
+        pending.leftAt = Date.now();
+      }
+    };
+    const handleFocus = () => {
+      const pending = pendingInstallRef.current;
+      if (pending && pending.leftAt && Date.now() - pending.leftAt >= 1200) {
+        markNativeAppInstalled(pending.platform, pending.source);
+        pendingInstallRef.current = null;
+        void recheckInstalled();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [markNativeAppInstalled, recheckInstalled]);
 
   useEffect(() => {
     return () => {
@@ -162,9 +225,13 @@ export function AppDownloadOptions({
     setDevice(detectDeviceInfo());
     setPushState(getPushPermissionState());
     void loadConfig(false);
+    return subscribePushStateChanges((nextState) => {
+      setPushState(nextState);
+    });
   }, [loadConfig]);
 
   const isInsideNativeApp = device.isNativeWrapper || isRunningInsideNativeWrapper();
+  const isAppInstalled = isInstalled || isInsideNativeApp || device.isStandalone;
   const downloadShareUrl = buildAppDownloadShareUrl(publicShareOrigin);
   const currentTabDownloadUrl = buildCurrentOriginDownloadUrl(true);
   const currentOriginViewUrl = buildCurrentOriginDownloadUrl(false);
@@ -210,10 +277,29 @@ export function AppDownloadOptions({
   const handleEnablePush = async () => {
     setPushBusy(true);
     setPushFeedback('');
+    setPushActionHint({});
     try {
       const res = await requestAppPushPermission();
       setPushState(res.state);
       setPushFeedback(res.message);
+      setPushActionHint({
+        needsNewTab: res.needsNewTab,
+        needsAppSettings: res.needsAppSettings,
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushBusy(true);
+    try {
+      const ok = await sendTestPushNotification();
+      setPushFeedback(
+        ok
+          ? 'Test notification sent! Check your browser or mobile notification bar.'
+          : 'Could not display test notification right now.'
+      );
     } finally {
       setPushBusy(false);
     }
@@ -287,6 +373,7 @@ export function AppDownloadOptions({
           kind: 'ok',
           message: `${apkFilename}${verifiedSizeLabel} download started! Check Chrome Downloads to install, or tap "Save ${apkFilename} Now" below if saving did not start automatically.`,
         });
+        pendingInstallRef.current = { platform: 'android', source: 'native', leftAt: null };
         return;
       }
 
@@ -348,6 +435,11 @@ export function AppDownloadOptions({
             message:
               'iOS profile prompt opened — tap Allow, then Close, then open iPhone Settings → Profile Downloaded → Install.',
           });
+          pendingInstallRef.current = {
+            platform: 'ios',
+            source: config.iosIpaAvailable || String(appRelease?.iosAppStoreUrl || '').trim() ? 'native' : 'webclip',
+            leftAt: null,
+          };
         } else {
           if (res.blobUrl) {
             if (iosReadyBlobUrlRef.current && iosReadyBlobUrlRef.current !== res.blobUrl) {
@@ -441,15 +533,78 @@ export function AppDownloadOptions({
     isRunningInIframe,
   ]);
 
+  const playStoreUrl = String(appRelease?.androidPlayStoreUrl || '').trim();
+  const iosAppStoreUrl = String(appRelease?.iosAppStoreUrl || '').trim();
+
+  const handleOpenInstalledApp = useCallback(
+    async (targetPlatform: 'android' | 'ios') => {
+      if (openingPlatform) return;
+      if (isInsideNativeApp || device.isStandalone) {
+        if (onSuccessClose) {
+          onSuccessClose();
+          return;
+        }
+        window.location.assign('/');
+        return;
+      }
+      setOpeningPlatform(targetPlatform);
+      try {
+        const preferNativeScheme =
+          targetPlatform === 'ios'
+            ? Boolean(config.iosIpaAvailable || iosAppStoreUrl || installMethod === 'native')
+            : true;
+        const res = await openInstalledApplication({
+          platform: device.platform === 'desktop' ? targetPlatform : device.platform,
+          browserHint: device.browserHint,
+          androidPackageId: config.androidPackageId,
+          preferNativeScheme,
+          isAlreadyInApp: isInsideNativeApp || device.isStandalone,
+        });
+        if (!res.launched) {
+          if (targetPlatform === 'ios') {
+            setIosStatus({
+              kind: 'ok',
+              message:
+                res.reason === 'webclip_home_screen'
+                  ? 'QismatDraw is installed on your iPhone Home Screen — tap the QismatDraw icon on your Home Screen to open it, or tap Download Again to reinstall.'
+                  : 'Tap QismatDraw on your Home Screen to open, or tap Download Again to reinstall.',
+            });
+          } else {
+            setApkStatus({
+              kind: 'ok',
+              message:
+                'Tap QismatDraw on your home screen or app drawer to open, or tap Download Again to reinstall.',
+            });
+          }
+        }
+      } finally {
+        setOpeningPlatform(null);
+      }
+    },
+    [
+      config.androidPackageId,
+      config.iosIpaAvailable,
+      device.browserHint,
+      device.isStandalone,
+      device.platform,
+      installMethod,
+      iosAppStoreUrl,
+      isInsideNativeApp,
+      onSuccessClose,
+      openingPlatform,
+    ]
+  );
+
+  // Strictly show Android-only on Android, iOS-only on iOS, and both on Desktop
   const showAndroidPrimary =
-    device.platform === 'android' ||
-    device.platform === 'desktop' ||
-    (device.platform === 'ios' && showAlternateMobilePlatform);
+    device.platform !== 'ios' &&
+    !device.isIOS &&
+    (device.platform === 'android' || device.platform === 'desktop');
 
   const showIosPrimary =
     device.platform === 'ios' ||
-    device.platform === 'desktop' ||
-    (device.platform === 'android' && showAlternateMobilePlatform);
+    device.isIOS ||
+    device.platform === 'desktop';
 
   const apkSizeLabel = formatPackageSize(config.androidApkSizeBytes);
   const ipaSizeLabel = formatPackageSize(config.iosIpaSizeBytes);
@@ -544,157 +699,235 @@ export function AppDownloadOptions({
               </a>
             </div>
           </div>
-        ) : config.androidApkAvailable && config.androidApkUrl ? (
+        ) : (
           <div className="space-y-2.5">
-            <button
-              type="button"
-              disabled={apkDownloading}
-              onClick={() => void handleDownloadAndroidApk(true)}
-              className="w-full py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
-            >
-              {apkDownloading ? (
-                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4 shrink-0" />
-              )}
-              <span>
-                {isInsideNativeApp
-                  ? 'App Already Installed · Download APK in Chrome'
-                  : apkDownloading
-                    ? downloadProgress && downloadProgress.percent !== null
-                      ? `Downloading Verified APK... ${downloadProgress.percent}%`
-                      : 'Downloading Verified APK...'
-                    : `Download Android APK (v${config.androidApkVersion}${
-                        apkSizeLabel ? ` · ${apkSizeLabel}` : ''
-                      })`}
-              </span>
-            </button>
-
-            {apkDownloading && downloadProgress && (
-              <div className="space-y-1">
-                <div className="w-full h-2 rounded-full bg-emerald-100 overflow-hidden">
-                  <div
-                    className="h-full bg-emerald-600 transition-all duration-150"
-                    style={{
-                      width: `${Math.max(4, downloadProgress.percent ?? 15)}%`,
-                    }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[10px] font-semibold text-emerald-900 font-mono-tabular">
-                  <span>Verifying signed Android package...</span>
-                  <span>
-                    {formatPackageSize(downloadProgress.receivedBytes) || '0 MB'}
-                    {downloadProgress.totalBytes > 0
-                      ? ` / ${formatPackageSize(downloadProgress.totalBytes)}`
-                      : ''}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {apkStatus.kind !== 'idle' && apkStatus.message && (
-              <div
-                className={`text-[11px] leading-relaxed rounded-xl p-3 border space-y-2 ${
-                  apkStatus.kind === 'ok'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
-                }`}
+            {playStoreUrl && (
+              <a
+                href={playStoreUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
               >
-                <p>{apkStatus.message}</p>
-                {apkStatus.kind === 'ok' && (readyBlobUrl || readyDirectUrl) && (
-                  <a
-                    href={readyBlobUrl || readyDirectUrl}
-                    download={apkFilename}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Save {apkFilename} Now
-                  </a>
-                )}
-                {apkStatus.kind === 'warn' && (
-                  <div className="flex flex-wrap gap-2">
-                    <a
-                      href={currentTabDownloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold hover:bg-amber-950 transition-colors"
+                <ExternalLink className="w-4 h-4 shrink-0" />
+                <span>Get on Google Play Store</span>
+              </a>
+            )}
+            {config.androidApkAvailable && config.androidApkUrl && (
+              <>
+                {isAppInstalled ? (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={apkDownloading || openingPlatform !== null}
+                      onClick={() => void handleOpenInstalledApp('android')}
+                      className="w-full py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      Open Download Page in New Tab
-                    </a>
-                    {device.platform === 'android' && (
+                      {openingPlatform === 'android' ? (
+                        <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                      ) : (
+                        <ExternalLink className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>Open Application</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={apkDownloading || openingPlatform !== null}
+                      onClick={() => void handleDownloadAndroidApk(true)}
+                      className="w-full py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                    >
+                      {apkDownloading ? (
+                        <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>
+                        {apkDownloading
+                          ? downloadProgress && downloadProgress.percent !== null
+                            ? `Downloading Verified APK... ${downloadProgress.percent}%`
+                            : 'Downloading Verified APK...'
+                          : 'Download Again'}
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={apkDownloading}
+                    onClick={() => void handleDownloadAndroidApk(true)}
+                    className="w-full py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                  >
+                    {apkDownloading ? (
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                    ) : (
+                      <Download className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {apkDownloading
+                        ? downloadProgress && downloadProgress.percent !== null
+                          ? `Downloading Verified APK... ${downloadProgress.percent}%`
+                          : 'Downloading Verified APK...'
+                        : `Download Android APK (v${config.androidApkVersion}${
+                            apkSizeLabel ? ` · ${apkSizeLabel}` : ''
+                          })`}
+                    </span>
+                  </button>
+                )}
+
+                {apkDownloading && downloadProgress && (
+                  <div className="space-y-1">
+                    <div className="w-full h-2 rounded-full bg-emerald-100 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 transition-all duration-150"
+                        style={{
+                          width: `${Math.max(4, downloadProgress.percent ?? 15)}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-semibold text-emerald-900 font-mono-tabular">
+                      <span>Verifying signed Android package...</span>
+                      <span>
+                        {formatPackageSize(downloadProgress.receivedBytes) || '0 MB'}
+                        {downloadProgress.totalBytes > 0
+                          ? ` / ${formatPackageSize(downloadProgress.totalBytes)}`
+                          : ''}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {apkStatus.kind !== 'idle' && apkStatus.message && (
+                  <div
+                    className={`text-[11px] leading-relaxed rounded-xl p-3 border space-y-2 ${
+                      apkStatus.kind === 'ok'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    <p>{apkStatus.message}</p>
+                    {apkStatus.kind === 'ok' && (readyBlobUrl || readyDirectUrl) && (
                       <a
-                        href={buildChromeIntentUrl(currentTabDownloadUrl)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors"
+                        href={readyBlobUrl || readyDirectUrl}
+                        download={apkFilename}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        Open in Chrome
+                        Save {apkFilename} Now
                       </a>
                     )}
-                    {downloadShareUrl !== currentOriginViewUrl && (
-                      <a
-                        href={downloadShareUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        Open Public Link
-                      </a>
+                    {apkStatus.kind === 'warn' && (
+                      <div className="flex flex-wrap gap-2">
+                        <a
+                          href={currentTabDownloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 text-white font-bold hover:bg-amber-950 transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Open Download Page in New Tab
+                        </a>
+                        {device.platform === 'android' && (
+                          <a
+                            href={buildChromeIntentUrl(currentTabDownloadUrl)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Open in Chrome
+                          </a>
+                        )}
+                        {downloadShareUrl !== currentOriginViewUrl && (
+                          <a
+                            href={downloadShareUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition-colors"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open Public Link
+                          </a>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
-            )}
 
-            <div className="text-[11px] text-zinc-600 leading-relaxed bg-zinc-50 border border-zinc-200 rounded-xl p-3 space-y-1.5">
-              <div>
-                <strong>1.</strong> Tap the downloaded <strong>{apkFilename}</strong> file in Chrome Downloads or your Files app.
-              </div>
-              <div>
-                <strong>2.</strong> Allow <strong>&ldquo;Install unknown apps&rdquo;</strong> if Android asks, then tap <strong>Install</strong>.
-              </div>
-              <div className="pt-1 border-t border-zinc-200/80 text-[#0B1B7D] font-semibold flex flex-wrap items-center justify-between gap-2">
-                <span>Zero-warning option: tap Chrome menu (⋮) → Install app.</span>
-                {isInstallable && (
-                  <button
-                    type="button"
-                    disabled={installingPwa}
-                    onClick={handleInstallAndroidPwa}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] font-bold cursor-pointer disabled:opacity-60"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>{installingPwa ? 'Installing...' : 'Install Directly'}</span>
-                  </button>
-                )}
-              </div>
-              <div className="pt-1 border-t border-zinc-200/80 flex flex-wrap items-center justify-between gap-2 text-zinc-500">
-                <span>Downloading on another phone?</span>
-                <div className="inline-flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleCopyDeviceLink}
-                    className="font-semibold text-[#312ECB] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedDeviceLink ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    {copiedDeviceLink ? 'Copied' : 'Copy Install Link'}
-                  </button>
-                  <a
-                    href={currentTabDownloadUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-semibold text-[#312ECB] hover:underline inline-flex items-center gap-1"
-                  >
-                    Open in New Tab
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                <div className="text-[11px] text-zinc-600 leading-relaxed bg-zinc-50 border border-zinc-200 rounded-xl p-3 space-y-1.5">
+                  <div>
+                    <strong>1.</strong> Tap the downloaded <strong>{apkFilename}</strong> file in Chrome Downloads or your Files app.
+                  </div>
+                  <div>
+                    <strong>2.</strong> Allow <strong>&ldquo;Install unknown apps&rdquo;</strong> if Android asks, then tap <strong>Install</strong>.
+                  </div>
+                  <div className="pt-1 border-t border-zinc-200/80 text-[#0B1B7D] font-semibold flex flex-wrap items-center justify-between gap-2">
+                    <span>Zero-warning option: tap Chrome menu (⋮) → Install app.</span>
+                    {isInstallable && (
+                      <button
+                        type="button"
+                        disabled={installingPwa}
+                        onClick={handleInstallAndroidPwa}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{installingPwa ? 'Installing...' : 'Install Directly'}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="pt-1 border-t border-zinc-200/80 flex flex-wrap items-center justify-between gap-2 text-zinc-500">
+                    <span>Downloading on another phone?</span>
+                    <div className="inline-flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleCopyDeviceLink}
+                        className="font-semibold text-[#312ECB] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedDeviceLink ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedDeviceLink ? 'Copied' : 'Copy Install Link'}
+                      </button>
+                      <a
+                        href={currentTabDownloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-[#312ECB] hover:underline inline-flex items-center gap-1"
+                      >
+                        Open in New Tab
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
+              </>
+            )}
           </div>
-        ) : (
+        )}
+        {!(config.androidApkAvailable && config.androidApkUrl) && !configLoading && !configError && (
           <div className="space-y-2.5">
-            {isInstallable ? (
+            {isAppInstalled ? (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={openingPlatform !== null || installingPwa}
+                  onClick={() => void handleOpenInstalledApp('android')}
+                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                >
+                  <ExternalLink className="w-4 h-4 shrink-0" />
+                  <span>Open Application</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={installingPwa || openingPlatform !== null}
+                  onClick={() => {
+                    if (isInstallable) {
+                      void handleInstallAndroidPwa();
+                    } else {
+                      window.location.assign('/download?autodownload=1');
+                    }
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>{installingPwa ? 'Opening Android Installer...' : 'Download Again'}</span>
+                </button>
+              </div>
+            ) : isInstallable ? (
               <button
                 type="button"
                 disabled={installingPwa}
@@ -780,6 +1013,21 @@ export function AppDownloadOptions({
           </div>
         </div>
 
+        {iosAppStoreUrl && (
+          <a
+            href={iosAppStoreUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-3 px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
+          >
+            <ExternalLink className="w-4 h-4 shrink-0" />
+            <span>
+              Download on Apple App Store
+              {appRelease?.iosVersion ? ` (v${appRelease.iosVersion})` : ''}
+            </span>
+          </a>
+        )}
+
         {config.iosIpaAvailable && config.iosIpaUrl && (
           <a
             href={config.iosIpaUrl}
@@ -796,23 +1044,56 @@ export function AppDownloadOptions({
 
         {(config.iosProfileAvailable !== false) && (
           <div className="space-y-2">
-            <button
-              type="button"
-              disabled={iosDownloading}
-              onClick={() => void handleDownloadIosProfile()}
-              className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
-            >
-              {iosDownloading ? (
-                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4 shrink-0" />
-              )}
-              <span>
-                {iosDownloading
-                  ? 'Downloading iOS App Profile...'
-                  : `Download iOS App Profile (v${config.iosAppVersion || config.androidApkVersion})`}
-              </span>
-            </button>
+            {isAppInstalled ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={iosDownloading || openingPlatform !== null}
+                  onClick={() => void handleOpenInstalledApp('ios')}
+                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                >
+                  {openingPlatform === 'ios' ? (
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                  ) : (
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>Open Application</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={iosDownloading || openingPlatform !== null}
+                  onClick={() => void handleDownloadIosProfile()}
+                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                >
+                  {iosDownloading ? (
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {iosDownloading ? 'Downloading iOS App Profile...' : 'Download Again'}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={iosDownloading}
+                onClick={() => void handleDownloadIosProfile()}
+                className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+              >
+                {iosDownloading ? (
+                  <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {iosDownloading
+                    ? 'Downloading iOS App Profile...'
+                    : `Download iOS App Profile (v${config.iosAppVersion || config.androidApkVersion})`}
+                </span>
+              </button>
+            )}
 
             {iosStatus.kind !== 'idle' && iosStatus.message && (
               <div
@@ -1006,22 +1287,6 @@ export function AppDownloadOptions({
         {showIosPrimary && renderIosCard()}
       </div>
 
-      {device.platform !== 'desktop' && (
-        <div className="text-center">
-          <button
-            type="button"
-            onClick={() => setShowAlternateMobilePlatform((prev) => !prev)}
-            className="text-xs font-semibold text-[#312ECB] hover:underline cursor-pointer"
-          >
-            {showAlternateMobilePlatform
-              ? `Show only ${device.platform === 'android' ? 'Android' : 'iPhone (iOS)'} option`
-              : device.platform === 'android'
-                ? 'Installing for someone on iPhone / iOS? View iOS option'
-                : 'Installing for someone on Android? View Android APK option'}
-          </button>
-        </div>
-      )}
-
       <div className="bg-white border border-zinc-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
@@ -1035,15 +1300,56 @@ export function AppDownloadOptions({
               Get instant alerts when a draw goes live, tickets confirm, or your ticket wins.
             </p>
             {pushFeedback && (
-              <p className="text-[11px] font-semibold text-[#312ECB] mt-1">{pushFeedback}</p>
+              <p
+                className={`text-[11px] font-semibold mt-1 ${
+                  pushState === 'granted' ? 'text-emerald-800' : 'text-amber-800'
+                }`}
+              >
+                {pushFeedback}
+              </p>
+            )}
+            {(pushActionHint.needsNewTab || pushActionHint.needsAppSettings) && (
+              <div className="flex flex-wrap gap-2 pt-1.5">
+                {pushActionHint.needsNewTab && (
+                  <button
+                    type="button"
+                    onClick={() => void openUrlInNativeOrSystemBrowser(currentOriginViewUrl)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Open in New Tab to Enable
+                  </button>
+                )}
+                {pushActionHint.needsAppSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openNativeAppNotificationSettings();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Open Notification Settings
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
         {pushState === 'granted' ? (
-          <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold shrink-0">
-            <CheckCircle2 className="w-4 h-4" />
-            Alerts Enabled
-          </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+              <CheckCircle2 className="w-4 h-4" />
+              Alerts Enabled
+            </span>
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={() => void handleSendTestPush()}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-700 text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              Test Alert
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -1052,12 +1358,16 @@ export function AppDownloadOptions({
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold shrink-0 cursor-pointer"
           >
             <Bell className="w-3.5 h-3.5" />
-            {pushBusy ? 'Enabling...' : 'Enable Notifications'}
+            {pushBusy
+              ? 'Enabling...'
+              : pushState === 'denied'
+                ? 'Retry Enable Alerts'
+                : 'Enable Notifications'}
           </button>
         )}
       </div>
 
-      {!isInstalled && (
+      {!isAppInstalled && (
         <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 px-1">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
@@ -1067,7 +1377,18 @@ export function AppDownloadOptions({
             <button
               type="button"
               onClick={() => {
-                markInstalled();
+                if (device.platform === 'android' || device.platform === 'ios') {
+                  markNativeAppInstalled(
+                    device.platform,
+                    device.platform === 'ios'
+                      ? config.iosIpaAvailable || iosAppStoreUrl
+                        ? 'native'
+                        : 'webclip'
+                      : 'native'
+                  );
+                } else {
+                  markInstalled();
+                }
                 onSuccessClose?.();
               }}
               className="text-emerald-800 font-semibold hover:underline cursor-pointer shrink-0"
@@ -1083,13 +1404,18 @@ export function AppDownloadOptions({
 
 interface AppDownloadViewProps {
   publicShareOrigin?: string;
+  appRelease?: Omit<AppReleaseSettings, 'updatedAt'> | null;
   onBackHome: () => void;
 }
 
 export function AppDownloadView({
   publicShareOrigin,
+  appRelease = null,
   onBackHome,
 }: AppDownloadViewProps) {
+  const detected = detectDeviceInfo();
+  const isIosVisitor = detected.isIOS;
+  const isAndroidVisitor = detected.isAndroid;
   return (
     <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1107,14 +1433,22 @@ export function AppDownloadView({
       <div className="bg-white border border-zinc-200 rounded-3xl p-5 sm:p-7 space-y-6 shadow-xs">
         <div className="space-y-1.5">
           <h1 className="text-2xl sm:text-3xl font-extrabold text-zinc-900 font-display">
-            Download the QismatDraw Mobile App
+            {isIosVisitor
+              ? 'Download QismatDraw for iPhone & iPad'
+              : isAndroidVisitor
+                ? 'Download QismatDraw for Android'
+                : 'Download the QismatDraw Mobile App'}
           </h1>
           <p className="text-xs sm:text-sm text-zinc-600 max-w-2xl">
-            Experience QismatDraw in full-screen mobile mode on Android and iPhone with automatic login, the same verified draws, PKR wallet, and worldwide card checkout.
+            {isIosVisitor
+              ? 'Get the official QismatDraw iOS app or Safari Home Screen app with automatic sign-in, verified draws, PKR wallet, and worldwide card checkout.'
+              : isAndroidVisitor
+                ? 'Get the official QismatDraw Android app with automatic sign-in, verified draws, PKR wallet, and worldwide card checkout.'
+                : 'Experience QismatDraw in full-screen mobile mode on Android and iPhone with automatic login, the same verified draws, PKR wallet, and worldwide card checkout.'}
           </p>
         </div>
 
-        <AppDownloadOptions publicShareOrigin={publicShareOrigin} />
+        <AppDownloadOptions publicShareOrigin={publicShareOrigin} appRelease={appRelease} />
       </div>
     </section>
   );

@@ -46,7 +46,11 @@ import { notifyGharKaDastarkhwanPaymentConfirmed } from './gharKaDastarkhwanClie
 import { SUPPORT_EMAIL, SUPPORT_PHONE_DISPLAY } from './supportConfig';
 import { dispatchWinnerNotificationsServer } from './winnerNotificationHelper';
 import type {
+  AndroidUpdateChannel,
   AppNotification,
+  AppPlatform,
+  AppReleaseSettings,
+  AppUpdateLifecycleStatus,
   ClaimStatus,
   DrawResult,
   MaintenanceSettings,
@@ -478,6 +482,8 @@ export const DEFAULT_PAYMENT_SETTINGS: Omit<PaymentSettings, 'updatedAt'> = {
   showRaast: true,
   showWallet: true,
   showSafepay: true,
+  showCashmaal: false,
+  showVolzix: false,
   cardSettlementBank: '',
   cardSettlementHolder: '',
   cardSettlementIban: '',
@@ -1753,6 +1759,8 @@ export async function issueVerifiedGatewayTicketsTransaction(params: {
     bank_transfer: 'Bank IBFT Checkout (PKR)',
     raast: 'Raast Checkout (PKR)',
     safepay: 'Online Payment (PKR)',
+    cashmaal: 'CashMaal Gateway (PKR)',
+    volzix: 'Volzix Gateway (PKR)',
   };
   const resolvedSenderAccount = (
     senderAccountOverride.trim() ||
@@ -4724,6 +4732,8 @@ function sanitizePaymentSettingsPayload(
     showRaast: settings.showRaast !== false,
     showWallet: settings.showWallet !== false,
     showSafepay: settings.showSafepay !== false,
+    showCashmaal: settings.showCashmaal === true,
+    showVolzix: settings.showVolzix === true,
     cardSettlementBank: '',
     cardSettlementHolder: '',
     cardSettlementIban: '',
@@ -4772,6 +4782,8 @@ export async function savePaymentSettings(
     await setDoc(doc(db, 'settings', 'paymentConfig'), cleanPayload);
     const hiddenLabels = [
       !cleanPayload.showSafepay && 'Safepay Gateway',
+      !cleanPayload.showCashmaal && 'CashMaal Gateway',
+      !cleanPayload.showVolzix && 'Volzix Gateway',
       !cleanPayload.showCard && 'Card Payment',
       !cleanPayload.showGooglePay && 'Google Pay',
       !cleanPayload.showBankTransfer && 'Bank IBFT',
@@ -4990,9 +5002,248 @@ export async function sendCustomBroadcastNotification(
   }
 }
 
+export const DEFAULT_APP_RELEASE_SETTINGS: Omit<AppReleaseSettings, 'updatedAt'> = {
+  id: 'appRelease',
+  latestVersion: '1.0.8',
+  androidVersion: '1.0.8',
+  iosVersion: '1.0.8',
+  webVersion: '1.0.8',
+  minSupportedVersion: '1.0.0',
+  mandatory: false,
+  releaseNotes: '',
+  publishedReleaseId: 'rel_1_0_8',
+  androidChannel: 'play_store_or_apk',
+  androidPlayStoreUrl: 'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile',
+  androidApkUrl: '/download?autodownload=1',
+  iosAppStoreUrl: '',
+  publishedByUid: '',
+  publishedByEmail: '',
+  publishedAt: '',
+};
+
+function sanitizeSemverInput(raw?: string, fallback = '1.0.8'): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^v/i, '')
+    .slice(0, 24);
+  return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleaned) ? cleaned : fallback;
+}
+
+export async function publishAppRelease(
+  input: {
+    latestVersion: string;
+    androidVersion?: string;
+    iosVersion?: string;
+    webVersion?: string;
+    minSupportedVersion?: string;
+    mandatory?: boolean;
+    releaseNotes?: string;
+    androidChannel?: AndroidUpdateChannel;
+    androidPlayStoreUrl?: string;
+    androidApkUrl?: string;
+    iosAppStoreUrl?: string;
+  },
+  adminUid: string,
+  adminEmail: string,
+  currentPaymentSettings?: Omit<PaymentSettings, 'updatedAt'>
+): Promise<Omit<AppReleaseSettings, 'updatedAt'>> {
+  const latestVersion = sanitizeSemverInput(input.latestVersion, '');
+  if (!latestVersion) {
+    throw new Error('Please enter a valid Latest Version (for example 1.0.9).');
+  }
+  const androidVersion = sanitizeSemverInput(input.androidVersion, latestVersion);
+  const iosVersion = sanitizeSemverInput(input.iosVersion, latestVersion);
+  const webVersion = sanitizeSemverInput(input.webVersion, latestVersion);
+  const minSupportedVersion = sanitizeSemverInput(input.minSupportedVersion, '1.0.0');
+  const mandatory = Boolean(input.mandatory);
+  const releaseNotes = String(input.releaseNotes || '').trim().slice(0, 1000);
+  const androidChannel: AndroidUpdateChannel =
+    input.androidChannel === 'play_store' || input.androidChannel === 'verified_apk'
+      ? input.androidChannel
+      : 'play_store_or_apk';
+  const androidPlayStoreUrl = String(
+    input.androidPlayStoreUrl || DEFAULT_APP_RELEASE_SETTINGS.androidPlayStoreUrl
+  )
+    .trim()
+    .slice(0, 300);
+  const androidApkUrl = String(input.androidApkUrl || '').trim().slice(0, 300);
+  const iosAppStoreUrl = String(input.iosAppStoreUrl || '').trim().slice(0, 300);
+
+  const effectiveUid = auth.currentUser?.uid || adminUid;
+  const rawEmail = (adminEmail || auth.currentUser?.email || 'qismatdraw@gmail.com')
+    .trim()
+    .slice(0, 160);
+  const effectiveEmail = rawEmail.length >= 3 ? rawEmail : 'qismatdraw@gmail.com';
+  const publishedAt = new Date().toISOString();
+  const publishedReleaseId = `rel_${latestVersion.replace(/\./g, '_')}_${Date.now().toString(36)}`
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 64);
+
+  const releaseDoc: Omit<AppReleaseSettings, 'updatedAt'> = {
+    id: 'appRelease',
+    latestVersion,
+    androidVersion,
+    iosVersion,
+    webVersion,
+    minSupportedVersion,
+    mandatory,
+    releaseNotes,
+    publishedReleaseId,
+    androidChannel,
+    androidPlayStoreUrl,
+    androidApkUrl,
+    iosAppStoreUrl,
+    publishedByUid: effectiveUid,
+    publishedByEmail: effectiveEmail,
+    publishedAt,
+  };
+
+  try {
+    await setDoc(doc(db, 'settings', 'appRelease'), {
+      ...releaseDoc,
+      updatedAt: serverTimestamp(),
+    });
+
+    // Keep legacy paymentConfig update fields synced without touching gateways or appearance
+    if (currentPaymentSettings) {
+      const syncedPayment = sanitizePaymentSettingsPayload({
+        ...currentPaymentSettings,
+        androidLatestVersion: androidVersion,
+        androidUpdateUrl: androidApkUrl || currentPaymentSettings.androidUpdateUrl || '',
+        androidUpdateNotes: releaseNotes.slice(0, 300),
+        forceAndroidUpdate: mandatory,
+      });
+      await setDoc(doc(db, 'settings', 'paymentConfig'), syncedPayment).catch(() => undefined);
+    }
+
+    const logId = generateId('log');
+    await setDoc(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: effectiveUid,
+      actorEmail: effectiveEmail,
+      action: 'PUBLISH_APP_RELEASE',
+      targetType: 'settings',
+      targetId: 'appRelease',
+      details: `Published v${latestVersion} (Android v${androidVersion}, iOS v${iosVersion}, Web v${webVersion}, Min v${minSupportedVersion}, Mandatory: ${mandatory ? 'YES' : 'NO'}).`.slice(
+        0,
+        500
+      ),
+      createdAt: serverTimestamp(),
+    }).catch(() => undefined);
+
+    return releaseDoc;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/appRelease');
+    throw err;
+  }
+}
+
+export async function upsertUserAppUpdateStatus(params: {
+  userId: string;
+  userEmail?: string;
+  platform: AppPlatform;
+  installedVersion: string;
+  targetVersion: string;
+  buildId: string;
+  publishedReleaseId: string;
+  status: AppUpdateLifecycleStatus;
+  errorMessage?: string;
+  verifiedAt?: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid || params.userId;
+  if (!uid) return;
+  const docId = `${uid}_${params.platform}`;
+  const statusRef = doc(db, 'appUpdateStatuses', docId);
+  const cleanInstalled = sanitizeSemverInput(params.installedVersion, '1.0.8');
+  const cleanTarget = sanitizeSemverInput(params.targetVersion, cleanInstalled);
+  const payload = {
+    userEmail: String(params.userEmail || auth.currentUser?.email || '').trim().slice(0, 160),
+    installedVersion: cleanInstalled,
+    targetVersion: cleanTarget,
+    buildId: String(params.buildId || cleanInstalled).trim().slice(0, 80),
+    publishedReleaseId: String(
+      params.publishedReleaseId || `rel_${cleanTarget.replace(/\./g, '_')}`
+    )
+      .trim()
+      .slice(0, 128),
+    status: params.status,
+    errorMessage: String(params.errorMessage || '').trim().slice(0, 300),
+    verifiedAt: String(params.verifiedAt || new Date().toISOString()).trim().slice(0, 64),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existingSnap = await getDoc(statusRef);
+    if (existingSnap.exists()) {
+      await updateDoc(statusRef, payload);
+    } else {
+      await setDoc(statusRef, {
+        id: docId,
+        userId: uid,
+        platform: params.platform,
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    // Non-fatal telemetry failure; keep update UX smooth
+    if (import.meta.env.DEV) {
+      console.warn('Unable to sync app update status:', err);
+    }
+  }
+}
+
+export async function markAppUpdateNotificationsRead(
+  notifications: AppNotification[],
+  installedVersion: string
+): Promise<number> {
+  const toResolve = notifications.filter((n) => {
+    if (n.type !== 'app_update' || n.read) return false;
+    const rawTag = String(n.prizeId || '').trim();
+    const tagMatch =
+      /^(?:rel|app_update)_([0-9]+_[0-9]+(?:_[0-9]+)?)(?:_[A-Za-z0-9-]+)?$/.exec(rawTag) ||
+      /([0-9]+_[0-9]+(?:_[0-9]+)?)$/.exec(rawTag);
+    const titleMatch = !tagMatch
+      ? /\bv?([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b/.exec(String(n.title || ''))
+      : null;
+    const tagVer = tagMatch
+      ? tagMatch[1].replace(/_/g, '.')
+      : titleMatch
+        ? titleMatch[1]
+        : '';
+    if (!tagVer) return false;
+    const aParts = installedVersion.split('.').map((x) => parseInt(x, 10) || 0);
+    const bParts = tagVer.split('.').map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(aParts.length, bParts.length, 3); i++) {
+      const av = aParts[i] || 0;
+      const bv = bParts[i] || 0;
+      if (av > bv) return true;
+      if (av < bv) return false;
+    }
+    return true;
+  });
+
+  if (toResolve.length === 0) return 0;
+  try {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = toResolve.map(
+      (n) => (batch) => {
+        batch.update(doc(db, 'notifications', n.id), {
+          read: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    );
+    await commitBatchedWrites(ops);
+    return toResolve.length;
+  } catch {
+    return 0;
+  }
+}
+
 export async function sendAppUpdateNotificationToUsers(params: {
   userIds: string[];
   latestVersion: string;
+  releaseId?: string;
   releaseNotes?: string;
   forceUpdate?: boolean;
   adminUid: string;
@@ -5003,7 +5254,7 @@ export async function sendAppUpdateNotificationToUsers(params: {
     .replace(/^v/i, '')
     .slice(0, 24);
   if (!/^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleanVersion)) {
-    throw new Error('Please enter a valid version number (for example 1.0.7) before notifying users.');
+    throw new Error('Please enter a valid version number (for example 1.0.9) before notifying users.');
   }
   const uniqueUserIds = Array.from(new Set(params.userIds.filter(Boolean)));
   if (uniqueUserIds.length === 0) {
@@ -5012,26 +5263,94 @@ export async function sendAppUpdateNotificationToUsers(params: {
   const notes = (params.releaseNotes || '').trim();
   const title = (
     params.forceUpdate
-      ? `Important App Update Required (v${cleanVersion})`
-      : `New QismatDraw App Version v${cleanVersion} Available`
+      ? `Mandatory App Update Required (v${cleanVersion})`
+      : `A New Version of Qismat Draw Is Available (v${cleanVersion})`
   ).slice(0, 140);
   const message = (
     notes
-      ? `Version ${cleanVersion} is now ready to install. ${notes} Tap "Update Application" to install the latest version.`
-      : `Version ${cleanVersion} of the QismatDraw mobile app is now available with the latest improvements. Tap "Update Application" to install.`
+      ? `Version ${cleanVersion} is now ready. ${notes} Tap "Update Now" to install the latest version.`
+      : `Version ${cleanVersion} of Qismat Draw is now available with the latest improvements. Tap "Update Now" to get the latest version.`
   ).slice(0, 500);
-  const prizeRefTag = `app_update_${cleanVersion.replace(/\./g, '_')}`.slice(0, 128);
+  const safeReleaseTag = (
+    params.releaseId || `app_update_${cleanVersion.replace(/\./g, '_')}`
+  )
+    .replace(/[^A-Za-z0-9_-]/g, '_')
+    .slice(0, 64);
 
-  await sendCustomBroadcastNotification(
-    uniqueUserIds,
-    title,
-    message,
-    'app_update',
-    prizeRefTag,
-    params.adminUid,
-    params.adminEmail
+  // Strict duplicate prevention: skip users who already received a notification for this release or version tag
+  const legacyTag = `app_update_${cleanVersion.replace(/\./g, '_')}`;
+  const alreadyNotified = new Set<string>();
+  try {
+    const [byTagSnap, byLegacySnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'notifications'),
+          where('type', '==', 'app_update'),
+          where('prizeId', '==', safeReleaseTag)
+        )
+      ),
+      safeReleaseTag !== legacyTag
+        ? getDocs(
+            query(
+              collection(db, 'notifications'),
+              where('type', '==', 'app_update'),
+              where('prizeId', '==', legacyTag)
+            )
+          )
+        : Promise.resolve(null),
+    ]);
+    byTagSnap.forEach((d) => {
+      const uid = String((d.data() as { userId?: string }).userId || '').trim();
+      if (uid) alreadyNotified.add(uid);
+    });
+    byLegacySnap?.forEach((d) => {
+      const uid = String((d.data() as { userId?: string }).userId || '').trim();
+      if (uid) alreadyNotified.add(uid);
+    });
+  } catch {
+    // Proceed cleanly; deterministic IDs below also protect against duplicates
+  }
+
+  const pendingUserIds = uniqueUserIds.filter((uid) => !alreadyNotified.has(uid));
+  if (pendingUserIds.length === 0) {
+    return 0;
+  }
+
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = pendingUserIds.map(
+    (uid) => (batch) => {
+      const deterministicId = `ntf_${safeReleaseTag}_${uid}`.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 128);
+      batch.set(doc(db, 'notifications', deterministicId), {
+        id: deterministicId,
+        userId: uid,
+        title,
+        message,
+        type: 'app_update' as NotificationType,
+        prizeId: safeReleaseTag,
+        read: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   );
-  return uniqueUserIds.length;
+  ops.push((batch) => {
+    const logId = generateId('log');
+    batch.set(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: params.adminUid,
+      actorEmail: params.adminEmail.slice(0, 160),
+      action: 'SEND_APP_UPDATE_NOTIFICATION',
+      targetType: 'notification',
+      targetId: safeReleaseTag,
+      details: `Sent "${title}" to ${pendingUserIds.length} user(s) (${alreadyNotified.size} duplicate(s) skipped).`.slice(
+        0,
+        500
+      ),
+      createdAt: serverTimestamp(),
+    });
+  });
+
+  await commitBatchedWrites(ops);
+  return pendingUserIds.length;
 }
 
 export async function seedStarterCatalogIfEmpty(adminUid: string, adminEmail: string): Promise<boolean> {

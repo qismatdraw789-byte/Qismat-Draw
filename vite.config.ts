@@ -43,6 +43,18 @@ export default defineConfig(async ({ command }) => {
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
+          related_applications: [
+            {
+              platform: 'webapp',
+              url: 'https://qismatdraw.ai.studio/manifest.webmanifest',
+            },
+            {
+              platform: 'play',
+              id: 'app.qismatdraw.mobile',
+              url: 'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile',
+            },
+          ],
           icons: [
             {
               src: '/favicon-48x48.png',
@@ -165,6 +177,21 @@ export default defineConfig(async ({ command }) => {
               }
             }
           }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'app-version.json'),
+              JSON.stringify(
+                {
+                  version: mobileAppVersion,
+                  buildId: appBuildId,
+                  builtAt: new Date().toISOString(),
+                },
+                null,
+                2
+              ),
+              'utf8'
+            );
+          }
         },
       },
     ],
@@ -173,7 +200,17 @@ export default defineConfig(async ({ command }) => {
       'import.meta.env.VITE_MOBILE_APP_VERSION': JSON.stringify(mobileAppVersion),
     },
     optimizeDeps: {
-      entries: ['index.html'],
+      entries: ['index.html', 'src/App.tsx', 'src/components/*.tsx'],
+      include: [
+        'react',
+        'react-dom',
+        'lucide-react',
+        'motion/react',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'firebase/functions',
+      ],
     },
     build: {
       target: ['es2020', 'chrome80', 'safari14'],

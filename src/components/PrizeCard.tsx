@@ -85,6 +85,22 @@ export function PrizeCard({
   const isSalesClosed = isCompleted || isActuallySoldOut || remainingTickets === 0;
   const fallbackDrawIso = useMemo(() => computeNextCalendarDayDrawIso(), []);
   const soldCountdownIso = prize.drawScheduledAt || fallbackDrawIso;
+  const [countdownCompleted, setCountdownCompleted] = useState<boolean>(() => {
+    if (!prize.drawScheduledAt) return false;
+    const ms = Date.parse(prize.drawScheduledAt);
+    return Number.isFinite(ms) && ms <= Date.now();
+  });
+
+  useEffect(() => {
+    if (!prize.drawScheduledAt) {
+      setCountdownCompleted(false);
+      return;
+    }
+    const ms = Date.parse(prize.drawScheduledAt);
+    setCountdownCompleted(Number.isFinite(ms) && ms <= Date.now());
+  }, [prize.id, prize.drawScheduledAt]);
+
+  const isLaunchingAnnouncement = !isCompleted && isActuallySoldOut && countdownCompleted;
 
   const drawDateText =
     isCompleted
@@ -112,9 +128,21 @@ export function PrizeCard({
         </div>
       ) : isActuallySoldOut ? (
         <div className="bg-[#F43F5E] text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide">
-          <span>{t('prize.soldOutCountdown')}</span>
+          <span>
+            {isLaunchingAnnouncement
+              ? 'Countdown Complete · Launching Draw'
+              : t('prize.soldOutCountdown')}
+          </span>
           <span className="font-mono-tabular">
-            <CountdownTimer targetIso={soldCountdownIso} compact />
+            <CountdownTimer
+              targetIso={soldCountdownIso}
+              compact
+              onComplete={() => {
+                if (prize.drawScheduledAt) {
+                  setCountdownCompleted(true);
+                }
+              }}
+            />
           </span>
         </div>
       ) : null}
@@ -362,7 +390,11 @@ export function PrizeCard({
                 onClick={() => onInspectDraw(prize)}
                 className="w-full min-h-[48px] px-5 py-3 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-bold tracking-wide rounded-full transition-colors cursor-pointer whitespace-nowrap"
               >
-                {isCompleted ? t('prize.viewResult') : t('prize.viewNextDayDraw')}
+                {isCompleted
+                  ? t('prize.viewResult')
+                  : isLaunchingAnnouncement
+                    ? 'Launching Live Announcement...'
+                    : t('prize.viewNextDayDraw')}
               </button>
             </div>
           )}

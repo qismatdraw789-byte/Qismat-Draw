@@ -728,12 +728,42 @@ export function isTrustedSafepayCheckoutUrl(checkoutUrl: string): boolean {
   }
 }
 
+export function isTrustedHostedCheckoutUrl(checkoutUrl: string): boolean {
+  if (!checkoutUrl) return false;
+  if (checkoutUrl.startsWith('/api/payments/')) return true;
+  if (isTrustedSafepayCheckoutUrl(checkoutUrl)) return true;
+  try {
+    const parsed = new URL(checkoutUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'cashmaal.com' ||
+      host.endsWith('.cashmaal.com') ||
+      host === 'cmaal.com' ||
+      host.endsWith('.cmaal.com') ||
+      host === 'volzix.com' ||
+      host.endsWith('.volzix.com')
+    ) {
+      return parsed.protocol === 'https:';
+    }
+    if (typeof window !== 'undefined' && parsed.origin === window.location.origin) {
+      return parsed.pathname.startsWith('/api/payments/');
+    }
+    const mobileOrigin = resolveMobileBackendOrigin();
+    if (mobileOrigin && parsed.origin === mobileOrigin) {
+      return parsed.pathname.startsWith('/api/payments/');
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Automatically opens Hosted Checkout immediately without an intermediate confirmation screen.
- * Allows only official verified checkout origins (Sandbox or Production).
+ * Allows only official verified checkout origins (SafePay, CashMaal, Volzix, or signed server bridge).
  */
 export function redirectToSafepayCheckout(checkoutUrl: string): boolean {
-  if (typeof window === 'undefined' || !isTrustedSafepayCheckoutUrl(checkoutUrl)) return false;
+  if (typeof window === 'undefined' || !isTrustedHostedCheckoutUrl(checkoutUrl)) return false;
 
   if (isRunningInsideNativeWrapper()) {
     try {

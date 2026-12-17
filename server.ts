@@ -14,6 +14,13 @@ import {
   verifyGharKaDastarkhwanWebhookSignature,
   type GharKaDastarkhwanTriggerSource,
 } from './server/gharKaDastarkhwanWebhook.ts';
+import {
+  buildCashmaalCheckoutFields,
+  processCashmaalIpn,
+  renderCashmaalCheckoutRedirectHtml,
+  resolveCashmaalConfig,
+  verifyCashmaalByCmTid,
+} from './server/cashmaal.ts';
 
 dotenv.config();
 
@@ -138,6 +145,7 @@ type SafepayTxStatus = 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled
 type SafepayPaymentMethodId = 'card' | 'google_pay' | 'jazzcash' | 'easypaisa' | 'raast';
 type SafepayOrderPurpose = 'ticket' | 'wallet_topup';
 type SafepayRefundStatus = 'none' | 'refund_pending' | 'refunded' | 'refund_failed' | 'unsupported';
+type PaymentGatewayId = 'safepay' | 'cashmaal' | 'volzix';
 
 interface SafepayMethodCapability {
   id: SafepayPaymentMethodId;
@@ -185,6 +193,7 @@ interface InventoryHoldRecord {
 }
 
 interface SafepayOrderRecord {
+  gateway?: PaymentGatewayId;
   orderId: string;
   tracker: string;
   checkoutUrl: string;
@@ -223,6 +232,7 @@ interface SafepayOrderRecord {
   verifiedByWebhook: boolean;
   verifiedByReporter: boolean;
   webhookEventId: string;
+  gatewayTransactionId?: string;
   webhookSignatureValid: boolean;
   receiptHash: string;
   createdAt: string;
@@ -570,7 +580,191 @@ function isConfiguredEnvValue(val: string | undefined): val is string {
   return Boolean(val && val.trim() && !val.trim().startsWith('MY_'));
 }
 
+function parseEnvBoolFlag(val: string | undefined): boolean | undefined {
+  if (!val || !val.trim()) return undefined;
+  const norm = val.trim().toLowerCase();
+  if (norm === 'true' || norm === '1' || norm === 'yes' || norm === 'on') return true;
+  if (norm === 'false' || norm === '0' || norm === 'no' || norm === 'off') return false;
+  return undefined;
+}
+
+function parseEnvGatewayMode(val: string | undefined): 'sandbox' | 'production' {
+  const norm = String(val || 'sandbox').trim().toLowerCase();
+  return norm === 'production' || norm === 'live' ? 'production' : 'sandbox';
+}
+
+const GATEWAY_RUNTIME_HMAC_SECRET =
+  process.env.GATEWAY_SANDBOX_SECRET || crypto.randomBytes(32).toString('hex');
+
+function signSandboxGatewayAction(gateway: PaymentGatewayId, orderId: string, tracker: string): string {
+  return crypto
+    .createHmac('sha256', GATEWAY_RUNTIME_HMAC_SECRET)
+    .update(`${gateway}|${orderId}|${tracker}`)
+    .digest('hex');
+}
+
+interface EffectiveGatewayConfig {
+  id: PaymentGatewayId;
+  name: string;
+  subtitle: string;
+  apiKeyLabel: string;
+  merchantIdLabel: string;
+  secretKeyLabel: string;
+  webhookSecretLabel: string;
+  enabled: boolean;
+  checkoutEnabled: boolean;
+  environment: 'sandbox' | 'production';
+  apiKey: string;
+  merchantId: string;
+  secretKey: string;
+  webhookSecret: string;
+  customBaseUrl: string;
+  configured: boolean;
+  checkoutReady: boolean;
+  apiKeyConfigured: boolean;
+  secretKeyConfigured: boolean;
+  webhookConfigured: boolean;
+}
+
+function getEffectiveGatewayConfig(id: PaymentGatewayId): EffectiveGatewayConfig {
+  if (id === 'cashmaal') {
+    const cmCfg = resolveCashmaalConfig(process.env);
+    return {
+      id: 'cashmaal',
+      name: 'CashMaal',
+      subtitle: 'CashMaal Pakistan Web ID & Instant IPN Wallet / PKR Checkout',
+      apiKeyLabel: 'CASHMAAL_WEB_ID',
+      merchantIdLabel: 'CASHMAAL_MERCHANT_ID',
+      secretKeyLabel: 'CASHMAAL_SECRET_KEY',
+      webhookSecretLabel: 'CASHMAAL_IPN_KEY',
+      enabled: cmCfg.enabled,
+      checkoutEnabled: cmCfg.checkoutEnabled,
+      environment: 'production',
+      apiKey: cmCfg.webId,
+      merchantId: cmCfg.merchantId,
+      secretKey: cmCfg.secretKey,
+      webhookSecret: cmCfg.ipnKey,
+      customBaseUrl: cmCfg.baseUrl,
+      configured: cmCfg.configured,
+      checkoutReady: cmCfg.checkoutEnabled,
+      apiKeyConfigured: cmCfg.webIdConfigured,
+      secretKeyConfigured: cmCfg.secretKeyConfigured,
+      webhookConfigured: cmCfg.ipnKeyConfigured,
+    };
+  }
+
+  const envVals =
+    id === 'safepay'
+      ? {
+          environment: parseEnvGatewayMode(process.env.SAFEPAY_ENV),
+          explicitEnabled: parseEnvBoolFlag(process.env.SAFEPAY_ENABLED),
+          apiKey: isConfiguredEnvValue(process.env.SAFEPAY_API_KEY)
+            ? process.env.SAFEPAY_API_KEY.trim()
+            : '',
+          merchantId: isConfiguredEnvValue(process.env.SAFEPAY_MERCHANT_ID)
+            ? process.env.SAFEPAY_MERCHANT_ID.trim()
+            : '',
+          secretKey: isConfiguredEnvValue(process.env.SAFEPAY_SECRET_KEY)
+            ? process.env.SAFEPAY_SECRET_KEY.trim()
+            : '',
+          webhookSecret: isConfiguredEnvValue(process.env.SAFEPAY_WEBHOOK_SECRET)
+            ? process.env.SAFEPAY_WEBHOOK_SECRET.trim()
+            : '',
+          baseUrl: isConfiguredEnvValue(process.env.SAFEPAY_BASE_URL)
+            ? process.env.SAFEPAY_BASE_URL.trim()
+            : '',
+        }
+      : {
+          environment: parseEnvGatewayMode(process.env.VOLZIX_ENV),
+          explicitEnabled: parseEnvBoolFlag(process.env.VOLZIX_ENABLED),
+          apiKey: isConfiguredEnvValue(process.env.VOLZIX_API_KEY)
+            ? process.env.VOLZIX_API_KEY.trim()
+            : '',
+          merchantId: isConfiguredEnvValue(process.env.VOLZIX_MERCHANT_ID)
+            ? process.env.VOLZIX_MERCHANT_ID.trim()
+            : '',
+          secretKey: isConfiguredEnvValue(process.env.VOLZIX_SECRET_KEY)
+            ? process.env.VOLZIX_SECRET_KEY.trim()
+            : '',
+          webhookSecret: isConfiguredEnvValue(process.env.VOLZIX_WEBHOOK_SECRET)
+            ? process.env.VOLZIX_WEBHOOK_SECRET.trim()
+            : '',
+          baseUrl: isConfiguredEnvValue(process.env.VOLZIX_BASE_URL)
+            ? process.env.VOLZIX_BASE_URL.trim()
+            : 'https://api.volzix.com',
+        };
+
+  const apiKey = envVals.apiKey;
+  const merchantId = envVals.merchantId;
+  const secretKey = envVals.secretKey;
+  const webhookSecret = envVals.webhookSecret;
+  const customBaseUrl = envVals.baseUrl;
+  const environment = envVals.environment;
+
+  const apiKeyConfigured = Boolean(apiKey);
+  const secretKeyConfigured = Boolean(secretKey);
+  const webhookConfigured = Boolean(webhookSecret);
+  const hasAnyKey = Boolean(apiKey || merchantId || secretKey || webhookSecret);
+
+  const enabled =
+    id === 'safepay'
+      ? envVals.explicitEnabled !== undefined
+        ? envVals.explicitEnabled
+        : true
+      : envVals.explicitEnabled !== undefined
+        ? envVals.explicitEnabled
+        : hasAnyKey;
+
+  const configured =
+    id === 'safepay'
+      ? apiKeyConfigured && secretKeyConfigured
+      : environment === 'sandbox'
+        ? enabled
+        : apiKeyConfigured && secretKeyConfigured;
+
+  const checkoutEnabled = enabled && configured;
+  const checkoutReady = checkoutEnabled;
+
+  const meta =
+    id === 'safepay'
+      ? {
+          name: 'SafePay',
+          subtitle: 'Existing PKR Cards, Google Pay, JazzCash, Easypaisa & Raast gateway',
+          apiKeyLabel: 'SAFEPAY_API_KEY',
+          merchantIdLabel: 'SAFEPAY_MERCHANT_ID',
+          secretKeyLabel: 'SAFEPAY_SECRET_KEY',
+          webhookSecretLabel: 'SAFEPAY_WEBHOOK_SECRET',
+        }
+      : {
+          name: 'Volzix',
+          subtitle: 'Volzix Digital Payment Gateway & Signed Webhook Checkout',
+          apiKeyLabel: 'VOLZIX_API_KEY',
+          merchantIdLabel: 'VOLZIX_MERCHANT_ID',
+          secretKeyLabel: 'VOLZIX_SECRET_KEY',
+          webhookSecretLabel: 'VOLZIX_WEBHOOK_SECRET',
+        };
+
+  return {
+    id,
+    ...meta,
+    enabled,
+    checkoutEnabled,
+    environment,
+    apiKey,
+    merchantId,
+    secretKey,
+    webhookSecret,
+    customBaseUrl,
+    configured,
+    checkoutReady,
+    apiKeyConfigured,
+    secretKeyConfigured,
+    webhookConfigured,
+  };
+}
+
 function getSafepaySandboxEnv(): {
+  enabled: boolean;
   envValid: boolean;
   envError?: string;
   environment: 'sandbox' | 'production';
@@ -582,34 +776,29 @@ function getSafepaySandboxEnv(): {
   secretKeyConfigured: boolean;
   webhookConfigured: boolean;
 } {
-  const rawEnv = String(process.env.SAFEPAY_ENV || 'sandbox').trim().toLowerCase();
-  const isProductionRequested = rawEnv === 'production' || rawEnv === 'live';
-  const isSandboxRequested = rawEnv === 'sandbox' || rawEnv === '';
-  const apiKey = isConfiguredEnvValue(process.env.SAFEPAY_API_KEY)
-    ? process.env.SAFEPAY_API_KEY.trim()
-    : '';
-  const secretKey = isConfiguredEnvValue(process.env.SAFEPAY_SECRET_KEY)
-    ? process.env.SAFEPAY_SECRET_KEY.trim()
-    : '';
-  const webhookSecret = isConfiguredEnvValue(process.env.SAFEPAY_WEBHOOK_SECRET)
-    ? process.env.SAFEPAY_WEBHOOK_SECRET.trim()
-    : '';
-
-  const environment: 'sandbox' | 'production' = isProductionRequested ? 'production' : 'sandbox';
+  const effective = getEffectiveGatewayConfig('safepay');
+  const apiKey = effective.apiKey;
+  const secretKey = effective.secretKey;
+  const webhookSecret = effective.webhookSecret;
+  const environment: 'sandbox' | 'production' = effective.environment;
+  const customClean =
+    effective.customBaseUrl && /^https?:\/\//i.test(effective.customBaseUrl)
+      ? effective.customBaseUrl.replace(/\/+$/, '')
+      : '';
   const baseUrl =
-    environment === 'production' ? SAFEPAY_PRODUCTION_BASE_URL : SAFEPAY_SANDBOX_BASE_URL;
+    customClean ||
+    (environment === 'production' ? SAFEPAY_PRODUCTION_BASE_URL : SAFEPAY_SANDBOX_BASE_URL);
 
-  let envValid = isSandboxRequested || isProductionRequested;
+  let envValid = true;
   let envError: string | undefined;
-  if (!envValid) {
-    envError = 'SAFEPAY_ENV must be set to "sandbox" or "production".';
-  } else if (environment === 'production' && (!apiKey || !secretKey || !webhookSecret)) {
+  if (environment === 'production' && (!apiKey || !secretKey || !webhookSecret)) {
     envValid = false;
     envError =
       'Production payment mode requires valid SAFEPAY_API_KEY, SAFEPAY_SECRET_KEY, and SAFEPAY_WEBHOOK_SECRET.';
   }
 
   return {
+    enabled: effective.enabled,
     envValid,
     envError,
     environment,
@@ -621,12 +810,6 @@ function getSafepaySandboxEnv(): {
     secretKeyConfigured: Boolean(secretKey),
     webhookConfigured: Boolean(webhookSecret),
   };
-}
-
-function maskPublicKey(key: string): string {
-  if (!key) return '';
-  if (key.length <= 12) return `${key.slice(0, 4)}****`;
-  return `${key.slice(0, 10)}...${key.slice(-4)}`;
 }
 
 function redactSafepaySecrets(message: string, secretKey: string, webhookSecret: string): string {
@@ -3120,6 +3303,144 @@ async function startServer() {
     }
   );
 
+  // Volzix Webhook MUST be registered BEFORE express.json() to preserve raw bytes for HMAC signature verification
+  app.post(
+    '/api/payments/volzix/webhook',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    async (req: Request, res: Response) => {
+      try {
+        const cfg = getEffectiveGatewayConfig('volzix');
+        if (!cfg.enabled) {
+          res.status(503).json({ error: 'Volzix gateway is currently disabled.' });
+          return;
+        }
+        const signingKey = cfg.webhookSecret || cfg.secretKey;
+        if (!signingKey) {
+          res.status(503).json({ error: 'Volzix webhook secret or secret key is not configured.' });
+          return;
+        }
+        const rawBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+        const rawBody = rawBuffer.toString('utf8');
+        if (!rawBody) {
+          res.status(400).json({ error: 'Empty Volzix webhook payload.' });
+          return;
+        }
+
+        const sigHeader = String(
+          req.headers['x-volzix-signature'] || req.headers['x-webhook-signature'] || ''
+        )
+          .trim()
+          .replace(/^sha256=/i, '');
+        if (!sigHeader) {
+          res.status(401).json({ error: 'Missing Volzix signature header.' });
+          return;
+        }
+        const expectedHex = crypto
+          .createHmac('sha256', signingKey)
+          .update(rawBody)
+          .digest('hex');
+        const sigOk =
+          sigHeader.length === expectedHex.length &&
+          /^[a-f0-9]+$/i.test(sigHeader) &&
+          crypto.timingSafeEqual(
+            Buffer.from(sigHeader.toLowerCase(), 'utf8'),
+            Buffer.from(expectedHex.toLowerCase(), 'utf8')
+          );
+        if (!sigOk) {
+          res.status(401).json({ error: 'Invalid Volzix webhook signature.' });
+          return;
+        }
+
+        const payload = JSON.parse(rawBody) as {
+          event_id?: string;
+          event?: string;
+          status?: string;
+          order_id?: string;
+          tracker?: string;
+          reference?: string;
+          data?: {
+            order_id?: string;
+            tracker?: string;
+            status?: string;
+          };
+        };
+        const eventId = String(
+          req.headers['x-volzix-event-id'] || payload.event_id || ''
+        ).trim();
+        if (eventId && safepayState.processedWebhookEvents.includes(eventId)) {
+          res.json({ received: true, duplicate: true, alreadyProcessed: true, eventId });
+          return;
+        }
+
+        const orderId = String(
+          payload.order_id || payload.data?.order_id || payload.reference || ''
+        ).trim();
+        const tracker = String(payload.tracker || payload.data?.tracker || '').trim();
+        const rawState = String(
+          payload.status || payload.data?.status || payload.event || ''
+        ).trim();
+        const mappedStatus = mapSafepayStateToOrderStatus(rawState, String(payload.event || ''));
+
+        const matched = safepayState.orders.find(
+          (o) => (tracker && o.tracker === tracker) || (orderId && o.orderId === orderId)
+        );
+        const nowIso = new Date().toISOString();
+
+        if (eventId) {
+          safepayState.processedWebhookEvents.push(eventId);
+        }
+
+        if (matched) {
+          if (matched.status !== 'paid') {
+            matched.safepayState = rawState.toUpperCase() || mappedStatus.toUpperCase();
+            matched.verifiedByWebhook = true;
+            matched.webhookSignatureValid = true;
+            matched.webhookEventId = eventId || matched.webhookEventId;
+            matched.lastCheckedAt = nowIso;
+            matched.updatedAt = nowIso;
+            if (mappedStatus === 'paid') {
+              matched.status = 'paid';
+              matched.failureReason = '';
+              matched.verifiedAt = matched.verifiedAt || nowIso;
+            } else if (mappedStatus === 'processing') {
+              matched.status = 'processing';
+            } else if (
+              mappedStatus === 'failed' ||
+              mappedStatus === 'cancelled' ||
+              mappedStatus === 'expired'
+            ) {
+              matched.status = mappedStatus;
+              matched.failureReason = defaultFailureReasonForStatus(mappedStatus, matched.purpose);
+              releaseHoldsForOrder(
+                matched.orderId,
+                matched.tracker,
+                mappedStatus === 'expired' ? 'expired' : 'released'
+              );
+            }
+          }
+          saveSafepayStore(safepayStoreFile, safepayState);
+          if (matched.status === 'paid') {
+            void triggerGharKaDastarkhwanForPaidSafepayOrder(matched, 'safepay_webhook');
+          }
+        } else {
+          saveSafepayStore(safepayStoreFile, safepayState);
+        }
+
+        res.json({
+          received: true,
+          verified: (matched?.status || mappedStatus) === 'paid',
+          orderId: matched?.orderId || orderId,
+          tracker: matched?.tracker || tracker,
+          status: matched?.status || mappedStatus,
+        });
+      } catch (error) {
+        res.status(400).json({
+          error: error instanceof Error ? error.message : 'Invalid Volzix webhook payload.',
+        });
+      }
+    }
+  );
+
   // Authenticated raw binary media upload for Winner Photos & Videos (up to 25MB)
   app.post(
     '/api/winner-media/upload',
@@ -3543,7 +3864,264 @@ async function startServer() {
     return extracted;
   };
 
-  app.get('/api/mobile-app/config', (_req: Request, res: Response) => {
+  interface ServerAppReleaseDoc {
+    latestVersion: string;
+    androidVersion: string;
+    iosVersion: string;
+    webVersion: string;
+    minSupportedVersion: string;
+    mandatory: boolean;
+    releaseNotes: string;
+    publishedReleaseId: string;
+    androidChannel: 'play_store_or_apk' | 'play_store' | 'verified_apk';
+    androidPlayStoreUrl: string;
+    androidApkUrl: string;
+    iosAppStoreUrl: string;
+    publishedAtMs: number;
+  }
+
+  let cachedAppReleaseDoc: { doc: ServerAppReleaseDoc | null; fetchedAtMs: number } = {
+    doc: null,
+    fetchedAtMs: 0,
+  };
+
+  const normalizeServerSemver = (raw: unknown): string => {
+    const cleaned = String(raw || '')
+      .trim()
+      .replace(/^v/i, '')
+      .slice(0, 24);
+    return /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleaned) ? cleaned : '';
+  };
+
+  const readBuiltWebVersionMeta = (): { version: string; buildId: string; builtAt: string } => {
+    const fallbackVer =
+      normalizeServerSemver(process.env.MOBILE_APP_VERSION) ||
+      normalizeServerSemver(process.env.VITE_MOBILE_APP_VERSION) ||
+      '1.0.8';
+    const distVersionPath = path.resolve(__dirname, 'dist', 'app-version.json');
+    try {
+      if (fs.existsSync(distVersionPath)) {
+        const parsed = JSON.parse(fs.readFileSync(distVersionPath, 'utf8')) as {
+          version?: string;
+          buildId?: string;
+          builtAt?: string;
+        };
+        const distVer = normalizeServerSemver(parsed?.version) || fallbackVer;
+        const distBuild =
+          typeof parsed?.buildId === 'string' && parsed.buildId.trim()
+            ? parsed.buildId.trim()
+            : distVer;
+        const distBuiltAt = typeof parsed?.builtAt === 'string' ? parsed.builtAt : '';
+        const shouldUseDistMeta =
+          isProduction || isSharedPreviewService() || !isRunningUnderTsx();
+        if (shouldUseDistMeta) {
+          return { version: distVer, buildId: distBuild, builtAt: distBuiltAt };
+        }
+      }
+    } catch {
+      // Fall back to environment defaults
+    }
+    return {
+      version: fallbackVer,
+      buildId: String(process.env.VITE_APP_BUILD_ID || fallbackVer).trim(),
+      builtAt: '',
+    };
+  };
+
+  const hydrateAppReleaseFromFirestore = async (
+    force = false
+  ): Promise<ServerAppReleaseDoc | null> => {
+    const now = Date.now();
+    if (!force && cachedAppReleaseDoc.fetchedAtMs > 0 && now - cachedAppReleaseDoc.fetchedAtMs < 15_000) {
+      return cachedAppReleaseDoc.doc;
+    }
+    if (!firebaseClientConfig.projectId || !firebaseClientConfig.apiKey) {
+      return cachedAppReleaseDoc.doc;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseClientConfig.projectId
+      )}/databases/${encodeURIComponent(
+        firebaseClientConfig.databaseId
+      )}/documents/settings/appRelease?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`;
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (resp.status === 404) {
+        cachedAppReleaseDoc = { doc: null, fetchedAtMs: Date.now() };
+        return null;
+      }
+      if (!resp.ok) {
+        return cachedAppReleaseDoc.doc;
+      }
+      const docJson = (await resp.json()) as {
+        updateTime?: string;
+        fields?: Record<string, unknown>;
+      };
+      const f = docJson?.fields || {};
+      const pickStr = (k: string): string => {
+        const v = parseFirestoreValue(f[k]);
+        return typeof v === 'string' ? v.trim() : '';
+      };
+      const pickBool = (k: string): boolean => parseFirestoreValue(f[k]) === true;
+      const fallbackVer = normalizeServerSemver(process.env.MOBILE_APP_VERSION) || '1.0.8';
+      const latestVersion = normalizeServerSemver(pickStr('latestVersion')) || fallbackVer;
+      const androidVersion = normalizeServerSemver(pickStr('androidVersion')) || latestVersion;
+      const iosVersion = normalizeServerSemver(pickStr('iosVersion')) || latestVersion;
+      const webVersion = normalizeServerSemver(pickStr('webVersion')) || latestVersion;
+      const minSupportedVersion =
+        normalizeServerSemver(pickStr('minSupportedVersion')) || '1.0.0';
+      const rawChannel = pickStr('androidChannel');
+      const androidChannel: ServerAppReleaseDoc['androidChannel'] =
+        rawChannel === 'play_store' || rawChannel === 'verified_apk'
+          ? rawChannel
+          : 'play_store_or_apk';
+      const updatedIso = pickStr('publishedAt') || pickStr('updatedAt') || docJson.updateTime || '';
+      const parsedMs = updatedIso ? Date.parse(updatedIso) : 0;
+      const releaseDoc: ServerAppReleaseDoc = {
+        latestVersion,
+        androidVersion,
+        iosVersion,
+        webVersion,
+        minSupportedVersion,
+        mandatory: pickBool('mandatory'),
+        releaseNotes: pickStr('releaseNotes').slice(0, 1500),
+        publishedReleaseId: pickStr('publishedReleaseId') || `rel_${latestVersion.replace(/\./g, '_')}`,
+        androidChannel,
+        androidPlayStoreUrl: pickStr('androidPlayStoreUrl').slice(0, 400),
+        androidApkUrl: pickStr('androidApkUrl').slice(0, 400),
+        iosAppStoreUrl: pickStr('iosAppStoreUrl').slice(0, 400),
+        publishedAtMs: Number.isFinite(parsedMs) ? parsedMs : Date.now(),
+      };
+      cachedAppReleaseDoc = { doc: releaseDoc, fetchedAtMs: Date.now() };
+      return releaseDoc;
+    } catch {
+      return cachedAppReleaseDoc.doc;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  app.get('/api/app-version', async (req: Request, res: Response) => {
+    const force = req.query.force === '1' || req.query.force === 'true';
+    const [releaseDoc] = await Promise.all([hydrateAppReleaseFromFirestore(force)]);
+    const webMeta = readBuiltWebVersionMeta();
+    const localApk = resolveLocalPackage('.apk');
+    const localApkBundledVersion = extractApkManifestVersionName(
+      localApk.fullPath,
+      localApk.sizeBytes,
+      localApk.mtimeMs
+    );
+    const pkgId = String(process.env.ANDROID_PACKAGE_ID || 'app.qismatdraw.mobile').trim();
+    const defaultPlayUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(pkgId)}`;
+    const latestVersion = releaseDoc?.latestVersion || webMeta.version;
+    const androidVersion = releaseDoc?.androidVersion || latestVersion;
+    const iosVersion = releaseDoc?.iosVersion || latestVersion;
+    const webVersion = releaseDoc?.webVersion || webMeta.version;
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({
+      version: latestVersion,
+      webVersion,
+      webBuildId: webMeta.buildId,
+      webBuiltAt: webMeta.builtAt,
+      androidVersion,
+      iosVersion,
+      minSupportedVersion: releaseDoc?.minSupportedVersion || '1.0.0',
+      mandatory: releaseDoc?.mandatory === true,
+      releaseNotes: releaseDoc?.releaseNotes || '',
+      publishedReleaseId:
+        releaseDoc?.publishedReleaseId || `rel_${latestVersion.replace(/\./g, '_')}`,
+      androidChannel: releaseDoc?.androidChannel || 'play_store_or_apk',
+      androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || defaultPlayUrl,
+      androidApkUrl:
+        releaseDoc?.androidApkUrl ||
+        String(process.env.ANDROID_APK_URL || '').trim() ||
+        (localApk.filename ? `/downloads/${encodeURIComponent(localApk.filename)}` : ''),
+      androidApkBundledVersion: localApkBundledVersion || '',
+      iosAppStoreUrl: releaseDoc?.iosAppStoreUrl || String(process.env.IOS_APP_STORE_URL || '').trim(),
+      publishedAtMs: releaseDoc?.publishedAtMs || 0,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/mobile-app/ios-store-lookup', async (req: Request, res: Response) => {
+    const requestedBundleId =
+      typeof req.query.bundleId === 'string' && req.query.bundleId.trim()
+        ? req.query.bundleId.trim()
+        : String(process.env.IOS_BUNDLE_ID || 'app.qismatdraw.mobile').trim();
+    const safeBundleId = /^[A-Za-z0-9.-]{3,120}$/.test(requestedBundleId)
+      ? requestedBundleId
+      : 'app.qismatdraw.mobile';
+    const rawCountry =
+      typeof req.query.country === 'string' && /^[a-z]{2}$/i.test(req.query.country.trim())
+        ? req.query.country.trim().toLowerCase()
+        : 'pk';
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const lookupUrl = `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(
+        safeBundleId
+      )}&country=${encodeURIComponent(rawCountry)}`;
+      const resp = await fetch(lookupUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        res.json({ ok: false, found: false, bundleId: safeBundleId, country: rawCountry });
+        return;
+      }
+      const data = (await resp.json()) as {
+        resultCount?: number;
+        results?: Array<{
+          version?: string;
+          trackViewUrl?: string;
+          releaseNotes?: string;
+          trackName?: string;
+          minimumOsVersion?: string;
+          currentVersionReleaseDate?: string;
+        }>;
+      };
+      const entry = Array.isArray(data.results) ? data.results[0] : undefined;
+      if (!entry || !entry.version) {
+        res.json({ ok: true, found: false, bundleId: safeBundleId, country: rawCountry });
+        return;
+      }
+      res.json({
+        ok: true,
+        found: true,
+        bundleId: safeBundleId,
+        country: rawCountry,
+        version: normalizeServerSemver(entry.version) || String(entry.version).trim(),
+        trackViewUrl: typeof entry.trackViewUrl === 'string' ? entry.trackViewUrl : '',
+        releaseNotes: typeof entry.releaseNotes === 'string' ? entry.releaseNotes.slice(0, 1500) : '',
+        trackName: typeof entry.trackName === 'string' ? entry.trackName : 'QismatDraw',
+        minimumOsVersion: typeof entry.minimumOsVersion === 'string' ? entry.minimumOsVersion : '',
+        currentVersionReleaseDate:
+          typeof entry.currentVersionReleaseDate === 'string'
+            ? entry.currentVersionReleaseDate
+            : '',
+      });
+    } catch {
+      res.json({ ok: false, found: false, bundleId: safeBundleId, country: rawCountry });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.get('/api/mobile-app/config', async (_req: Request, res: Response) => {
+    const releaseDoc = await hydrateAppReleaseFromFirestore(false);
+    const webMeta = readBuiltWebVersionMeta();
     const envApkUrl = String(process.env.ANDROID_APK_URL || '').trim();
     const localApk = resolveLocalPackage('.apk');
     const localApkBundledVersion = extractApkManifestVersionName(
@@ -3556,8 +4134,8 @@ async function startServer() {
     const androidApkAvailable = Boolean(androidApkUrl);
     const fallbackAppVersion = String(process.env.MOBILE_APP_VERSION || '1.0.8').trim();
     const effectiveAndroidApkVersion = envApkUrl
-      ? fallbackAppVersion
-      : localApkBundledVersion || fallbackAppVersion;
+      ? releaseDoc?.androidVersion || fallbackAppVersion
+      : localApkBundledVersion || releaseDoc?.androidVersion || fallbackAppVersion;
 
     const envIpaUrl = String(process.env.IOS_IPA_URL || '').trim();
     const localIpa = resolveLocalPackage('.ipa');
@@ -3570,20 +4148,33 @@ async function startServer() {
       ? `/downloads/${encodeURIComponent(localIosProfile.filename)}`
       : '';
     const iosProfileAvailable = Boolean(iosProfileUrl);
+    const pkgId = String(process.env.ANDROID_PACKAGE_ID || 'app.qismatdraw.mobile').trim();
+    const defaultPlayUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(pkgId)}`;
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json({
       config: {
         appName: 'QismatDraw',
-        androidPackageId: String(process.env.ANDROID_PACKAGE_ID || 'app.qismatdraw.mobile').trim(),
+        androidPackageId: pkgId,
         iosBundleId: String(process.env.IOS_BUNDLE_ID || 'app.qismatdraw.mobile').trim(),
         androidApkUrl,
         androidApkAvailable,
         androidApkSizeBytes: localApk.sizeBytes,
         androidApkVersion: effectiveAndroidApkVersion,
         androidApkBundledVersion: localApkBundledVersion || effectiveAndroidApkVersion,
-        iosAppVersion: fallbackAppVersion,
+        androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || defaultPlayUrl,
+        iosAppVersion: releaseDoc?.iosVersion || fallbackAppVersion,
+        iosAppStoreUrl:
+          releaseDoc?.iosAppStoreUrl || String(process.env.IOS_APP_STORE_URL || '').trim(),
+        webVersion: releaseDoc?.webVersion || webMeta.version,
+        webBuildId: webMeta.buildId,
+        minSupportedVersion: releaseDoc?.minSupportedVersion || '1.0.0',
+        mandatoryUpdate: releaseDoc?.mandatory === true,
+        releaseNotes: releaseDoc?.releaseNotes || '',
+        publishedReleaseId:
+          releaseDoc?.publishedReleaseId ||
+          `rel_${(releaseDoc?.latestVersion || fallbackAppVersion).replace(/\./g, '_')}`,
         minAndroidVersion: '6.0',
         minIosVersion: '12.0',
         iosIpaUrl,
@@ -4087,6 +4678,126 @@ async function startServer() {
       res.json({ ok: true, platform });
     } catch {
       res.status(500).json({ error: 'Unable to register push device.' });
+    }
+  });
+
+  app.post('/api/push/broadcast-update', async (req: Request, res: Response) => {
+    try {
+      const authCheck = await verifyBootstrappedAdminRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+      const body = (req.body || {}) as {
+        version?: unknown;
+        title?: unknown;
+        message?: unknown;
+        releaseId?: unknown;
+      };
+      const version = normalizeServerSemver(body.version) || '1.0.8';
+      const title =
+        typeof body.title === 'string' && body.title.trim()
+          ? body.title.trim().slice(0, 120)
+          : `New Qismat Draw v${version} Available!`;
+      const message =
+        typeof body.message === 'string' && body.message.trim()
+          ? body.message.trim().slice(0, 500)
+          : `A new version of Qismat Draw (v${version}) is now available. Update now for the latest improvements.`;
+      const releaseId =
+        typeof body.releaseId === 'string' && body.releaseId.trim()
+          ? body.releaseId.trim().slice(0, 64)
+          : `rel_${version.replace(/\./g, '_')}`;
+
+      let devices: Array<{ token: string; platform: string; uid: string; updatedAt: string }> = [];
+      try {
+        if (fs.existsSync(pushDevicesFile)) {
+          const parsed = JSON.parse(fs.readFileSync(pushDevicesFile, 'utf8'));
+          if (Array.isArray(parsed)) {
+            devices = parsed.filter(
+              (d): d is { token: string; platform: string; uid: string; updatedAt: string } =>
+                Boolean(d && typeof d.token === 'string' && d.token.trim())
+            );
+          }
+        }
+      } catch {
+        devices = [];
+      }
+
+      // Deduplicate by token
+      const uniqueDevices = Array.from(
+        new Map(devices.map((d) => [d.token, d])).values()
+      );
+      const nativeFcmTokens = uniqueDevices
+        .filter(
+          (d) =>
+            !d.token.startsWith('web-browser-') &&
+            !d.token.startsWith('android-native-') &&
+            !d.token.startsWith('ios-native-')
+        )
+        .map((d) => d.token);
+      const webDeviceCount = uniqueDevices.filter((d) => d.token.startsWith('web-browser-')).length;
+
+      const fcmServerKey = isConfiguredEnvValue(process.env.FCM_SERVER_KEY)
+        ? process.env.FCM_SERVER_KEY.trim()
+        : '';
+      let fcmDispatched = 0;
+      let fcmFailed = 0;
+
+      if (fcmServerKey && nativeFcmTokens.length > 0) {
+        // Batch up to 500 tokens per FCM legacy HTTP call
+        for (let i = 0; i < nativeFcmTokens.length; i += 500) {
+          const batch = nativeFcmTokens.slice(i, i + 500);
+          try {
+            const resp = await fetch('https://fcm.googleapis.com/fcm/send', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `key=${fcmServerKey}`,
+              },
+              body: JSON.stringify({
+                registration_ids: batch,
+                notification: { title, body: message },
+                data: {
+                  type: 'app_update',
+                  version,
+                  releaseId,
+                  url: '/download',
+                },
+              }),
+              signal: AbortSignal.timeout(6000),
+            });
+            if (resp.ok) {
+              const payload = (await resp.json().catch(() => ({}))) as {
+                success?: number;
+                failure?: number;
+              };
+              fcmDispatched += typeof payload.success === 'number' ? payload.success : batch.length;
+              fcmFailed += typeof payload.failure === 'number' ? payload.failure : 0;
+            } else {
+              fcmFailed += batch.length;
+            }
+          } catch {
+            fcmFailed += batch.length;
+          }
+        }
+      }
+
+      // Invalidate cached appRelease so next /api/app-version call reads latest immediately
+      cachedAppReleaseDoc.fetchedAtMs = 0;
+
+      res.json({
+        ok: true,
+        releaseId,
+        version,
+        registeredDevices: uniqueDevices.length,
+        webOptInDevices: webDeviceCount,
+        nativePushTokens: nativeFcmTokens.length,
+        fcmConfigured: Boolean(fcmServerKey),
+        fcmDispatched,
+        fcmFailed,
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to dispatch push broadcast.' });
     }
   });
 
@@ -4809,9 +5520,6 @@ async function startServer() {
       publicApiKeyConfigured: isAdminRequest ? cfg.publicApiKeyConfigured : false,
       secretKeyConfigured: isAdminRequest ? cfg.secretKeyConfigured : false,
       webhookConfigured: isAdminRequest ? cfg.webhookConfigured : false,
-      publicApiKeyPreview: isAdminRequest ? maskPublicKey(cfg.apiKey) : '',
-      secretKeyMasked: isAdminRequest && cfg.secretKeyConfigured ? '••••••••••••••••••••••••' : '',
-      webhookSecretMasked: isAdminRequest && cfg.webhookConfigured ? '••••••••••••••••••••••••' : '',
       environment: cfg.environment,
       currency: 'PKR',
       customAmountAllowed: isAdminRequest,
@@ -4865,6 +5573,14 @@ async function startServer() {
       }
 
       const cfg = getSafepaySandboxEnv();
+      if (!cfg.enabled) {
+        res.status(403).json({
+          error: authCheck.isAdmin
+            ? 'Safepay gateway is currently disabled in Admin Gateway Management.'
+            : 'SafePay checkout is currently disabled. Please choose another active payment gateway.',
+        });
+        return;
+      }
       if (!cfg.envValid) {
         res.status(403).json({
           error: authCheck.isAdmin
@@ -5586,6 +6302,7 @@ async function startServer() {
       );
 
       const newOrder: SafepayOrderRecord = {
+        gateway: 'safepay',
         orderId,
         tracker: trackerToken,
         checkoutUrl,
@@ -5709,12 +6426,97 @@ async function startServer() {
     }
   });
 
+  const verifyNonSafepayGatewayOrder = async (
+    order: SafepayOrderRecord,
+    returnStatus?: string,
+    candidateCmTid?: string
+  ): Promise<{ reporterChecked: boolean; reporterError: string; changed: boolean }> => {
+    const prevStatus = order.status;
+    const prevState = order.safepayState;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    order.lastCheckedAt = nowIso;
+
+    if (order.status === 'paid') {
+      return { reporterChecked: true, reporterError: '', changed: false };
+    }
+
+    const gwId: PaymentGatewayId =
+      order.gateway === 'cashmaal' || order.tracker.startsWith('trk_cm_')
+        ? 'cashmaal'
+        : 'volzix';
+    let reporterChecked = order.verifiedByWebhook || order.verifiedByReporter;
+    let reporterError = '';
+
+    if (gwId === 'cashmaal' && (order.status === 'pending' || order.status === 'processing')) {
+      const cmCfg = resolveCashmaalConfig(process.env);
+      const knownCmTid =
+        order.gatewayTransactionId ||
+        (order.webhookEventId && !order.webhookEventId.startsWith('cm_ipn_')
+          ? order.webhookEventId
+          : '') ||
+        String(candidateCmTid || '').trim();
+
+      if (cmCfg.webIdConfigured && knownCmTid) {
+        const cmCheck = await verifyCashmaalByCmTid({
+          cmTid: knownCmTid,
+          config: cmCfg,
+          order,
+          releaseHolds: releaseHoldsForOrder,
+          defaultFailureReason: defaultFailureReasonForStatus,
+        });
+        reporterChecked = reporterChecked || cmCheck.checked;
+        if (cmCheck.error) {
+          reporterError = cmCheck.error;
+        }
+      }
+    }
+
+    if (
+      returnStatus === 'cancelled' &&
+      (order.status === 'pending' || order.status === 'processing')
+    ) {
+      order.status = 'cancelled';
+      order.safepayState = 'CANCELLED_BY_CUSTOMER';
+      order.failureReason = defaultFailureReasonForStatus('cancelled', order.purpose);
+      releaseHoldsForOrder(order.orderId, order.tracker, 'released');
+    } else if (
+      (order.status === 'pending' || order.status === 'processing') &&
+      isOrderPastCheckoutTimeout(order, returnStatus === 'success' ? nowMs - 60_000 : nowMs)
+    ) {
+      order.status = 'expired';
+      order.safepayState = 'CHECKOUT_EXPIRED';
+      order.failureReason = defaultFailureReasonForStatus('expired', order.purpose);
+      releaseHoldsForOrder(order.orderId, order.tracker, 'expired');
+    }
+
+    const changed = order.status !== prevStatus || order.safepayState !== prevState;
+    if (changed) {
+      order.updatedAt = nowIso;
+    }
+    return {
+      reporterChecked: (order.status as SafepayTxStatus) === 'paid' || reporterChecked,
+      reporterError,
+      changed,
+    };
+  };
+
   // Shared server-side Reporter verification + 3DS processing support + checkout timeout enforcement
   const verifyOrderWithSafepay = async (
     order: SafepayOrderRecord,
     cfg: ReturnType<typeof getSafepaySandboxEnv>,
-    returnStatus?: string
+    returnStatus?: string,
+    candidateCmTid?: string
   ): Promise<{ reporterChecked: boolean; reporterError: string; changed: boolean }> => {
+    if (
+      order.gateway === 'cashmaal' ||
+      order.gateway === 'volzix' ||
+      order.tracker.startsWith('trk_cm_') ||
+      order.tracker.startsWith('trk_vz_')
+    ) {
+      return verifyNonSafepayGatewayOrder(order, returnStatus, candidateCmTid);
+    }
+
     const prevStatus = order.status;
     const prevState = order.safepayState;
     let reporterChecked = false;
@@ -7394,6 +8196,823 @@ async function startServer() {
     }
   });
 
+  // ============================================================================
+  // MULTI-GATEWAY MANAGEMENT & CHECKOUT ENDPOINTS (SafePay + CashMaal + Volzix)
+  // ============================================================================
+
+  const buildPublicGatewayStatus = (id: PaymentGatewayId) => {
+    const cfg = getEffectiveGatewayConfig(id);
+    return {
+      id: cfg.id,
+      name: cfg.name,
+      subtitle: cfg.subtitle,
+      enabled: cfg.enabled,
+      checkoutEnabled: cfg.checkoutEnabled,
+      configured: cfg.configured,
+      checkoutReady: cfg.checkoutReady,
+      environment: cfg.environment,
+      currency: 'PKR' as const,
+      apiKeyConfigured: cfg.apiKeyConfigured,
+      secretKeyConfigured: cfg.secretKeyConfigured,
+      webhookConfigured: cfg.webhookConfigured,
+    };
+  };
+
+  const buildAdminGatewayConfig = (id: PaymentGatewayId, req: Request) => {
+    const appOrigin = sanitizeOriginUrl(undefined, req);
+    const callbackPath =
+      id === 'safepay'
+        ? '/api/payments/safepay/webhook'
+        : id === 'cashmaal'
+          ? '/api/payments/cashmaal/ipn'
+          : '/api/payments/volzix/webhook';
+    return {
+      ...buildPublicGatewayStatus(id),
+      managedBy: 'ai_studio_secrets' as const,
+      callbackUrl: `${appOrigin}${callbackPath}`,
+    };
+  };
+
+  // Public (non-secret) payment gateway statuses for Checkout & Wallet Top-Up UI
+  app.get('/api/payments/gateways/public', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const safepay = buildPublicGatewayStatus('safepay');
+    const cashmaal = buildPublicGatewayStatus('cashmaal');
+    const volzix = buildPublicGatewayStatus('volzix');
+    res.json({
+      gateways: [safepay, cashmaal, volzix],
+      byId: { safepay, cashmaal, volzix },
+    });
+  });
+
+  // Admin-only non-secret gateway health overview (keys, IDs, and options live strictly in AI Studio Secrets)
+  app.get('/api/admin/payment-gateways', async (req: Request, res: Response) => {
+    const authCheck = await verifyBootstrappedAdminRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const safepay = buildAdminGatewayConfig('safepay', req);
+    const cashmaal = buildAdminGatewayConfig('cashmaal', req);
+    const volzix = buildAdminGatewayConfig('volzix', req);
+    res.json({
+      gateways: [safepay, cashmaal, volzix],
+      byId: { safepay, cashmaal, volzix },
+    });
+  });
+
+  app.put('/api/admin/payment-gateways/:gatewayId', async (req: Request, res: Response) => {
+    const authCheck = await verifyBootstrappedAdminRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+    res.status(403).json({
+      error:
+        'Gateway keys, IDs, and options are stored exclusively in AI Studio Secrets and cannot be edited from the Admin UI.',
+    });
+  });
+
+  const createNonSafepayGatewaySession = async (
+    gwId: 'cashmaal' | 'volzix',
+    req: Request,
+    res: Response
+  ) => {
+    let acquiredHoldOrderId = '';
+    const rollbackHolds = () => {
+      if (acquiredHoldOrderId) {
+        if (releaseHoldsForOrder(acquiredHoldOrderId, '', 'released')) {
+          saveSafepayStore(safepayStoreFile, safepayState);
+        }
+        acquiredHoldOrderId = '';
+      }
+    };
+    try {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      const authCheck = await verifyFirebaseUserRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+      if (!authCheck.isAdmin) {
+        const maint = await getServerMaintenanceState();
+        if (maint.enabled) {
+          res.status(503).json({
+            error:
+              'Qismat Draw is currently paused for maintenance. Ticket purchases will resume once maintenance ends.',
+            maintenance: true,
+          });
+          return;
+        }
+      }
+
+      const gwCfg = getEffectiveGatewayConfig(gwId);
+      if (gwId === 'cashmaal') {
+        const cmCfg = resolveCashmaalConfig(process.env);
+        const missingSecrets: string[] = [];
+        if (!cmCfg.webIdConfigured) missingSecrets.push('CASHMAAL_WEB_ID');
+        if (!cmCfg.ipnKeyConfigured) missingSecrets.push('CASHMAAL_IPN_KEY');
+        if (missingSecrets.length > 0) {
+          res.status(503).json({
+            error: authCheck.isAdmin
+              ? `CashMaal requires ${missingSecrets.join(' and ')} to be configured in AI Studio Secrets.`
+              : 'CashMaal gateway is not configured yet. Please choose another payment method.',
+            missingSecrets,
+          });
+          return;
+        }
+        if (!cmCfg.enabled) {
+          res.status(403).json({
+            error: 'CashMaal payment gateway is currently turned OFF by the administrator.',
+          });
+          return;
+        }
+      } else {
+        if (!gwCfg.enabled) {
+          res.status(403).json({
+            error: `${gwCfg.name} payment gateway is currently turned OFF by the administrator.`,
+          });
+          return;
+        }
+        if (gwCfg.environment === 'production' && (!gwCfg.apiKeyConfigured || !gwCfg.secretKeyConfigured)) {
+          res.status(503).json({
+            error: authCheck.isAdmin
+              ? `${gwCfg.name} live mode requires ${gwCfg.apiKeyLabel} and ${gwCfg.secretKeyLabel} to be configured in AI Studio Secrets.`
+              : `${gwCfg.name} gateway is temporarily unavailable. Please choose another payment method.`,
+          });
+          return;
+        }
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const isTestPayment = body.isTestPayment === true;
+      const requestedCurrency = String(body.currency || 'PKR').trim().toUpperCase();
+      if (requestedCurrency !== 'PKR') {
+        res.status(400).json({ error: 'Only PKR currency is supported.' });
+        return;
+      }
+      const rawPurpose = String(body.purpose || 'ticket').trim().toLowerCase();
+      const purpose: SafepayOrderPurpose = rawPurpose === 'wallet_topup' ? 'wallet_topup' : 'ticket';
+
+      const hasExplicitAmount =
+        body.amountPkr !== undefined &&
+        body.amountPkr !== null &&
+        String(body.amountPkr).trim() !== '';
+      const rawAmountPkr = hasExplicitAmount ? Number(body.amountPkr) : NaN;
+      if (!Number.isFinite(rawAmountPkr) || rawAmountPkr <= 0) {
+        res.status(400).json({ error: 'Please enter a valid PKR payment amount greater than 0.' });
+        return;
+      }
+      if (purpose === 'wallet_topup' && rawAmountPkr < 100) {
+        res.status(400).json({ error: 'Minimum wallet recharge amount is PKR 100.' });
+        return;
+      }
+      const amountPaisa = Math.round(rawAmountPkr * 100);
+      const amountPkr = Number((amountPaisa / 100).toFixed(2));
+
+      const idempotencyKey = String(body.idempotencyKey || '')
+        .trim()
+        .replace(/[^A-Za-z0-9_:-]/g, '')
+        .slice(0, 96);
+
+      if (idempotencyKey) {
+        const nowCheckMs = Date.now();
+        const existingIdempotent = safepayState.orders.find(
+          (o) =>
+            o.gateway === gwId &&
+            o.userId === authCheck.uid &&
+            o.idempotencyKey === idempotencyKey &&
+            (o.status === 'pending' || o.status === 'processing') &&
+            !isOrderPastCheckoutTimeout(o, nowCheckMs)
+        );
+        if (existingIdempotent) {
+          res.json({ ok: true, idempotentReplay: true, order: existingIdempotent });
+          return;
+        }
+      }
+
+      const userId = authCheck.uid.slice(0, 128);
+      const userName = String(body.userName || 'Participant').trim().slice(0, 100) || 'Participant';
+      const userEmail = String(authCheck.email || body.userEmail || '').trim().slice(0, 160);
+      const userPhone = String(body.userPhone || '').trim().slice(0, 24);
+      const prizeId =
+        purpose === 'wallet_topup'
+          ? 'wallet_topup'
+          : String(body.prizeId || (isTestPayment ? 'gateway_sandbox_test' : '')).trim().slice(0, 120);
+      const prizeTitle =
+        purpose === 'wallet_topup'
+          ? `Wallet Recharge (PKR ${amountPkr.toLocaleString('en-PK')})`
+          : String(
+              body.prizeTitle || `QismatDraw Ticket Order (${gwCfg.name})`
+            )
+              .trim()
+              .slice(0, 140);
+      const ticketNumbers =
+        purpose === 'wallet_topup'
+          ? []
+          : Array.isArray(body.ticketNumbers)
+            ? body.ticketNumbers.map((x) => String(x).trim().slice(0, 40)).filter(Boolean).slice(0, 100)
+            : [];
+      const ticketCount =
+        purpose === 'wallet_topup'
+          ? 0
+          : Number.isFinite(Number(body.ticketCount)) && Number(body.ticketCount) > 0
+            ? Math.min(100, Math.floor(Number(body.ticketCount)))
+            : ticketNumbers.length;
+
+      const orderPrefix =
+        gwId === 'cashmaal'
+          ? purpose === 'wallet_topup'
+            ? 'QDWC'
+            : 'QDC'
+          : purpose === 'wallet_topup'
+            ? 'QDWV'
+            : 'QDV';
+      const orderId = `${orderPrefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const trackerToken = `trk_${gwId === 'cashmaal' ? 'cm' : 'vz'}_${Date.now().toString(36)}_${crypto
+        .randomBytes(6)
+        .toString('hex')}`;
+
+      // Acquire last-ticket temporary hold if ticket purchase
+      let primaryHoldId = '';
+      let holdExpiresAtIso = '';
+      if (purpose === 'ticket' && !isTestPayment) {
+        const rawItems = Array.isArray(body.items) ? body.items : [];
+        const parsedItems: Array<{
+          prizeId: string;
+          quantity: number;
+          totalTickets: number;
+          soldTickets: number;
+        }> = [];
+        for (const item of rawItems.slice(0, 20)) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as Record<string, unknown>;
+          const pId = String(rec.prizeId || '').trim().slice(0, 120);
+          const qty = Math.floor(Number(rec.quantity || 0));
+          const tot = Math.floor(Number(rec.totalTickets || 0));
+          const sold = Math.max(0, Math.floor(Number(rec.soldTickets || 0)));
+          if (pId && qty > 0 && tot > 0) {
+            parsedItems.push({ prizeId: pId, quantity: Math.min(100, qty), totalTickets: tot, soldTickets: sold });
+          }
+        }
+        if (parsedItems.length > 0) {
+          const holdNowMs = Date.now();
+          const holdNowIso = new Date(holdNowMs).toISOString();
+          holdExpiresAtIso = new Date(holdNowMs + DEFAULT_INVENTORY_HOLD_MS).toISOString();
+          pruneExpiredHolds(holdNowMs);
+
+          const requestedPrizeSet = new Set(parsedItems.map((i) => i.prizeId));
+          for (const existingHold of safepayState.inventoryHolds) {
+            if (
+              existingHold.status === 'active' &&
+              existingHold.userId === userId &&
+              requestedPrizeSet.has(existingHold.prizeId)
+            ) {
+              existingHold.status = 'released';
+              existingHold.updatedAt = holdNowIso;
+            }
+          }
+
+          for (const item of parsedItems) {
+            const rawRemaining = Math.max(0, item.totalTickets - item.soldTickets);
+            if (rawRemaining <= 0) {
+              res.status(409).json({
+                code: 'SOLD_OUT',
+                prizeId: item.prizeId,
+                available: 0,
+                error: 'This campaign is already sold out. No tickets remain.',
+              });
+              return;
+            }
+            const otherHeldQty = safepayState.inventoryHolds
+              .filter(
+                (h) =>
+                  h.status === 'active' &&
+                  h.prizeId === item.prizeId &&
+                  h.userId !== userId &&
+                  Date.parse(h.expiresAt) > holdNowMs
+              )
+              .reduce((sum, h) => sum + h.quantity, 0);
+            const effectiveAvailable = Math.max(0, rawRemaining - otherHeldQty);
+            if (item.quantity > effectiveAvailable) {
+              res.status(409).json({
+                code: 'LAST_TICKET_HELD',
+                prizeId: item.prizeId,
+                available: effectiveAvailable,
+                error:
+                  effectiveAvailable === 0
+                    ? 'The last available ticket is currently reserved in another customer’s active checkout. Please try again in a moment.'
+                    : `Only ${effectiveAvailable} ticket(s) remain available right now.`,
+              });
+              return;
+            }
+          }
+
+          for (const item of parsedItems) {
+            const holdId = `HOLD-${holdNowMs}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+            if (!primaryHoldId) primaryHoldId = holdId;
+            safepayState.inventoryHolds.unshift({
+              holdId,
+              orderId,
+              tracker: trackerToken,
+              userId,
+              prizeId: item.prizeId,
+              quantity: item.quantity,
+              totalTickets: item.totalTickets,
+              soldTicketsSnapshot: item.soldTickets,
+              status: 'active',
+              createdAt: holdNowIso,
+              expiresAt: holdExpiresAtIso,
+              updatedAt: holdNowIso,
+            });
+          }
+          acquiredHoldOrderId = orderId;
+          saveSafepayStore(safepayStoreFile, safepayState);
+        }
+      }
+
+      const appOrigin = sanitizeOriginUrl(body.returnOrigin, req);
+      const sig = signSandboxGatewayAction(gwId, orderId, trackerToken);
+      let checkoutUrl = '';
+      let initialGatewayState = `${gwId.toUpperCase()}_STARTED`;
+
+      if (gwId === 'cashmaal') {
+        checkoutUrl = `${appOrigin}/api/payments/cashmaal/checkout-redirect?order_id=${encodeURIComponent(
+          orderId
+        )}&tracker=${encodeURIComponent(trackerToken)}&sig=${encodeURIComponent(sig)}`;
+        initialGatewayState = 'CASHMAAL_CHECKOUT_CREATED';
+      } else if (gwCfg.environment === 'sandbox') {
+        checkoutUrl = `${appOrigin}/api/payments/${gwId}/sandbox-checkout?order_id=${encodeURIComponent(
+          orderId
+        )}&tracker=${encodeURIComponent(trackerToken)}&sig=${encodeURIComponent(sig)}`;
+      } else {
+        // Volzix Live API session initialization
+        const volzixBase = (
+          gwCfg.customBaseUrl && /^https?:\/\//i.test(gwCfg.customBaseUrl)
+            ? gwCfg.customBaseUrl
+            : 'https://api.volzix.com'
+        ).replace(/\/+$/, '');
+        const sessionPayload = JSON.stringify({
+          merchant_id: gwCfg.merchantId || undefined,
+          order_id: orderId,
+          tracker: trackerToken,
+          amount: amountPkr,
+          currency: 'PKR',
+          description: prizeTitle,
+          customer: {
+            id: userId,
+            name: userName,
+            email: userEmail,
+            phone: userPhone,
+          },
+          return_url: `${appOrigin}/payment-return?safepay_status=success&gateway=volzix&order_id=${encodeURIComponent(
+            orderId
+          )}&tracker=${encodeURIComponent(trackerToken)}`,
+          cancel_url: `${appOrigin}/payment-return?safepay_status=cancelled&gateway=volzix&order_id=${encodeURIComponent(
+            orderId
+          )}&tracker=${encodeURIComponent(trackerToken)}`,
+          webhook_url: `${appOrigin}/api/payments/volzix/webhook`,
+        });
+        const vSig = crypto
+          .createHmac('sha256', gwCfg.secretKey)
+          .update(sessionPayload)
+          .digest('hex');
+        const vResp = await fetch(`${volzixBase}/v1/payments/sessions`, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${gwCfg.apiKey}`,
+            'X-Volzix-Api-Key': gwCfg.apiKey,
+            'X-Volzix-Signature': vSig,
+          },
+          body: sessionPayload,
+          signal: AbortSignal.timeout(12000),
+        });
+        const vJson = (await vResp.json().catch(() => ({}))) as {
+          checkout_url?: string;
+          url?: string;
+          data?: { checkout_url?: string; url?: string };
+          message?: string;
+          error?: string;
+        };
+        const resolvedRemoteUrl = String(
+          vJson.checkout_url || vJson.url || vJson.data?.checkout_url || vJson.data?.url || ''
+        ).trim();
+        if (!vResp.ok || !/^https?:\/\//i.test(resolvedRemoteUrl)) {
+          rollbackHolds();
+          res.status(vResp.status >= 400 && vResp.status < 500 ? vResp.status : 502).json({
+            error: authCheck.isAdmin
+              ? `Volzix live checkout returned ${vResp.status}: ${vJson.message || vJson.error || 'Missing checkout_url'}`
+              : 'Unable to start Volzix checkout right now. Please try another payment gateway.',
+          });
+          return;
+        }
+        checkoutUrl = resolvedRemoteUrl;
+        initialGatewayState = 'VOLZIX_SESSION_CREATED';
+      }
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const expiresAtIso = new Date(nowMs + DEFAULT_SAFEPAY_CHECKOUT_TIMEOUT_MS).toISOString();
+      const receiptHash = sha256(
+        `${gwId}|${orderId}|${trackerToken}|PKR|${amountPkr}|${prizeId}|${nowIso}`
+      );
+
+      const newOrder: SafepayOrderRecord = {
+        gateway: gwId,
+        orderId,
+        tracker: trackerToken,
+        checkoutUrl,
+        apiVersion: 'v3',
+        checkoutFlow: 'embedded',
+        environment: gwCfg.environment,
+        currency: 'PKR',
+        amountPkr,
+        amountPaisa,
+        status: 'pending',
+        safepayState: initialGatewayState,
+        failureReason: '',
+        expiresAt: expiresAtIso,
+        holdExpiresAt: holdExpiresAtIso || undefined,
+        inventoryHoldId: primaryHoldId || undefined,
+        idempotencyKey: idempotencyKey || undefined,
+        lastCheckedAt: nowIso,
+        isTestPayment,
+        purpose,
+        safepayIntent: gwId.toUpperCase(),
+        topupId: '',
+        userId,
+        userName,
+        userEmail,
+        userPhone,
+        prizeId,
+        prizeTitle,
+        ticketCount,
+        ticketNumbers,
+        paymentIds: [],
+        verifiedByWebhook: false,
+        verifiedByReporter: false,
+        webhookEventId: '',
+        webhookSignatureValid: false,
+        refundStatus: 'none',
+        receiptHash,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        verifiedAt: '',
+      };
+
+      safepayState.orders.unshift(newOrder);
+      saveSafepayStore(safepayStoreFile, safepayState);
+      acquiredHoldOrderId = '';
+
+      res.json({ ok: true, order: newOrder });
+    } catch (error) {
+      rollbackHolds();
+      console.error(`[${gwId}] Unexpected /create-session error:`, error);
+      res.status(500).json({
+        error: `Unable to start ${gwId} checkout right now. Please try again shortly.`,
+      });
+    }
+  };
+
+  app.post('/api/payments/cashmaal/create-session', (req: Request, res: Response) => {
+    void createNonSafepayGatewaySession('cashmaal', req, res);
+  });
+
+  app.post('/api/payments/volzix/create-session', (req: Request, res: Response) => {
+    void createNonSafepayGatewaySession('volzix', req, res);
+  });
+
+  // Auto-submitting HTML bridge for Official CashMaal Receive Money Web Checkout (https://www.cashmaal.com/?i=api)
+  app.get('/api/payments/cashmaal/checkout-redirect', (req: Request, res: Response) => {
+    const orderId = String(req.query.order_id || '').trim();
+    const tracker = String(req.query.tracker || '').trim();
+    const sig = String(req.query.sig || '').trim();
+    const expectedSig = signSandboxGatewayAction('cashmaal', orderId, tracker);
+    if (
+      !orderId ||
+      !tracker ||
+      sig.length !== expectedSig.length ||
+      !crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))
+    ) {
+      res.status(403).send('Invalid checkout signature.');
+      return;
+    }
+    const order = safepayState.orders.find(
+      (o) => o.orderId === orderId && o.tracker === tracker && o.gateway === 'cashmaal'
+    );
+    if (!order) {
+      res.status(404).send('CashMaal checkout order not found.');
+      return;
+    }
+    if (order.status !== 'pending' && order.status !== 'processing') {
+      res.status(409).send(`CashMaal order is already marked ${order.status}.`);
+      return;
+    }
+    const cmCfg = resolveCashmaalConfig(process.env);
+    if (!cmCfg.checkoutEnabled) {
+      res.status(503).send('CashMaal gateway is disabled or missing CASHMAAL_WEB_ID / CASHMAAL_IPN_KEY.');
+      return;
+    }
+    const actionUrl = (
+      cmCfg.baseUrl && /^https?:\/\//i.test(cmCfg.baseUrl)
+        ? cmCfg.baseUrl
+        : 'https://www.cashmaal.com/Pay/'
+    ).trim();
+    const appOrigin = sanitizeOriginUrl(undefined, req);
+    const successUrl = `${appOrigin}/payment-return?safepay_status=success&gateway=cashmaal&order_id=${encodeURIComponent(
+      order.orderId
+    )}&tracker=${encodeURIComponent(order.tracker)}`;
+    const cancelUrl = `${appOrigin}/payment-return?safepay_status=cancelled&gateway=cashmaal&order_id=${encodeURIComponent(
+      order.orderId
+    )}&tracker=${encodeURIComponent(order.tracker)}`;
+    const ipnUrl = `${appOrigin}/api/payments/cashmaal/ipn`;
+
+    const fields = buildCashmaalCheckoutFields({
+      webId: cmCfg.webId,
+      orderId: order.orderId,
+      tracker: order.tracker,
+      amountPkr: order.amountPkr,
+      clientEmail: order.userEmail,
+      description: order.prizeTitle,
+      successUrl,
+      cancelUrl,
+      ipnUrl,
+    });
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(renderCashmaalCheckoutRedirectHtml({ actionUrl, fields }));
+  });
+
+  // Hosted Sandbox Checkout Page for Volzix only (CashMaal never simulates payments)
+  app.get(
+    '/api/payments/:gatewayId/sandbox-checkout',
+    (req: Request, res: Response) => {
+      const rawGw = String(req.params.gatewayId || '').trim().toLowerCase();
+      if (rawGw !== 'volzix') {
+        res.status(404).send('Unsupported sandbox gateway.');
+        return;
+      }
+      const gwId = 'volzix' as const;
+      const orderId = String(req.query.order_id || '').trim();
+      const tracker = String(req.query.tracker || '').trim();
+      const sig = String(req.query.sig || '').trim();
+      const expectedSig = signSandboxGatewayAction(gwId, orderId, tracker);
+      if (
+        !orderId ||
+        !tracker ||
+        sig.length !== expectedSig.length ||
+        !crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))
+      ) {
+        res.status(403).send('Invalid sandbox checkout signature.');
+        return;
+      }
+      const order = safepayState.orders.find(
+        (o) => o.orderId === orderId && o.tracker === tracker && o.gateway === gwId
+      );
+      if (!order || order.environment !== 'sandbox') {
+        res.status(404).send('Sandbox checkout session not found.');
+        return;
+      }
+
+      const brandTitle = 'Volzix Sandbox';
+      const accentColor = '#4f46e5';
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>QismatDraw — ${escapeHtmlAttr(brandTitle)} Checkout</title>
+  <style>
+    body{margin:0;min-height:100vh;background:#f8fafc;font-family:system-ui,-apple-system,sans-serif;color:#0f172a;display:flex;align-items:center;justify-content:center;padding:16px}
+    .card{width:100%;max-width:420px;background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:24px;box-shadow:0 12px 32px rgba(15,23,42,.08)}
+    .badge{display:inline-block;padding:4px 10px;border-radius:6px;background:${accentColor};color:#fff;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+    h1{font-size:19px;margin:12px 0 4px}
+    .sub{font-size:12px;color:#64748b;margin:0 0 18px}
+    .box{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;font-size:13px;margin-bottom:18px}
+    .row{display:flex;justify-content:space-between;gap:12px;margin:6px 0}
+    .amt{font-size:20px;font-weight:800;color:#059669}
+    .btn{width:100%;border:0;border-radius:10px;padding:12px 16px;font-size:14px;font-weight:700;cursor:pointer;margin-top:8px}
+    .btn-pay{background:#059669;color:#fff}
+    .btn-fail{background:#fee2e2;color:#b91c1c}
+    .btn-cancel{background:#f1f5f9;color:#334155}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">${escapeHtmlAttr(brandTitle)} · Test Mode</span>
+    <h1>Authorize PKR Payment</h1>
+    <p class="sub">Complete or test this Volzix sandbox checkout for QismatDraw.</p>
+    <div class="box">
+      <div class="row"><span>Order ID</span><strong>${escapeHtmlAttr(order.orderId)}</strong></div>
+      <div class="row"><span>Item</span><strong>${escapeHtmlAttr(order.prizeTitle)}</strong></div>
+      <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid #e2e8f0">
+        <span>Total Payable</span><span class="amt">PKR ${escapeHtmlAttr(order.amountPkr.toLocaleString('en-PK'))}</span>
+      </div>
+    </div>
+    <form method="POST" action="/api/payments/${escapeHtmlAttr(gwId)}/sandbox-complete">
+      <input type="hidden" name="order_id" value="${escapeHtmlAttr(order.orderId)}" />
+      <input type="hidden" name="tracker" value="${escapeHtmlAttr(order.tracker)}" />
+      <input type="hidden" name="sig" value="${escapeHtmlAttr(sig)}" />
+      <button type="submit" name="outcome" value="paid" class="btn btn-pay">Confirm &amp; Complete Payment</button>
+      <button type="submit" name="outcome" value="failed" class="btn btn-fail">Simulate Declined Payment</button>
+      <button type="submit" name="outcome" value="cancelled" class="btn btn-cancel">Cancel &amp; Return</button>
+    </form>
+  </div>
+</body>
+</html>`);
+    }
+  );
+
+  // Authenticated Sandbox Action Completion for Volzix only (CashMaal never simulates payments)
+  app.post(
+    '/api/payments/:gatewayId/sandbox-complete',
+    express.urlencoded({ extended: false }),
+    (req: Request, res: Response) => {
+      const rawGw = String(req.params.gatewayId || '').trim().toLowerCase();
+      if (rawGw !== 'volzix') {
+        res.status(404).send('Unsupported gateway.');
+        return;
+      }
+      const gwId = 'volzix' as const;
+      const bodyObj = (req.body ?? {}) as Record<string, unknown>;
+      const orderId = String(bodyObj.order_id || '').trim();
+      const tracker = String(bodyObj.tracker || '').trim();
+      const sig = String(bodyObj.sig || '').trim();
+      const outcomeRaw = String(bodyObj.outcome || 'paid').trim().toLowerCase();
+      const expectedSig = signSandboxGatewayAction(gwId, orderId, tracker);
+
+      if (
+        !orderId ||
+        !tracker ||
+        sig.length !== expectedSig.length ||
+        !crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))
+      ) {
+        res.status(403).send('Invalid checkout action signature.');
+        return;
+      }
+
+      const order = safepayState.orders.find(
+        (o) => o.orderId === orderId && o.tracker === tracker && o.gateway === gwId
+      );
+      if (!order || order.environment !== 'sandbox') {
+        res.status(404).send('Sandbox order not found.');
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      if (order.status !== 'paid') {
+        if (outcomeRaw === 'paid') {
+          order.status = 'paid';
+          order.safepayState = `${gwId.toUpperCase()}_SANDBOX_PAID`;
+          order.verifiedByReporter = true;
+          order.verifiedByWebhook = true;
+          order.failureReason = '';
+          order.verifiedAt = order.verifiedAt || nowIso;
+        } else if (outcomeRaw === 'failed') {
+          order.status = 'failed';
+          order.safepayState = `${gwId.toUpperCase()}_SANDBOX_FAILED`;
+          order.failureReason = defaultFailureReasonForStatus('failed', order.purpose);
+          releaseHoldsForOrder(order.orderId, order.tracker, 'released');
+        } else {
+          order.status = 'cancelled';
+          order.safepayState = 'CANCELLED_BY_CUSTOMER';
+          order.failureReason = defaultFailureReasonForStatus('cancelled', order.purpose);
+          releaseHoldsForOrder(order.orderId, order.tracker, 'released');
+        }
+        order.updatedAt = nowIso;
+        saveSafepayStore(safepayStoreFile, safepayState);
+        if (order.status === 'paid') {
+          void triggerGharKaDastarkhwanForPaidSafepayOrder(order, 'safepay_verify');
+        }
+      }
+
+      const returnStatusParam = outcomeRaw === 'cancelled' ? 'cancelled' : 'success';
+      res.redirect(
+        303,
+        `/payment-return?safepay_status=${returnStatusParam}&gateway=${encodeURIComponent(
+          gwId
+        )}&order_id=${encodeURIComponent(order.orderId)}&tracker=${encodeURIComponent(
+          order.tracker
+        )}`
+      );
+    }
+  );
+
+  // CashMaal Instant Payment Notification (IPN) Callback (https://www.cashmaal.com/?i=api)
+  const handleCashmaalIpn = async (req: Request, res: Response) => {
+    try {
+      const cfg = resolveCashmaalConfig(process.env);
+      const data = {
+        ...(req.query || {}),
+        ...(req.body && typeof req.body === 'object' ? req.body : {}),
+      } as Record<string, unknown>;
+
+      const outcome = processCashmaalIpn({
+        payload: data,
+        config: cfg,
+        orders: safepayState.orders,
+        processedWebhookEvents: safepayState.processedWebhookEvents,
+        releaseHolds: releaseHoldsForOrder,
+        defaultFailureReason: defaultFailureReasonForStatus,
+      });
+
+      if (outcome.changed) {
+        saveSafepayStore(safepayStoreFile, safepayState);
+      }
+      if (outcome.didTransitionToPaid && outcome.order) {
+        const paidOrder = safepayState.orders.find((o) => o.orderId === outcome.order?.orderId);
+        if (paidOrder) {
+          void triggerGharKaDastarkhwanForPaidSafepayOrder(paidOrder, 'safepay_webhook');
+        }
+      }
+
+      res
+        .status(outcome.httpStatus)
+        .type('text/plain; charset=utf-8')
+        .send(outcome.body);
+    } catch (error) {
+      res
+        .status(400)
+        .type('text/plain; charset=utf-8')
+        .send(error instanceof Error ? error.message : 'Invalid CashMaal IPN payload.');
+    }
+  };
+  app.post('/api/payments/cashmaal/ipn', express.urlencoded({ extended: false }), handleCashmaalIpn);
+  app.get('/api/payments/cashmaal/ipn', handleCashmaalIpn);
+
+  const handleMultiGatewayVerify = async (req: Request, res: Response) => {
+    try {
+      const authCheck = await verifyFirebaseUserRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+      const source = {
+        ...(req.query || {}),
+        ...(req.body && typeof req.body === 'object' ? req.body : {}),
+      } as {
+        orderId?: string;
+        tracker?: string;
+        returnStatus?: string;
+        cmTid?: string;
+        cm_tid?: string;
+        CM_TID?: string;
+      };
+      const cleanOrderId = String(source.orderId || '').trim();
+      const cleanTracker = String(source.tracker || '').trim();
+      const candidateCmTid = String(source.CM_TID || source.cm_tid || source.cmTid || '').trim();
+      const matched = safepayState.orders.find(
+        (o) =>
+          (cleanOrderId && o.orderId === cleanOrderId) ||
+          (cleanTracker && o.tracker === cleanTracker)
+      );
+      if (!matched) {
+        res.status(404).json({ error: 'Payment order session not found.' });
+        return;
+      }
+      if (!authCheck.isAdmin && matched.userId && matched.userId !== authCheck.uid) {
+        res.status(403).json({ error: 'You are not authorized to verify this payment order.' });
+        return;
+      }
+      const sfCfg = getSafepaySandboxEnv();
+      const check = await verifyOrderWithSafepay(
+        matched,
+        sfCfg,
+        source.returnStatus,
+        candidateCmTid
+      );
+      saveSafepayStore(safepayStoreFile, safepayState);
+      if (matched.status === 'paid') {
+        const callerToken = extractFirebaseIdTokenFromReq(req);
+        void triggerGharKaDastarkhwanForPaidSafepayOrder(matched, 'safepay_verify', callerToken);
+      }
+      res.json({
+        ok: true,
+        verified: matched.status === 'paid',
+        status: matched.status,
+        safepayState: matched.safepayState,
+        verifiedByReporter: matched.verifiedByReporter,
+        verifiedByWebhook: matched.verifiedByWebhook,
+        reporterChecked: check.reporterChecked,
+        reporterError: check.reporterError || undefined,
+        order: matched,
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to verify payment status right now.' });
+    }
+  };
+  app.post('/api/payments/cashmaal/verify', handleMultiGatewayVerify);
+  app.post('/api/payments/volzix/verify', handleMultiGatewayVerify);
+  app.post('/api/payments/gateways/verify', handleMultiGatewayVerify);
+  app.get('/api/payments/gateways/verify', handleMultiGatewayVerify);
+
   // Live payment gateway remains disabled; only Safepay Sandbox testing in PKR is permitted
   app.post('/api/payments/create-stripe-session', (_req: Request, res: Response) => {
     res.status(403).json({
@@ -7720,6 +9339,7 @@ async function startServer() {
 
   // Real-Time Online Live Draw Broadcast (Server-Authoritative State + SSE Push + Viewer Presence)
   const LIVE_BROADCAST_TTL_MS = 12 * 60 * 1000;
+  const LIVE_MOTION_BROADCAST_TTL_MS = 25 * 1000;
   const LIVE_REVEALED_BROADCAST_TTL_MS = 15 * 1000;
   interface ServerLiveBroadcastState {
     active: boolean;
@@ -7755,7 +9375,11 @@ async function startServer() {
     const ttl =
       currentLiveBroadcast.phase === 'revealed'
         ? LIVE_REVEALED_BROADCAST_TTL_MS
-        : LIVE_BROADCAST_TTL_MS;
+        : currentLiveBroadcast.phase === 'countdown' ||
+            currentLiveBroadcast.phase === 'spinning' ||
+            currentLiveBroadcast.phase === 'slowing'
+          ? LIVE_MOTION_BROADCAST_TTL_MS
+          : LIVE_BROADCAST_TTL_MS;
     if (Date.now() - currentLiveBroadcast.updatedAtMs > ttl) {
       currentLiveBroadcast = null;
       clearRevealedExpiryTimer();
@@ -9730,7 +11354,13 @@ async function startServer() {
       res.status(404).end();
     });
 
-    app.get('/manifest.webmanifest', (_req: Request, res: Response) => {
+    app.get('/manifest.webmanifest', (req: Request, res: Response) => {
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'qismatdraw.ai.studio')
+        .split(',')[0]
+        .trim();
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.json({
@@ -9745,6 +11375,18 @@ async function startServer() {
         orientation: 'portrait-primary',
         start_url: '/',
         scope: '/',
+        prefer_related_applications: false,
+        related_applications: [
+          {
+            platform: 'webapp',
+            url: `${proto}://${host}/manifest.webmanifest`,
+          },
+          {
+            platform: 'play',
+            id: 'app.qismatdraw.mobile',
+            url: 'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile',
+          },
+        ],
         icons: [
           { src: '/favicon-48x48.png', sizes: '48x48', type: 'image/png', purpose: 'any' },
           { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },

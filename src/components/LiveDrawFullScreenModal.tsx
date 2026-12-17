@@ -139,6 +139,7 @@ export function LiveDrawFullScreenModal({
   onClose,
 }: LiveDrawFullScreenModalProps) {
   const isBusy = phase === 'countdown' || phase === 'spinning' || phase === 'slowing';
+  const [stalledBusyUnlocked, setStalledBusyUnlocked] = useState(false);
   const [musicPanelOpen, setMusicPanelOpen] = useState(initialMusicPanelOpen);
   const [suspenseUrlInput, setSuspenseUrlInput] = useState('');
   const [winnerUrlInput, setWinnerUrlInput] = useState('');
@@ -157,6 +158,21 @@ export function LiveDrawFullScreenModal({
     }
   }, [isBusy]);
 
+  // Safety failsafe: if a draw stays in a busy phase > 22s (e.g. network drop), unlock Exit Full Screen
+  useEffect(() => {
+    if (!open || !isBusy) {
+      setStalledBusyUnlocked(false);
+      return;
+    }
+    setStalledBusyUnlocked(false);
+    const timer = window.setTimeout(() => {
+      setStalledBusyUnlocked(true);
+    }, 22000);
+    return () => window.clearTimeout(timer);
+  }, [open, isBusy, phase]);
+
+  const canExitFullScreen = !isBusy || isLiveViewerMode || stalledBusyUnlocked;
+
   const soldPercent = useMemo(
     () => Math.min(100, Math.round((prize.soldTickets / Math.max(1, prize.totalTickets)) * 100)),
     [prize.soldTickets, prize.totalTickets]
@@ -166,14 +182,14 @@ export function LiveDrawFullScreenModal({
       ? liveEligibleCount
       : Math.max(eligiblePool.length, prize.soldTickets);
 
-  // Lock background scroll and allow Escape to close when not mid-draw
+  // Lock background scroll and allow Escape to close when exit is permitted
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isBusy) {
+      if (e.key === 'Escape' && canExitFullScreen) {
         if (musicPanelOpen) {
           setMusicPanelOpen(false);
         } else {
@@ -186,7 +202,7 @@ export function LiveDrawFullScreenModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKey);
     };
-  }, [open, isBusy, musicPanelOpen, onClose]);
+  }, [open, canExitFullScreen, musicPanelOpen, onClose]);
 
   if (!open) return null;
 
@@ -313,7 +329,7 @@ export function LiveDrawFullScreenModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isAdmin && (
+            {isAdmin && !isLiveViewerMode && (
               <button
                 type="button"
                 disabled={isBusy}
@@ -356,7 +372,7 @@ export function LiveDrawFullScreenModal({
 
             <button
               type="button"
-              disabled={isBusy}
+              disabled={!canExitFullScreen}
               onClick={() => onClose(false)}
               aria-label="Exit full-screen draw stage"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-white/15 bg-white/10 hover:bg-white/20 disabled:opacity-40 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"

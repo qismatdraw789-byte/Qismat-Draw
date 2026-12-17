@@ -25,6 +25,10 @@ const iosPublicDir = path.join(
   'public'
 );
 
+if (process.env.VITE_SKIP_MOBILE_SYNC === '1') {
+  process.exit(0);
+}
+
 if (!fs.existsSync(path.join(distDir, 'index.html'))) {
   console.error('Error: dist/index.html not found. Run `npm run build` first.');
   process.exit(1);
@@ -68,9 +72,9 @@ const copyDistToTarget = (targetDir) => {
   });
 };
 
-// If Capacitor CLI is installed in mobile-wrapper, run official `npx cap sync`
+// If Capacitor CLI is installed in mobile-wrapper and CAP_RUN_CLI=1 is requested, run official `npx cap sync`
 const capBin = path.join(wrapperDir, 'node_modules', '.bin', 'cap');
-if (fs.existsSync(capBin)) {
+if (process.env.CAP_RUN_CLI === '1' && fs.existsSync(capBin)) {
   console.log('Running official Capacitor Android & iOS sync (`npx cap sync`)...');
   execSync('npx cap sync', { cwd: wrapperDir, stdio: 'inherit' });
 } else {

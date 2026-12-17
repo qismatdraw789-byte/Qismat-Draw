@@ -141,6 +141,8 @@ const TRANSLATIONS = {
     'checkout.method.raast': 'Raast',
     'checkout.method.wallet': 'Wallet Balance',
     'checkout.method.bank_transfer': 'Bank Transfer',
+    'checkout.method.cashmaal': 'CashMaal',
+    'checkout.method.volzix': 'Volzix',
     'checkout.methodSub.card': 'Visa · Mastercard',
     'checkout.methodSub.google_pay': 'Fast Digital Pay',
     'checkout.methodSub.jazzcash': 'Mobile Wallet',
@@ -148,6 +150,8 @@ const TRANSLATIONS = {
     'checkout.methodSub.raast': 'Instant SBP Pay',
     'checkout.methodSub.wallet': 'QismatDraw PKR',
     'checkout.methodSub.bank_transfer': 'Pakistani Bank IBFT',
+    'checkout.methodSub.cashmaal': 'Instant CashMaal PKR',
+    'checkout.methodSub.volzix': 'Volzix Digital Gateway',
 
     // Dashboard & Profile
     'dash.participantAccount': 'Participant Account',
@@ -221,6 +225,14 @@ const TRANSLATIONS = {
     'download.iosRetryProfile': 'Download Profile Again',
     'download.saveNow': 'Save File Now',
     'download.openDownloadTab': 'Open Download Page in New Tab',
+    'download.openApplication': 'Open Application',
+    'download.downloadAgain': 'Download Again',
+    'download.androidApp': 'ANDROID APP',
+    'download.iosApp': 'IOS APP',
+    'download.openFallbackMsg':
+      'Tap the QismatDraw icon on your home screen to launch the app, or tap Download Again to reinstall.',
+    'download.iosWebclipOpenMsg':
+      'QismatDraw is installed on your iPhone Home Screen — tap the QismatDraw icon on your Home Screen to open it, or tap Download Again to reinstall.',
   },
   ur: {
     // Navigation & Drawer
@@ -350,6 +362,8 @@ const TRANSLATIONS = {
     'checkout.method.raast': 'راست',
     'checkout.method.wallet': 'والٹ بیلنس',
     'checkout.method.bank_transfer': 'بینک ٹرانسفر',
+    'checkout.method.cashmaal': 'کیش مال (CashMaal)',
+    'checkout.method.volzix': 'وولزکس (Volzix)',
     'checkout.methodSub.card': 'ویزا · ماسٹر کارڈ',
     'checkout.methodSub.google_pay': 'تیز ڈیجیٹل ادائیگی',
     'checkout.methodSub.jazzcash': 'موبائل والٹ',
@@ -357,6 +371,8 @@ const TRANSLATIONS = {
     'checkout.methodSub.raast': 'فوری SBP ادائیگی',
     'checkout.methodSub.wallet': 'قسمت ڈرا PKR',
     'checkout.methodSub.bank_transfer': 'پاکستانی بینک IBFT',
+    'checkout.methodSub.cashmaal': 'کیش مال فوری ادائیگی',
+    'checkout.methodSub.volzix': 'وولزکس ڈیجیٹل گیٹ وے',
 
     // Dashboard & Profile
     'dash.participantAccount': 'صارف اکاؤنٹ',
@@ -430,6 +446,14 @@ const TRANSLATIONS = {
     'download.iosRetryProfile': 'پروفائل دوبارہ ڈاؤن لوڈ کریں',
     'download.saveNow': 'ابھی فائل محفوظ کریں',
     'download.openDownloadTab': 'نئے ٹیب میں ڈاؤن لوڈ پیج کھولیں',
+    'download.openApplication': 'ایپلیکیشن کھولیں',
+    'download.downloadAgain': 'دوبارہ ڈاؤن لوڈ کریں',
+    'download.androidApp': 'اینڈرائیڈ ایپ',
+    'download.iosApp': 'iOS ایپ',
+    'download.openFallbackMsg':
+      'ایپ کھولنے کے لیے اپنی ہوم اسکرین پر QismatDraw آئیکن پر ٹیپ کریں، یا دوبارہ انسٹال کرنے کے لیے دوبارہ ڈاؤن لوڈ کریں۔',
+    'download.iosWebclipOpenMsg':
+      'QismatDraw آپ کے آئی فون کی ہوم اسکرین پر انسٹال ہے — کھولنے کے لیے ہوم اسکرین آئیکن پر ٹیپ کریں، یا دوبارہ ڈاؤن لوڈ کریں۔',
   },
 } as const;
 

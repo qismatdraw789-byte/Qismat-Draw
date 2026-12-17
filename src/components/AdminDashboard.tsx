@@ -25,6 +25,7 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Ticket as TicketIcon,
   Trash2,
   Trophy,
@@ -82,6 +83,7 @@ import {
   clearSafepayPaymentsHistory,
   clearSelectedUsersHistoryByAdmin,
   createOrUpdatePrize,
+  DEFAULT_APP_RELEASE_SETTINGS,
   DEFAULT_MAINTENANCE_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
   deleteCustomerByAdmin,
@@ -92,6 +94,7 @@ import {
   fitPrizePhotoToFrameDataUrl,
   HISTORY_AUTO_CLEAR_DAYS,
   isBootstrappedAdminEmail,
+  publishAppRelease,
   readFileAsDataUrl,
   reconcilePrizePendingTickets,
   rejectWalletTopup,
@@ -107,10 +110,14 @@ import {
 } from '../lib/drawService';
 import {
   compareSemver,
+  fetchAppVersionInfo,
+  fetchIosStoreLookup,
   fetchMobileAppConfig,
   getInstalledMobileAppVersion,
   isSelfHostedDefaultUpdateUrl,
   normalizeAppVersion,
+  type AppVersionApiResponse,
+  type IosStoreLookupResult,
 } from '../lib/mobileAppConfig';
 import {
   copyTextToClipboard,
@@ -130,12 +137,13 @@ import {
   type SafepayClearTimeframe,
   verifySafepayPayment,
 } from '../lib/safepayClient';
+import { fetchPublicPaymentGateways } from '../lib/paymentGatewayClient';
 import {
   fetchGharKaDastarkhwanIntegrationStatus,
   retryGharKaDastarkhwanWebhookEvent,
   type GharKaDastarkhwanIntegrationSummary,
 } from '../lib/gharKaDastarkhwanClient';
-import { formatUserFriendlyFirebaseError } from '../lib/firebase';
+import { auth, formatUserFriendlyFirebaseError } from '../lib/firebase';
 import { AdminWinnerDetailsPanel } from './AdminWinnerDetailsPanel';
 import { CallingNumberInput } from './CallingNumberInput';
 import {
@@ -145,10 +153,14 @@ import {
 import { PrizePhotoFrame } from './PrizePhotoFrame';
 import { SafepayMobileWalletPanel } from './SafepayMobileWalletPanel';
 import type {
+  AndroidUpdateChannel,
   AppNotification,
+  AppReleaseSettings,
+  AppUpdateStatusRecord,
   AuditLogEntry,
   ClaimStatus,
   DrawResult,
+  GatewayPublicStatus,
   MaintenanceSettings,
   Payment,
   PaymentSettings,
@@ -176,6 +188,10 @@ interface AdminDashboardProps {
   walletTransactions?: WalletTransaction[];
   paymentSettings: PaymentSettings;
   maintenanceSettings?: MaintenanceSettings;
+  appRelease?: Omit<AppReleaseSettings, 'updatedAt'> | null;
+  appVersionInfo?: AppVersionApiResponse | null;
+  iosStoreLookup?: IosStoreLookupResult | null;
+  appUpdateStatuses?: AppUpdateStatusRecord[];
   formatMoney?: (amountPkr: number) => string;
   onOpenLiveDraw: (prizeId: string) => void;
   onOpenWinnersWindow?: (drawId?: string | null) => void;
@@ -254,6 +270,10 @@ export function AdminDashboard({
   walletTransactions = [],
   paymentSettings,
   maintenanceSettings = DEFAULT_MAINTENANCE_SETTINGS,
+  appRelease = null,
+  appVersionInfo = null,
+  iosStoreLookup = null,
+  appUpdateStatuses = [],
   formatMoney,
   onOpenLiveDraw,
   onOpenWinnersWindow,
@@ -393,6 +413,8 @@ export function AdminDashboard({
     showRaast: paymentSettings.showRaast !== false,
     showWallet: paymentSettings.showWallet !== false,
     showSafepay: paymentSettings.showSafepay !== false,
+    showCashmaal: paymentSettings.showCashmaal === true,
+    showVolzix: paymentSettings.showVolzix === true,
     cardSettlementBank: '',
     cardSettlementHolder: '',
     cardSettlementIban: '',
@@ -404,7 +426,6 @@ export function AdminDashboard({
     showAllCountryCurrencies: paymentSettings.showAllCountryCurrencies !== false,
     ...resolveAppearanceSettings(paymentSettings),
   });
-  const [revealReceivingNumbers, setRevealReceivingNumbers] = useState(true);
 
   useEffect(() => {
     setGwForm({
@@ -418,6 +439,8 @@ export function AdminDashboard({
       showRaast: paymentSettings.showRaast !== false,
       showWallet: paymentSettings.showWallet !== false,
       showSafepay: paymentSettings.showSafepay !== false,
+      showCashmaal: paymentSettings.showCashmaal === true,
+      showVolzix: paymentSettings.showVolzix === true,
       cardSettlementBank: '',
       cardSettlementHolder: '',
       cardSettlementIban: '',
@@ -430,6 +453,22 @@ export function AdminDashboard({
       ...resolveAppearanceSettings(paymentSettings),
     });
   }, [paymentSettings]);
+
+  const [revealReceivingNumbers, setRevealReceivingNumbers] = useState(false);
+  const [publicGateways, setPublicGateways] = useState<GatewayPublicStatus[]>([]);
+  const [publicGatewaysLoading, setPublicGatewaysLoading] = useState(false);
+
+  const loadPublicGatewaysStatus = async () => {
+    setPublicGatewaysLoading(true);
+    try {
+      const list = await fetchPublicPaymentGateways();
+      setPublicGateways(list);
+    } catch {
+      // Non-blocking status probe
+    } finally {
+      setPublicGatewaysLoading(false);
+    }
+  };
 
   const loadSafepayDashboardData = async (forceRefresh = false) => {
     setSafepayLoading(true);
@@ -455,25 +494,136 @@ export function AdminDashboard({
     sizeBytes: number;
     url: string;
   } | null>(null);
+  const [adminVersionInfo, setAdminVersionInfo] = useState<AppVersionApiResponse | null>(
+    appVersionInfo
+  );
+  const [adminIosLookup, setAdminIosLookup] = useState<IosStoreLookupResult | null>(iosStoreLookup);
+  const [checkingReleaseMeta, setCheckingReleaseMeta] = useState(false);
+
+  const [releaseForm, setReleaseForm] = useState<{
+    latestVersion: string;
+    androidVersion: string;
+    iosVersion: string;
+    webVersion: string;
+    minSupportedVersion: string;
+    mandatory: boolean;
+    releaseNotes: string;
+    androidChannel: AndroidUpdateChannel;
+    androidPlayStoreUrl: string;
+    androidApkUrl: string;
+    iosAppStoreUrl: string;
+  }>(() => ({
+    latestVersion:
+      normalizeAppVersion(appRelease?.latestVersion) ||
+      normalizeAppVersion(paymentSettings.androidLatestVersion) ||
+      DEFAULT_APP_RELEASE_SETTINGS.latestVersion,
+    androidVersion:
+      normalizeAppVersion(appRelease?.androidVersion) ||
+      normalizeAppVersion(paymentSettings.androidLatestVersion) ||
+      DEFAULT_APP_RELEASE_SETTINGS.androidVersion,
+    iosVersion:
+      normalizeAppVersion(appRelease?.iosVersion) ||
+      normalizeAppVersion(appRelease?.latestVersion) ||
+      DEFAULT_APP_RELEASE_SETTINGS.iosVersion,
+    webVersion:
+      normalizeAppVersion(appRelease?.webVersion) ||
+      normalizeAppVersion(appRelease?.latestVersion) ||
+      DEFAULT_APP_RELEASE_SETTINGS.webVersion,
+    minSupportedVersion:
+      normalizeAppVersion(appRelease?.minSupportedVersion) ||
+      DEFAULT_APP_RELEASE_SETTINGS.minSupportedVersion,
+    mandatory: appRelease?.mandatory ?? Boolean(paymentSettings.forceAndroidUpdate),
+    releaseNotes:
+      appRelease?.releaseNotes ??
+      paymentSettings.androidUpdateNotes ??
+      DEFAULT_APP_RELEASE_SETTINGS.releaseNotes,
+    androidChannel:
+      appRelease?.androidChannel || DEFAULT_APP_RELEASE_SETTINGS.androidChannel,
+    androidPlayStoreUrl:
+      appRelease?.androidPlayStoreUrl ||
+      DEFAULT_APP_RELEASE_SETTINGS.androidPlayStoreUrl ||
+      '',
+    androidApkUrl:
+      appRelease?.androidApkUrl ??
+      paymentSettings.androidUpdateUrl ??
+      DEFAULT_APP_RELEASE_SETTINGS.androidApkUrl ??
+      '',
+    iosAppStoreUrl:
+      appRelease?.iosAppStoreUrl || DEFAULT_APP_RELEASE_SETTINGS.iosAppStoreUrl || '',
+  }));
+
+  useEffect(() => {
+    if (!appRelease) return;
+    setReleaseForm({
+      latestVersion:
+        normalizeAppVersion(appRelease.latestVersion) ||
+        normalizeAppVersion(paymentSettings.androidLatestVersion) ||
+        DEFAULT_APP_RELEASE_SETTINGS.latestVersion,
+      androidVersion:
+        normalizeAppVersion(appRelease.androidVersion) ||
+        normalizeAppVersion(appRelease.latestVersion) ||
+        DEFAULT_APP_RELEASE_SETTINGS.androidVersion,
+      iosVersion:
+        normalizeAppVersion(appRelease.iosVersion) ||
+        normalizeAppVersion(appRelease.latestVersion) ||
+        DEFAULT_APP_RELEASE_SETTINGS.iosVersion,
+      webVersion:
+        normalizeAppVersion(appRelease.webVersion) ||
+        normalizeAppVersion(appRelease.latestVersion) ||
+        DEFAULT_APP_RELEASE_SETTINGS.webVersion,
+      minSupportedVersion:
+        normalizeAppVersion(appRelease.minSupportedVersion) ||
+        DEFAULT_APP_RELEASE_SETTINGS.minSupportedVersion,
+      mandatory: Boolean(appRelease.mandatory),
+      releaseNotes: appRelease.releaseNotes || '',
+      androidChannel: appRelease.androidChannel || 'play_store_or_apk',
+      androidPlayStoreUrl:
+        appRelease.androidPlayStoreUrl ||
+        DEFAULT_APP_RELEASE_SETTINGS.androidPlayStoreUrl ||
+        '',
+      androidApkUrl: appRelease.androidApkUrl || '',
+      iosAppStoreUrl: appRelease.iosAppStoreUrl || '',
+    });
+  }, [appRelease, paymentSettings.androidLatestVersion]);
+
+  useEffect(() => {
+    if (appVersionInfo) setAdminVersionInfo(appVersionInfo);
+  }, [appVersionInfo]);
+
+  useEffect(() => {
+    if (iosStoreLookup) setAdminIosLookup(iosStoreLookup);
+  }, [iosStoreLookup]);
+
+  const refreshLiveReleaseDiagnostics = async () => {
+    setCheckingReleaseMeta(true);
+    try {
+      const [cfgRes, verRes, iosRes] = await Promise.allSettled([
+        fetchMobileAppConfig(true),
+        fetchAppVersionInfo(true),
+        fetchIosStoreLookup(),
+      ]);
+      if (cfgRes.status === 'fulfilled') {
+        setHostedApkMeta({
+          version: normalizeAppVersion(cfgRes.value.androidApkVersion),
+          sizeBytes: cfgRes.value.androidApkSizeBytes || 0,
+          url: cfgRes.value.androidApkUrl || '',
+        });
+      }
+      if (verRes.status === 'fulfilled' && verRes.value) {
+        setAdminVersionInfo(verRes.value);
+      }
+      if (iosRes.status === 'fulfilled' && iosRes.value) {
+        setAdminIosLookup(iosRes.value);
+      }
+    } finally {
+      setCheckingReleaseMeta(false);
+    }
+  };
 
   useEffect(() => {
     void loadSafepayDashboardData();
-    let active = true;
-    void fetchMobileAppConfig(true)
-      .then((cfg) => {
-        if (!active) return;
-        setHostedApkMeta({
-          version: normalizeAppVersion(cfg.androidApkVersion),
-          sizeBytes: cfg.androidApkSizeBytes || 0,
-          url: cfg.androidApkUrl || '',
-        });
-      })
-      .catch(() => {
-        // Non-blocking
-      });
-    return () => {
-      active = false;
-    };
+    void loadPublicGatewaysStatus();
+    void refreshLiveReleaseDiagnostics();
   }, []);
 
   // Ghar Ka Dastarkhwan Integration Status Log State
@@ -501,6 +651,7 @@ export function AdminDashboard({
   useEffect(() => {
     if (tab !== 'safepay') return;
     void loadSafepayDashboardData();
+    void loadPublicGatewaysStatus();
     const intervalId = window.setInterval(() => {
       void fetchSafepayTransactions()
         .then((txs) => setSafepayTxs(txs))
@@ -512,6 +663,7 @@ export function AdminDashboard({
   useEffect(() => {
     if (tab !== 'gateways') return;
     void loadGharKaDastarkhwanStatus();
+    void loadPublicGatewaysStatus();
   }, [tab]);
 
   useEffect(() => {
@@ -1396,15 +1548,165 @@ export function AdminDashboard({
     }
   };
 
+  const broadcastPushRelease = async (params: {
+    latestVersion: string;
+    androidVersion?: string;
+    iosVersion?: string;
+    webVersion?: string;
+    releaseNotes?: string;
+    mandatory?: boolean;
+    releaseId?: string;
+  }): Promise<{ sentCount: number; registeredDevices: number; pushConfigured: boolean }> => {
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        return { sentCount: 0, registeredDevices: 0, pushConfigured: false };
+      }
+      const resp = await fetch('/api/push/broadcast-update', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Firebase-Auth': token,
+        },
+        body: JSON.stringify(params),
+      });
+      if (!resp.ok) {
+        return { sentCount: 0, registeredDevices: 0, pushConfigured: false };
+      }
+      const data = (await resp.json()) as {
+        sentCount?: number;
+        registeredDevices?: number;
+        pushConfigured?: boolean;
+      };
+      return {
+        sentCount: Number(data.sentCount || 0),
+        registeredDevices: Number(data.registeredDevices || 0),
+        pushConfigured: Boolean(data.pushConfigured),
+      };
+    } catch {
+      return { sentCount: 0, registeredDevices: 0, pushConfigured: false };
+    }
+  };
+
+  const handlePublishAppRelease = async (sendNotifications: boolean) => {
+    const cleanLatest = normalizeAppVersion(releaseForm.latestVersion);
+    if (!cleanLatest) {
+      setFeedback('Enter a valid Latest Version (for example 1.0.9) before publishing.');
+      return;
+    }
+    setBusyId(sendNotifications ? 'publish_and_notify' : 'publish_release');
+    setFeedback('');
+    try {
+      const published = await publishAppRelease(
+        {
+          ...releaseForm,
+          latestVersion: cleanLatest,
+          androidVersion: normalizeAppVersion(releaseForm.androidVersion) || cleanLatest,
+          iosVersion: normalizeAppVersion(releaseForm.iosVersion) || cleanLatest,
+          webVersion: normalizeAppVersion(releaseForm.webVersion) || cleanLatest,
+          minSupportedVersion: normalizeAppVersion(releaseForm.minSupportedVersion) || '1.0.0',
+        },
+        admin.uid,
+        admin.email,
+        gwForm
+      );
+
+      setGwForm((prev) => ({
+        ...prev,
+        androidLatestVersion: published.androidVersion,
+        androidUpdateUrl: published.androidApkUrl || prev.androidUpdateUrl || '',
+        androidUpdateNotes: published.releaseNotes.slice(0, 300),
+        forceAndroidUpdate: published.mandatory,
+      }));
+
+      let inAppNotified = 0;
+      let pushRes = { sentCount: 0, registeredDevices: 0, pushConfigured: false };
+
+      if (sendNotifications) {
+        if (customers.length > 0) {
+          inAppNotified = await sendAppUpdateNotificationToUsers({
+            userIds: customers.map((c) => c.uid),
+            latestVersion: published.latestVersion,
+            releaseId: published.publishedReleaseId,
+            releaseNotes: published.releaseNotes,
+            forceUpdate: published.mandatory,
+            adminUid: admin.uid,
+            adminEmail: admin.email,
+          });
+        }
+        pushRes = await broadcastPushRelease({
+          latestVersion: published.latestVersion,
+          androidVersion: published.androidVersion,
+          iosVersion: published.iosVersion,
+          webVersion: published.webVersion,
+          releaseNotes: published.releaseNotes,
+          mandatory: published.mandatory,
+          releaseId: published.publishedReleaseId,
+        });
+      }
+
+      void refreshLiveReleaseDiagnostics();
+
+      const parts = [
+        `Published Qismat Draw v${published.latestVersion} (Android v${published.androidVersion} · iOS v${published.iosVersion} · Web v${published.webVersion})!`,
+      ];
+      if (sendNotifications) {
+        parts.push(`In-app notifications sent: ${inAppNotified} (duplicates skipped automatically).`);
+        if (pushRes.pushConfigured) {
+          parts.push(
+            `Push alerts delivered: ${pushRes.sentCount}/${pushRes.registeredDevices} registered device(s).`
+          );
+        }
+      }
+      setFeedback(parts.join(' '));
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to publish app release.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const handleSaveGateways = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusyId('gateways');
     setFeedback('');
     try {
       const prevVersion =
-        normalizeAppVersion(paymentSettings.androidLatestVersion) || getInstalledMobileAppVersion();
-      const nextVersion = normalizeAppVersion(gwForm.androidLatestVersion);
-      await savePaymentSettings(gwForm, admin.uid, admin.email);
+        normalizeAppVersion(appRelease?.latestVersion || paymentSettings.androidLatestVersion) ||
+        getInstalledMobileAppVersion();
+      const nextVersion =
+        normalizeAppVersion(releaseForm.latestVersion) ||
+        normalizeAppVersion(gwForm.androidLatestVersion);
+
+      const syncedGwForm = {
+        ...gwForm,
+        androidLatestVersion:
+          normalizeAppVersion(releaseForm.androidVersion) ||
+          nextVersion ||
+          gwForm.androidLatestVersion,
+        androidUpdateUrl: releaseForm.androidApkUrl || gwForm.androidUpdateUrl || '',
+        androidUpdateNotes: releaseForm.releaseNotes.slice(0, 300) || gwForm.androidUpdateNotes,
+        forceAndroidUpdate: releaseForm.mandatory,
+      };
+      setGwForm(syncedGwForm);
+      await savePaymentSettings(syncedGwForm, admin.uid, admin.email);
+
+      let publishedReleaseId = appRelease?.publishedReleaseId;
+      if (nextVersion) {
+        const published = await publishAppRelease(
+          {
+            ...releaseForm,
+            latestVersion: nextVersion,
+            androidVersion: normalizeAppVersion(releaseForm.androidVersion) || nextVersion,
+            iosVersion: normalizeAppVersion(releaseForm.iosVersion) || nextVersion,
+            webVersion: normalizeAppVersion(releaseForm.webVersion) || nextVersion,
+            minSupportedVersion: normalizeAppVersion(releaseForm.minSupportedVersion) || '1.0.0',
+          },
+          admin.uid,
+          admin.email
+        );
+        publishedReleaseId = published.publishedReleaseId;
+      }
 
       let notifiedCount = 0;
       const versionBumped = Boolean(nextVersion && compareSemver(nextVersion, prevVersion) > 0);
@@ -1413,10 +1715,20 @@ export function AdminDashboard({
           notifiedCount = await sendAppUpdateNotificationToUsers({
             userIds: customers.map((c) => c.uid),
             latestVersion: nextVersion,
-            releaseNotes: gwForm.androidUpdateNotes,
-            forceUpdate: Boolean(gwForm.forceAndroidUpdate),
+            releaseId: publishedReleaseId,
+            releaseNotes: releaseForm.releaseNotes || gwForm.androidUpdateNotes,
+            forceUpdate: Boolean(releaseForm.mandatory),
             adminUid: admin.uid,
             adminEmail: admin.email,
+          });
+          await broadcastPushRelease({
+            latestVersion: nextVersion,
+            androidVersion: normalizeAppVersion(releaseForm.androidVersion) || nextVersion,
+            iosVersion: normalizeAppVersion(releaseForm.iosVersion) || nextVersion,
+            webVersion: normalizeAppVersion(releaseForm.webVersion) || nextVersion,
+            releaseNotes: releaseForm.releaseNotes,
+            mandatory: releaseForm.mandatory,
+            releaseId: publishedReleaseId,
           });
         } catch {
           // Non-blocking: settings are still saved and in-app update prompt remains active
@@ -1425,11 +1737,92 @@ export function AdminDashboard({
 
       setFeedback(
         notifiedCount > 0
-          ? `Settings saved & app update v${nextVersion} notification sent to ${notifiedCount} user(s).`
-          : 'Payment receiving account details and app update settings saved.'
+          ? `Payment options & app update v${nextVersion} saved; notification sent to ${notifiedCount} user(s).`
+          : 'Payment options, receiving accounts, currency, and app update settings saved.'
       );
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Unable to save payment account settings.');
+      setFeedback(err instanceof Error ? err.message : 'Unable to save payment & app settings.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleToggleAccountVisibility = async (
+    field:
+      | 'showSafepay'
+      | 'showCashmaal'
+      | 'showVolzix'
+      | 'showWallet'
+      | 'showCard'
+      | 'showGooglePay'
+      | 'showEasypaisa'
+      | 'showJazzcash'
+      | 'showBankTransfer'
+      | 'showRaast',
+    label: string,
+    nextValue: boolean
+  ) => {
+    const previousForm = gwForm;
+    const nextForm = { ...gwForm, [field]: nextValue };
+    setGwForm(nextForm);
+    setBusyId(`toggle_${field}`);
+    setFeedback('');
+    try {
+      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      setFeedback(
+        `${label} is now ${nextValue ? 'ON (visible to customers)' : 'OFF (hidden from customers)'}.`
+      );
+    } catch (err) {
+      setGwForm(previousForm);
+      setFeedback(err instanceof Error ? err.message : `Unable to update ${label} option.`);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSetAllCheckoutPaymentOptions = async (mode: 'all_on' | 'recommended') => {
+    const previousForm = gwForm;
+    const nextForm =
+      mode === 'all_on'
+        ? {
+            ...gwForm,
+            showSafepay: true,
+            showCashmaal: true,
+            showVolzix: true,
+            showWallet: true,
+            showCard: true,
+            showGooglePay: true,
+            showEasypaisa: true,
+            showJazzcash: true,
+            showBankTransfer: true,
+            showRaast: true,
+          }
+        : {
+            ...gwForm,
+            showSafepay: true,
+            showCashmaal: false,
+            showVolzix: false,
+            showWallet: true,
+            showCard: true,
+            showGooglePay: true,
+            showEasypaisa: true,
+            showJazzcash: true,
+            showBankTransfer: true,
+            showRaast: true,
+          };
+    setGwForm(nextForm);
+    setBusyId(`batch_${mode}`);
+    setFeedback('');
+    try {
+      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      setFeedback(
+        mode === 'all_on'
+          ? 'All checkout and wallet payment options turned ON.'
+          : 'Reset payment options to recommended defaults (SafePay + Wallet + Local Methods).'
+      );
+    } catch (err) {
+      setGwForm(previousForm);
+      setFeedback(err instanceof Error ? err.message : 'Unable to update payment options.');
     } finally {
       setBusyId('');
     }
@@ -1478,50 +1871,6 @@ export function AdminDashboard({
       setBusyId('');
     }
   };
-
-  const handleSendAppUpdateNotification = async () => {
-    const version = normalizeAppVersion(gwForm.androidLatestVersion);
-    if (!version) {
-      setFeedback(
-        'Enter a Latest Android Version (for example 1.0.7) above before sending an update notification.'
-      );
-      return;
-    }
-    if (customers.length === 0) {
-      setFeedback('No registered users found to notify yet.');
-      return;
-    }
-    setBusyId('notify_app_update');
-    setFeedback('');
-    try {
-      await savePaymentSettings(gwForm, admin.uid, admin.email);
-      const count = await sendAppUpdateNotificationToUsers({
-        userIds: customers.map((c) => c.uid),
-        latestVersion: version,
-        releaseNotes: gwForm.androidUpdateNotes,
-        forceUpdate: Boolean(gwForm.forceAndroidUpdate),
-        adminUid: admin.uid,
-        adminEmail: admin.email,
-      });
-      setFeedback(`App update notification (v${version}) sent to ${count} registered user(s).`);
-    } catch (err) {
-      setFeedback(
-        err instanceof Error ? err.message : 'Unable to send app update notification.'
-      );
-    } finally {
-      setBusyId('');
-    }
-  };
-
-  type VisibilityKey =
-    | 'showWallet'
-    | 'showSafepay'
-    | 'showCard'
-    | 'showGooglePay'
-    | 'showBankTransfer'
-    | 'showEasypaisa'
-    | 'showJazzcash'
-    | 'showRaast';
 
   const handleCopySafepayText = async (key: string, value: string) => {
     const ok = await copyTextToClipboard(value);
@@ -1957,56 +2306,6 @@ export function AdminDashboard({
     }
   };
 
-  const handleToggleAccountVisibility = async (key: VisibilityKey, label: string) => {
-    const nextValue = gwForm[key] === false;
-    const nextForm = { ...gwForm, [key]: nextValue };
-    setGwForm(nextForm);
-    setBusyId(`vis_${key}`);
-    setFeedback('');
-    try {
-      await savePaymentSettings(nextForm, admin.uid, admin.email);
-      setFeedback(
-        nextValue
-          ? `${label} is now ENABLED for customers at checkout.`
-          : `${label} is now DISABLED for customers at checkout.`
-      );
-    } catch (err) {
-      setGwForm(gwForm);
-      setFeedback(err instanceof Error ? err.message : 'Unable to update payment option status.');
-    } finally {
-      setBusyId('');
-    }
-  };
-
-  const handleSetAllCheckoutPaymentOptions = async (enableAll: boolean) => {
-    const nextForm = {
-      ...gwForm,
-      showCard: enableAll,
-      showGooglePay: enableAll,
-      showJazzcash: enableAll,
-      showEasypaisa: enableAll,
-      showRaast: enableAll,
-      showWallet: enableAll,
-      showBankTransfer: enableAll,
-    };
-    setGwForm(nextForm);
-    setBusyId(enableAll ? 'vis_all_on' : 'vis_all_off');
-    setFeedback('');
-    try {
-      await savePaymentSettings(nextForm, admin.uid, admin.email);
-      setFeedback(
-        enableAll
-          ? 'All checkout payment options are now ENABLED for customers.'
-          : 'All checkout payment options are now DISABLED for customers.'
-      );
-    } catch (err) {
-      setGwForm(gwForm);
-      setFeedback(err instanceof Error ? err.message : 'Unable to update payment options.');
-    } finally {
-      setBusyId('');
-    }
-  };
-
   const handleTogglePrizeCurrency = async () => {
     const nextEnabled = !(gwForm.prizeCurrencyEnabled === true);
     const nextForm = { ...gwForm, prizeCurrencyEnabled: nextEnabled };
@@ -2433,7 +2732,7 @@ export function AdminDashboard({
           { id: 'wallet', label: `Wallet (${pendingWalletTopups.length})` },
           { id: 'prizes', label: `Prizes (${prizes.length})` },
           { id: 'draws', label: `Draws & Winners (${draws.length})` },
-          { id: 'gateways', label: 'Payment Accounts' },
+          { id: 'gateways', label: 'Payment Options' },
           { id: 'appearance', label: 'Theme & Fonts' },
           { id: 'customers', label: `Customers (${customers.length})` },
           { id: 'security', label: 'Security & Password Reset' },
@@ -4620,7 +4919,7 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* 4. Payment Gateways Configuration & Hide/Show Controls */}
+      {/* 4. Payment Options, Receiving Accounts, Currency & App Updates */}
       {tab === 'gateways' && (
         <form
           onSubmit={handleSaveGateways}
@@ -4629,16 +4928,16 @@ export function AdminDashboard({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
             <div>
               <h2 className="text-base font-bold text-zinc-900">
-                Payment Receiving Accounts &amp; Currency Access
+                Payment Options, Accounts, Currency &amp; App Updates
               </h2>
               <p className="text-xs text-zinc-500 mt-0.5">
-                Hide or show individual payment receiving accounts, manage global prize currency overrides, or mask sensitive numbers while editing.
+                Enable or disable checkout &amp; wallet payment options for customers, manage manual receiving accounts, and publish app updates. Gateway API keys and IDs stay protected in AI Studio Secrets.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setRevealReceivingNumbers((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-zinc-800 rounded-lg self-start sm:self-auto shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-800 shrink-0 self-start cursor-pointer"
             >
               {revealReceivingNumbers ? (
                 <>
@@ -4654,141 +4953,332 @@ export function AdminDashboard({
             </button>
           </div>
 
-          {/* Checkout Payment Options Quick Enable / Disable Panel */}
-          <div className="p-4 sm:p-5 rounded-xl border border-emerald-200/80 bg-emerald-50/35 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Payment Gateways Status & Admin ON/OFF Toggles (Keys Secured in AI Studio Secrets) */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/70 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-emerald-700" />
-                  Checkout &amp; Wallet Recharge Payment Options
+                  <CreditCard className="w-4 h-4 text-[#312ECB]" />
+                  Online Payment Gateways (SafePay · CashMaal · Volzix)
                 </div>
-                <div className="text-xs text-zinc-600 mt-0.5">
-                  Enable or disable individual payment methods shown to customers in QismatDraw Checkout and Wallet Recharge (Admin always sees all methods). Changes apply immediately.
-                </div>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Toggle which gateways are active for customers. API keys, Web IDs, Merchant IDs, and Webhook Secrets are configured exclusively in AI Studio Secrets.
+                </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={busyId === 'vis_all_on' || busyId === 'vis_all_off'}
-                  onClick={() => void handleSetAllCheckoutPaymentOptions(true)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-300 bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {busyId === 'vis_all_on' ? 'Saving...' : 'Enable All'}
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === 'vis_all_on' || busyId === 'vis_all_off'}
-                  onClick={() => void handleSetAllCheckoutPaymentOptions(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-700 transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {busyId === 'vis_all_off' ? 'Saving...' : 'Disable All'}
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={publicGatewaysLoading}
+                onClick={() => void loadPublicGatewaysStatus()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-700 shrink-0 self-start cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${publicGatewaysLoading ? 'animate-spin' : ''}`} />
+                Refresh Status
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {(
                 [
                   {
-                    key: 'showCard',
-                    badge: 'CARD',
-                    badgeClass: 'bg-[#1434CB] text-white',
-                    label: 'Card Payment',
-                    subtitle: 'Visa · Mastercard',
+                    id: 'safepay' as const,
+                    field: 'showSafepay' as const,
+                    title: 'SafePay',
+                    subtitle: 'Cards, Google Pay, JazzCash, Easypaisa & Raast',
+                    enabledInUi: gwForm.showSafepay !== false,
                   },
                   {
-                    key: 'showGooglePay',
-                    badge: 'GPay',
-                    badgeClass: 'bg-zinc-950 text-white',
-                    label: 'Google Pay',
-                    subtitle: 'Fast Digital Pay',
+                    id: 'cashmaal' as const,
+                    field: 'showCashmaal' as const,
+                    title: 'CashMaal',
+                    subtitle: 'CashMaal Pakistan Web ID & Instant IPN Checkout',
+                    enabledInUi: gwForm.showCashmaal === true,
                   },
                   {
-                    key: 'showJazzcash',
-                    badge: 'JC',
-                    badgeClass: 'bg-[#D71920] text-white',
-                    label: 'JazzCash',
-                    subtitle: 'Mobile Wallet',
+                    id: 'volzix' as const,
+                    field: 'showVolzix' as const,
+                    title: 'Volzix',
+                    subtitle: 'Volzix Digital Gateway & Signed Webhook Checkout',
+                    enabledInUi: gwForm.showVolzix === true,
                   },
-                  {
-                    key: 'showEasypaisa',
-                    badge: 'EP',
-                    badgeClass: 'bg-[#00A859] text-white',
-                    label: 'Easypaisa',
-                    subtitle: 'Mobile Wallet',
-                  },
-                  {
-                    key: 'showRaast',
-                    badge: 'Raast',
-                    badgeClass: 'bg-[#0F766E] text-white',
-                    label: 'Raast',
-                    subtitle: 'Instant SBP Pay',
-                  },
-                  {
-                    key: 'showWallet',
-                    badge: 'Wallet',
-                    badgeClass: 'bg-emerald-600 text-white',
-                    label: 'Wallet Balance',
-                    subtitle: 'QismatDraw PKR',
-                  },
-                  {
-                    key: 'showBankTransfer',
-                    badge: 'IBFT',
-                    badgeClass: 'bg-zinc-800 text-white',
-                    label: 'Bank Transfer',
-                    subtitle: 'Pakistani Bank IBFT',
-                  },
-                ] as const
-              ).map((opt) => {
-                const enabled = gwForm[opt.key] !== false;
-                const isBusy = busyId === `vis_${opt.key}`;
+                ]
+              ).map((gwMeta) => {
+                const liveGw = publicGateways.find((g) => g.id === gwMeta.id);
+                const secretsReady = liveGw
+                  ? liveGw.configured && liveGw.checkoutReady
+                  : gwMeta.id === 'safepay'
+                    ? Boolean(safepayConfig?.configured)
+                    : false;
+                const isBusy = busyId === `toggle_${gwMeta.field}`;
+
                 return (
                   <div
-                    key={opt.key}
-                    className={`p-3 rounded-xl border flex items-center justify-between gap-2.5 transition-colors ${
-                      enabled
-                        ? 'bg-white border-emerald-200/90'
-                        : 'bg-zinc-100/80 border-zinc-200 opacity-85'
+                    key={gwMeta.id}
+                    className={`p-3.5 rounded-xl border bg-white flex flex-col justify-between gap-3 ${
+                      gwMeta.enabledInUi ? 'border-emerald-200' : 'border-zinc-200'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`inline-flex items-center justify-center h-8 min-w-[40px] px-1.5 rounded-lg text-[10px] font-black tracking-tight shrink-0 ${opt.badgeClass}`}
-                      >
-                        {opt.badge}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-zinc-900 truncate">{opt.label}</div>
-                        <div className="text-[10px] text-zinc-500 truncate">{opt.subtitle}</div>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-zinc-900">{gwMeta.title}</span>
+                        <span
+                          className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md border ${
+                            gwMeta.enabledInUi
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-zinc-100 border-zinc-200 text-zinc-600'
+                          }`}
+                        >
+                          {gwMeta.enabledInUi ? 'Visible to Users' : 'Hidden'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500 leading-snug">{gwMeta.subtitle}</p>
+                      <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                        <span
+                          className={`px-2 py-0.5 rounded border ${
+                            secretsReady
+                              ? 'bg-indigo-50 border-indigo-200 text-[#312ECB]'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}
+                        >
+                          {secretsReady ? 'AI Studio Secrets: Ready' : 'AI Studio Secrets: Pending'}
+                        </span>
+                        {liveGw?.environment && (
+                          <span className="px-2 py-0.5 rounded border border-zinc-200 bg-zinc-50 text-zinc-600 uppercase">
+                            {liveGw.environment}
+                          </span>
+                        )}
                       </div>
                     </div>
+
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => void handleToggleAccountVisibility(opt.key, opt.label)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors shrink-0 cursor-pointer disabled:opacity-60 ${
-                        enabled
+                      onClick={() =>
+                        void handleToggleAccountVisibility(
+                          gwMeta.field,
+                          `${gwMeta.title} Gateway`,
+                          !gwMeta.enabledInUi
+                        )
+                      }
+                      className={`w-full py-2 px-3 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                        gwMeta.enabledInUi
                           ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
-                          : 'bg-white hover:bg-zinc-200 border-zinc-300 text-zinc-600'
+                          : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-900 text-white'
                       }`}
                     >
-                      {isBusy ? (
-                        'Saving...'
-                      ) : enabled ? (
-                        <>
-                          <Eye className="w-3 h-3" />
-                          <span>Enabled</span>
-                        </>
-                      ) : (
-                        <>
-                          <EyeOff className="w-3 h-3" />
-                          <span>Disabled</span>
-                        </>
-                      )}
+                      {isBusy
+                        ? 'Saving...'
+                        : gwMeta.enabledInUi
+                          ? `${gwMeta.title}: ON (Click to Turn OFF)`
+                          : `${gwMeta.title}: OFF (Click to Turn ON)`}
                     </button>
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Checkout & Wallet Recharge Payment Options */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-white space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-4 h-4 text-[#312ECB]" />
+                  Checkout &amp; Wallet Recharge Payment Options
+                </div>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Control every individual payment method shown to customers at ticket checkout and wallet top-up.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={busyId === 'batch_all_on'}
+                  onClick={() => void handleSetAllCheckoutPaymentOptions('all_on')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 cursor-pointer"
+                >
+                  Enable All
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === 'batch_recommended'}
+                  onClick={() => void handleSetAllCheckoutPaymentOptions('recommended')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+                >
+                  Recommended Defaults
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+              {(
+                [
+                  { key: 'showSafepay' as const, label: 'SafePay Gateway', active: gwForm.showSafepay !== false },
+                  { key: 'showCashmaal' as const, label: 'CashMaal Gateway', active: gwForm.showCashmaal === true },
+                  { key: 'showVolzix' as const, label: 'Volzix Gateway', active: gwForm.showVolzix === true },
+                  { key: 'showWallet' as const, label: 'Customer Wallet', active: gwForm.showWallet !== false },
+                  { key: 'showCard' as const, label: 'Card Payment', active: gwForm.showCard !== false },
+                  { key: 'showGooglePay' as const, label: 'Google Pay', active: gwForm.showGooglePay !== false },
+                  { key: 'showEasypaisa' as const, label: 'Easypaisa', active: gwForm.showEasypaisa !== false },
+                  { key: 'showJazzcash' as const, label: 'JazzCash', active: gwForm.showJazzcash !== false },
+                  { key: 'showBankTransfer' as const, label: 'Bank IBFT', active: gwForm.showBankTransfer !== false },
+                  { key: 'showRaast' as const, label: 'Raast', active: gwForm.showRaast !== false },
+                ]
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  disabled={busyId === `toggle_${opt.key}`}
+                  onClick={() => void handleToggleAccountVisibility(opt.key, opt.label, !opt.active)}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    opt.active
+                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950 hover:bg-emerald-100/70'
+                      : 'bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-bold leading-tight">{opt.label}</span>
+                    <span
+                      className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
+                        opt.active ? 'bg-emerald-600 text-white' : 'bg-zinc-300 text-zinc-700'
+                      }`}
+                    >
+                      {opt.active ? 'ON' : 'OFF'}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Manual Receiving Accounts (Bank IBFT · Easypaisa · JazzCash · Raast) */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/60 space-y-4">
+            <div>
+              <div className="text-sm font-bold text-zinc-900">
+                Manual Receiving Accounts (Pakistan IBFT · Wallets · Raast)
+              </div>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Shown to customers when using manual transfer or fallback receipt submission. Click Save All Settings below after editing numbers.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Bank IBFT */}
+              <div className="p-4 rounded-xl bg-white border border-zinc-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-zinc-900">Bank Transfer (IBFT)</span>
+                  <span className="text-[10px] font-bold uppercase text-zinc-500">
+                    {gwForm.showBankTransfer !== false ? 'Visible' : 'Hidden'}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    value={gwForm.bankName}
+                    onChange={(e) => setGwForm({ ...gwForm, bankName: e.target.value })}
+                    placeholder="Bank Name"
+                    className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type="text"
+                    value={gwForm.bankAccountTitle}
+                    onChange={(e) => setGwForm({ ...gwForm, bankAccountTitle: e.target.value })}
+                    placeholder="Account Title"
+                    className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type={revealReceivingNumbers ? 'text' : 'password'}
+                    value={gwForm.bankAccountNumber}
+                    onChange={(e) => setGwForm({ ...gwForm, bankAccountNumber: e.target.value })}
+                    placeholder="Account Number"
+                    className="w-full px-3 py-1.5 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type={revealReceivingNumbers ? 'text' : 'password'}
+                    value={gwForm.bankIban}
+                    onChange={(e) => setGwForm({ ...gwForm, bankIban: e.target.value })}
+                    placeholder="IBAN"
+                    className="w-full px-3 py-1.5 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              {/* Raast */}
+              <div className="p-4 rounded-xl bg-white border border-zinc-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-zinc-900">Raast Instant ID</span>
+                  <span className="text-[10px] font-bold uppercase text-zinc-500">
+                    {gwForm.showRaast !== false ? 'Visible' : 'Hidden'}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    value={gwForm.raastTitle}
+                    onChange={(e) => setGwForm({ ...gwForm, raastTitle: e.target.value })}
+                    placeholder="Raast Account Title"
+                    className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type={revealReceivingNumbers ? 'text' : 'password'}
+                    value={gwForm.raastId}
+                    onChange={(e) => setGwForm({ ...gwForm, raastId: e.target.value })}
+                    placeholder="Raast ID / IBAN"
+                    className="w-full px-3 py-1.5 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              {/* Easypaisa */}
+              <div className="p-4 rounded-xl bg-white border border-zinc-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-zinc-900">Easypaisa Manual Account</span>
+                  <span className="text-[10px] font-bold uppercase text-zinc-500">
+                    {gwForm.showEasypaisa !== false ? 'Visible' : 'Hidden'}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    value={gwForm.easypaisaTitle}
+                    onChange={(e) => setGwForm({ ...gwForm, easypaisaTitle: e.target.value })}
+                    placeholder="Easypaisa Account Title"
+                    className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type={revealReceivingNumbers ? 'text' : 'password'}
+                    value={gwForm.easypaisaNumber}
+                    onChange={(e) => setGwForm({ ...gwForm, easypaisaNumber: e.target.value })}
+                    placeholder="Easypaisa Number (03XX-XXXXXXX)"
+                    className="w-full px-3 py-1.5 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              {/* JazzCash */}
+              <div className="p-4 rounded-xl bg-white border border-zinc-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-zinc-900">JazzCash Manual Account</span>
+                  <span className="text-[10px] font-bold uppercase text-zinc-500">
+                    {gwForm.showJazzcash !== false ? 'Visible' : 'Hidden'}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    value={gwForm.jazzcashTitle}
+                    onChange={(e) => setGwForm({ ...gwForm, jazzcashTitle: e.target.value })}
+                    placeholder="JazzCash Account Title"
+                    className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg"
+                  />
+                  <input
+                    type={revealReceivingNumbers ? 'text' : 'password'}
+                    value={gwForm.jazzcashNumber}
+                    onChange={(e) => setGwForm({ ...gwForm, jazzcashNumber: e.target.value })}
+                    placeholder="JazzCash Number (03XX-XXXXXXX)"
+                    className="w-full px-3 py-1.5 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -4877,538 +5367,410 @@ export function AdminDashboard({
             </div>
           </div>
 
-          {/* QismatDraw Wallet Checkout Visibility */}
-          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                <Wallet className="w-4 h-4 text-[#312ECB]" />
-                QismatDraw Customer Wallet Checkout
-              </div>
-              <div className="text-xs text-zinc-500 mt-0.5">
-                Allow customers to pay for lucky draw tickets directly from their QismatDraw PKR Wallet balance.
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={busyId === 'vis_showWallet'}
-              onClick={() => handleToggleAccountVisibility('showWallet', 'QismatDraw Wallet Checkout')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
-                gwForm.showWallet !== false
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                  : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
-              }`}
-            >
-              {gwForm.showWallet !== false ? (
-                <>
-                  <Eye className="w-3.5 h-3.5" />
-                  Shown to Customers
-                </>
-              ) : (
-                <>
-                  <EyeOff className="w-3.5 h-3.5" />
-                  Hidden from Customers
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Safepay Sandbox Checkout Visibility */}
-          <div className="p-4 sm:p-5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#312ECB]" />
-                Safepay Pakistan Sandbox (PKR Hosted Checkout)
-              </div>
-              <div className="text-xs text-zinc-600 mt-0.5">
-                Enable or hide Safepay Sandbox PKR checkout option. Credentials stay securely on the backend server.
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setTab('safepay')}
-                className="px-3 py-2 rounded-lg text-xs font-semibold border border-indigo-200 bg-white text-[#312ECB] hover:bg-indigo-50 cursor-pointer"
-              >
-                Open Safepay Monitor
-              </button>
-              <button
-                type="button"
-                disabled={busyId === 'vis_showSafepay'}
-                onClick={() =>
-                  handleToggleAccountVisibility('showSafepay', 'Safepay Sandbox (PKR)')
-                }
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                  gwForm.showSafepay !== false
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
-                }`}
-              >
-                {gwForm.showSafepay !== false ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5" />
-                    Shown to Customers
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5" />
-                    Hidden from Customers
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* International Card Checkout Visibility */}
-          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-bold text-zinc-900">
-                International Card Checkout
-              </div>
-              <div className="text-xs text-zinc-500 mt-0.5">
-                Configure visibility of Visa and Mastercard checkout for customers.
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={busyId === 'vis_showCard'}
-              onClick={() => handleToggleAccountVisibility('showCard', 'International Card Checkout')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
-                gwForm.showCard !== false
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                  : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
-              }`}
-            >
-              {gwForm.showCard !== false ? (
-                <>
-                  <Eye className="w-3.5 h-3.5" />
-                  Shown to Customers
-                </>
-              ) : (
-                <>
-                  <EyeOff className="w-3.5 h-3.5" />
-                  Hidden from Customers
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Bank IBFT Receiving Account */}
-          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          {/* Central Universal App Update Management (Android · iOS · Web) */}
+          <div className="pt-4 border-t border-zinc-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-zinc-900">Bank Transfer (IBFT)</h3>
-                <p className="text-xs text-zinc-500">Pakistani bank account &amp; IBAN receiving details</p>
+                <h3 className="text-sm font-bold text-zinc-900">
+                  Smart Automatic App Update Manager (Android · iOS · Web)
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Publish a new release once to notify Android, iOS, and Web users automatically with duplicate-safe alerts and live version verification.
+                </p>
               </div>
               <button
                 type="button"
-                disabled={busyId === 'vis_showBankTransfer'}
-                onClick={() => handleToggleAccountVisibility('showBankTransfer', 'Bank Transfer (IBFT)')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
-                  gwForm.showBankTransfer !== false
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
-                }`}
+                disabled={checkingReleaseMeta}
+                onClick={() => void refreshLiveReleaseDiagnostics()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-800 cursor-pointer disabled:opacity-60 shrink-0"
               >
-                {gwForm.showBankTransfer !== false ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5" />
-                    Shown
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5" />
-                    Hidden
-                  </>
-                )}
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingReleaseMeta ? 'animate-spin' : ''}`} />
+                {checkingReleaseMeta ? 'Checking...' : 'Check Live Stores & Server'}
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Bank Name</label>
-                <input
-                  type="text"
-                  value={gwForm.bankName}
-                  onChange={(e) => setGwForm({ ...gwForm, bankName: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Bank Account Title
-                </label>
-                <input
-                  type="text"
-                  value={gwForm.bankAccountTitle}
-                  onChange={(e) => setGwForm({ ...gwForm, bankAccountTitle: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Bank Account Number
-                </label>
-                <input
-                  type={revealReceivingNumbers ? 'text' : 'password'}
-                  value={gwForm.bankAccountNumber}
-                  onChange={(e) => setGwForm({ ...gwForm, bankAccountNumber: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Bank IBAN</label>
-                <input
-                  type={revealReceivingNumbers ? 'text' : 'password'}
-                  value={gwForm.bankIban}
-                  onChange={(e) => setGwForm({ ...gwForm, bankIban: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-            </div>
-          </div>
 
-          {/* Easypaisa Receiving Account */}
-          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900">Easypaisa Receiving Account</h3>
-                <p className="text-xs text-zinc-500">PK mobile wallet receiving title and number</p>
+            {/* Live Server / Binary / App Store Status Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
+                <div className="text-[11px] font-semibold text-zinc-500">Website Live Build</div>
+                <div className="font-mono-tabular font-bold text-zinc-900">
+                  v{adminVersionInfo?.webVersion || getInstalledMobileAppVersion()}
+                </div>
+                <div className="text-[10px] font-mono-tabular text-zinc-500 truncate">
+                  Build: {adminVersionInfo?.webBuildId || 'Local dev'}
+                </div>
               </div>
-              <button
-                type="button"
-                disabled={busyId === 'vis_showEasypaisa'}
-                onClick={() => handleToggleAccountVisibility('showEasypaisa', 'Easypaisa Account')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
-                  gwForm.showEasypaisa !== false
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
-                }`}
-              >
-                {gwForm.showEasypaisa !== false ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5" />
-                    Shown
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5" />
-                    Hidden
-                  </>
-                )}
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Easypaisa Account Title
-                </label>
-                <input
-                  type="text"
-                  value={gwForm.easypaisaTitle}
-                  onChange={(e) => setGwForm({ ...gwForm, easypaisaTitle: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
+                <div className="text-[11px] font-semibold text-zinc-500">Hosted Server APK</div>
+                <div className="font-mono-tabular font-bold text-zinc-900">
+                  {hostedApkMeta?.version ? `v${hostedApkMeta.version}` : 'Not uploaded'}
+                </div>
+                <div className="text-[10px] text-zinc-500">
+                  {hostedApkMeta && hostedApkMeta.sizeBytes > 0
+                    ? `${(hostedApkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB verified ZIP/APK`
+                    : 'Play Store or verified external APK URL'}
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Easypaisa Mobile Number
-                </label>
-                <input
-                  type={revealReceivingNumbers ? 'text' : 'password'}
-                  value={gwForm.easypaisaNumber}
-                  onChange={(e) => setGwForm({ ...gwForm, easypaisaNumber: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
+                <div className="text-[11px] font-semibold text-zinc-500">Apple App Store Lookup</div>
+                <div className="font-mono-tabular font-bold text-zinc-900">
+                  {adminIosLookup?.found && adminIosLookup.version
+                    ? `v${adminIosLookup.version}`
+                    : 'Not live on App Store yet'}
+                </div>
+                <div className="text-[10px] text-zinc-500 truncate">
+                  {releaseForm.iosAppStoreUrl ? 'Custom App Store URL configured' : 'app.qismatdraw.mobile'}
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* JazzCash Receiving Account */}
-          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900">JazzCash Receiving Account</h3>
-                <p className="text-xs text-zinc-500">PK mobile wallet receiving title and number</p>
-              </div>
-              <button
-                type="button"
-                disabled={busyId === 'vis_showJazzcash'}
-                onClick={() => handleToggleAccountVisibility('showJazzcash', 'JazzCash Account')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
-                  gwForm.showJazzcash !== false
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
-                }`}
-              >
-                {gwForm.showJazzcash !== false ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5" />
-                    Shown
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5" />
-                    Hidden
-                  </>
-                )}
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  JazzCash Account Title
-                </label>
-                <input
-                  type="text"
-                  value={gwForm.jazzcashTitle}
-                  onChange={(e) => setGwForm({ ...gwForm, jazzcashTitle: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  JazzCash Mobile Number
-                </label>
-                <input
-                  type={revealReceivingNumbers ? 'text' : 'password'}
-                  value={gwForm.jazzcashNumber}
-                  onChange={(e) => setGwForm({ ...gwForm, jazzcashNumber: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Raast ID Receiving Account */}
-          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900">Raast Instant Payment ID</h3>
-                <p className="text-xs text-zinc-500">Instant SBP Raast receiving account</p>
-              </div>
-              <button
-                type="button"
-                disabled={busyId === 'vis_showRaast'}
-                onClick={() => handleToggleAccountVisibility('showRaast', 'Raast ID')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors self-start cursor-pointer ${
-                  gwForm.showRaast !== false
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                    : 'bg-zinc-100 border-zinc-300 text-zinc-600 hover:bg-zinc-200'
-                }`}
-              >
-                {gwForm.showRaast !== false ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5" />
-                    Shown
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5" />
-                    Hidden
-                  </>
-                )}
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Raast Title</label>
-                <input
-                  type="text"
-                  value={gwForm.raastTitle}
-                  onChange={(e) => setGwForm({ ...gwForm, raastTitle: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Raast ID</label>
-                <input
-                  type={revealReceivingNumbers ? 'text' : 'password'}
-                  value={gwForm.raastId}
-                  onChange={(e) => setGwForm({ ...gwForm, raastId: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Mobile App Update Publisher (Android APK) */}
-          <div className="pt-4 border-t border-zinc-200 space-y-3">
-            <div>
-              <h3 className="text-sm font-bold text-zinc-900">
-                Mobile App Update Alert (Android APK)
-              </h3>
-              <p className="text-xs text-zinc-500 mt-0.5">
-                When you publish a newer Android APK binary (above the user&apos;s installed version), all mobile app users automatically see an &ldquo;Update Application&rdquo; prompt inside the app.
-              </p>
-              {hostedApkMeta && (
-                <div className="mt-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700 space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span>
-                      Hosted Server APK Package:{' '}
-                      <strong className="font-mono-tabular text-zinc-900">
-                        {hostedApkMeta.version ? `v${hostedApkMeta.version}` : 'Not found'}
-                      </strong>
-                      {hostedApkMeta.sizeBytes > 0 && (
-                        <span className="text-zinc-500 ml-1.5">
-                          ({(hostedApkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB)
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  {hostedApkMeta.version &&
-                    normalizeAppVersion(gwForm.androidLatestVersion) &&
-                    compareSemver(gwForm.androidLatestVersion, hostedApkMeta.version) > 0 &&
-                    isSelfHostedDefaultUpdateUrl(gwForm.androidUpdateUrl) && (
-                      <div className="space-y-2 pt-2 mt-1 rounded-lg bg-indigo-50/75 border border-indigo-200/80 p-2.5">
-                        <p className="text-[11px] font-medium text-indigo-950">
-                          Status: Hosted APK on server is{' '}
-                          <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>.
-                          Existing <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>{' '}
-                          apps will prompt for{' '}
-                          <strong className="font-mono-tabular">
-                            v{normalizeAppVersion(gwForm.androidLatestVersion)}
-                          </strong>{' '}
-                          until you upload a newer APK, paste a Custom Update Download Link, or
-                          sync the alert version to{' '}
-                          <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong>.
-                        </p>
-                        <button
-                          type="button"
-                          disabled={busyId === 'gateways'}
-                          onClick={async () => {
-                            const nextForm = {
-                              ...gwForm,
-                              androidLatestVersion: hostedApkMeta.version,
-                            };
-                            setGwForm(nextForm);
-                            setBusyId('gateways');
-                            setFeedback('');
-                            try {
-                              await savePaymentSettings(nextForm, admin.uid, admin.email);
-                              setFeedback(
-                                `Android update alert version synced to hosted APK v${hostedApkMeta.version}.`
-                              );
-                            } catch (err) {
-                              setFeedback(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Unable to sync Android update version.'
-                              );
-                            } finally {
-                              setBusyId('');
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer transition-colors"
-                        >
-                          Sync Alert Version to Hosted APK (v{hostedApkMeta.version})
-                        </button>
-                      </div>
-                    )}
+            {hostedApkMeta?.version &&
+              normalizeAppVersion(releaseForm.androidVersion) &&
+              compareSemver(releaseForm.androidVersion, hostedApkMeta.version) > 0 &&
+              isSelfHostedDefaultUpdateUrl(releaseForm.androidApkUrl) &&
+              releaseForm.androidChannel !== 'play_store' && (
+                <div className="space-y-2 rounded-lg bg-indigo-50/75 border border-indigo-200/80 p-3 text-xs text-indigo-950">
+                  <p className="text-[11px] font-medium">
+                    Hosted APK binary on server is{' '}
+                    <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong> while Android target is{' '}
+                    <strong className="font-mono-tabular">v{releaseForm.androidVersion}</strong>. If using self-hosted APK instead of Google Play Store, upload the new APK or sync Android version to v{hostedApkMeta.version}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReleaseForm((prev) => ({
+                        ...prev,
+                        androidVersion: hostedApkMeta.version,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Sync Android Target to Hosted APK (v{hostedApkMeta.version})
+                  </button>
                 </div>
               )}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+            {/* Master Version + Sync Button */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Latest Android Version
+                  Latest Master Version
                 </label>
                 <input
                   type="text"
                   maxLength={24}
-                  value={gwForm.androidLatestVersion || ''}
-                  onChange={(e) =>
-                    setGwForm({
-                      ...gwForm,
-                      androidLatestVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
-                    })
-                  }
-                  placeholder="e.g. 1.0.7"
+                  value={releaseForm.latestVersion}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9.]/g, '').slice(0, 24);
+                    setReleaseForm((prev) => ({ ...prev, latestVersion: clean }));
+                  }}
+                  placeholder="e.g. 1.0.9"
                   className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Custom Update Download Link (Optional)
+                  Minimum Supported Version
+                </label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={releaseForm.minSupportedVersion}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      minSupportedVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
+                    }))
+                  }
+                  placeholder="e.g. 1.0.0"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = normalizeAppVersion(releaseForm.latestVersion);
+                  if (!clean) return;
+                  setReleaseForm((prev) => ({
+                    ...prev,
+                    androidVersion: clean,
+                    iosVersion: clean,
+                    webVersion: clean,
+                  }));
+                }}
+                className="px-3.5 py-2 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] text-xs font-bold cursor-pointer"
+              >
+                Apply v{releaseForm.latestVersion || '1.0.8'} to Android, iOS &amp; Web
+              </button>
+            </div>
+
+            {/* Individual Platform Versions */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Android Version
+                </label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={releaseForm.androidVersion}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      androidVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
+                    }))
+                  }
+                  placeholder="e.g. 1.0.9"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  iOS Version
+                </label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={releaseForm.iosVersion}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      iosVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
+                    }))
+                  }
+                  placeholder="e.g. 1.0.9"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Web Version
+                </label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={releaseForm.webVersion}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      webVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
+                    }))
+                  }
+                  placeholder="e.g. 1.0.9"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
+                />
+              </div>
+            </div>
+
+            {/* Store Channels & Verified Links */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Android Delivery Channel
+                </label>
+                <select
+                  value={releaseForm.androidChannel}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      androidChannel: e.target.value as AndroidUpdateChannel,
+                    }))
+                  }
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
+                >
+                  <option value="play_store_or_apk">
+                    Google Play Store (with Verified Signed APK Fallback)
+                  </option>
+                  <option value="play_store">Google Play Store Only (Recommended for Store)</option>
+                  <option value="verified_apk">Verified Signature APK Direct Update Only</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Google Play Store URL
                 </label>
                 <input
                   type="url"
                   maxLength={300}
-                  value={gwForm.androidUpdateUrl || ''}
+                  value={releaseForm.androidPlayStoreUrl}
                   onChange={(e) =>
-                    setGwForm({
-                      ...gwForm,
-                      androidUpdateUrl: e.target.value.slice(0, 300),
-                    })
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      androidPlayStoreUrl: e.target.value.slice(0, 300),
+                    }))
                   }
-                  placeholder="Leave blank to use /download?autodownload=1"
+                  placeholder="https://play.google.com/store/apps/details?id=app.qismatdraw.mobile"
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Apple App Store URL (iOS)
+                </label>
+                <input
+                  type="url"
+                  maxLength={300}
+                  value={releaseForm.iosAppStoreUrl}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      iosAppStoreUrl: e.target.value.slice(0, 300),
+                    }))
+                  }
+                  placeholder="https://apps.apple.com/app/id..."
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Verified Android APK URL (Optional Fallback)
+                </label>
+                <input
+                  type="url"
+                  maxLength={300}
+                  value={releaseForm.androidApkUrl}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({
+                      ...prev,
+                      androidApkUrl: e.target.value.slice(0, 300),
+                    }))
+                  }
+                  placeholder="/download?autodownload=1"
                   className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
                 />
               </div>
             </div>
+
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                What&apos;s New / Update Notes (Shown to Users)
+                What&apos;s New / Release Notes (Shown in Update Modal &amp; Push Alerts)
               </label>
-              <input
-                type="text"
-                maxLength={300}
-                value={gwForm.androidUpdateNotes || ''}
+              <textarea
+                rows={2}
+                maxLength={1000}
+                value={releaseForm.releaseNotes}
                 onChange={(e) =>
-                  setGwForm({
-                    ...gwForm,
-                    androidUpdateNotes: e.target.value.slice(0, 300),
-                  })
+                  setReleaseForm((prev) => ({
+                    ...prev,
+                    releaseNotes: e.target.value.slice(0, 1000),
+                  }))
                 }
-                placeholder="e.g. In-app JazzCash & Easypaisa checkout, faster loading, and bug fixes."
+                placeholder="e.g. Faster live draw streaming, SafePay checkout fixes, and security improvements."
                 className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
               />
             </div>
-            <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(gwForm.forceAndroidUpdate)}
-                onChange={(e) =>
-                  setGwForm({
-                    ...gwForm,
-                    forceAndroidUpdate: e.target.checked,
-                  })
-                }
-                className="rounded border-zinc-300 text-[#312ECB]"
-              />
-              <span>
-                <strong>Require immediate update</strong> (hides &ldquo;Remind Me Later&rdquo; until the user updates)
-              </span>
-            </label>
-            <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={notifyUsersOnUpdateSave}
-                onChange={(e) => setNotifyUsersOnUpdateSave(e.target.checked)}
-                className="rounded border-zinc-300 text-[#312ECB]"
-              />
-              <span>
-                <strong>Automatically send update notification</strong> to all registered users when saving a newer version
-              </span>
-            </label>
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={releaseForm.mandatory}
+                  onChange={(e) =>
+                    setReleaseForm((prev) => ({ ...prev, mandatory: e.target.checked }))
+                  }
+                  className="rounded border-zinc-300 text-[#312ECB]"
+                />
+                <span>
+                  <strong>Mandatory security update</strong> (hides &ldquo;Later&rdquo; button until users upgrade)
+                </span>
+              </label>
+              <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notifyUsersOnUpdateSave}
+                  onChange={(e) => setNotifyUsersOnUpdateSave(e.target.checked)}
+                  className="rounded border-zinc-300 text-[#312ECB]"
+                />
+                <span>
+                  <strong>Notify all users automatically on publish</strong> (sends duplicate-safe in-app + push alerts)
+                </span>
+              </label>
+            </div>
+
+            {/* Device Verification Status Telemetry */}
+            {appUpdateStatuses.length > 0 && (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-zinc-900">
+                    Installed Version Verification ({appUpdateStatuses.length} device session(s))
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                      Up-to-Date / Verified:{' '}
+                      {
+                        appUpdateStatuses.filter(
+                          (s) => s.status === 'updated' || s.status === 'up_to_date'
+                        ).length
+                      }
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-[#312ECB]">
+                      Pending:{' '}
+                      {
+                        appUpdateStatuses.filter(
+                          (s) => s.status === 'update_available' || s.status === 'updating'
+                        ).length
+                      }
+                    </span>
+                    {appUpdateStatuses.some((s) => s.status === 'failed') && (
+                      <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                        Failed: {appUpdateStatuses.filter((s) => s.status === 'failed').length}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="max-h-36 overflow-y-auto divide-y divide-zinc-200/70 bg-white rounded-lg border border-zinc-200">
+                  {appUpdateStatuses.slice(0, 12).map((st) => (
+                    <div
+                      key={st.id}
+                      className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="min-w-0 truncate text-zinc-700">
+                        <span className="font-bold uppercase text-zinc-900 mr-1.5">
+                          {st.platform}
+                        </span>
+                        <span>{st.userEmail || st.userId}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 font-mono-tabular">
+                        <span className="text-zinc-600">
+                          v{st.installedVersion} → v{st.targetVersion}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-bold uppercase text-[10px] ${
+                            st.status === 'updated' || st.status === 'up_to_date'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : st.status === 'failed'
+                                ? 'bg-red-100 text-red-700'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {st.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <button
-              type="submit"
-              disabled={busyId === 'gateways' || busyId === 'notify_app_update'}
-              className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
-            >
-              {busyId === 'gateways' ? 'Saving...' : 'Save Settings & App Update Config'}
-            </button>
-            <button
               type="button"
-              disabled={busyId === 'gateways' || busyId === 'notify_app_update'}
-              onClick={() => void handleSendAppUpdateNotification()}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+              disabled={busyId === 'gateways' || busyId === 'publish_release' || busyId === 'publish_and_notify'}
+              onClick={() => void handlePublishAppRelease(notifyUsersOnUpdateSave)}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              {busyId === 'notify_app_update'
-                ? 'Sending Update Alert...'
-                : `Send Update Notification to All Users (${customers.length})`}
+              {busyId === 'publish_and_notify' || busyId === 'publish_release'
+                ? 'Publishing Release...'
+                : `Publish Release v${releaseForm.latestVersion || '1.0.8'} & Notify (${customers.length})`}
+            </button>
+            <button
+              type="submit"
+              disabled={busyId === 'gateways' || busyId === 'publish_release' || busyId === 'publish_and_notify'}
+              className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+            >
+              {busyId === 'gateways' ? 'Saving...' : 'Save Settings & App Config'}
             </button>
           </div>
 
@@ -6604,23 +6966,31 @@ export function AdminDashboard({
                     Safepay Pakistan — Sandbox Gateway &amp; Webhook Monitor
                   </div>
                   <p className="text-xs text-zinc-500 mt-0.5">
-                    Admin-only view. Update <span className="font-mono font-semibold text-zinc-700">SAFEPAY_API_KEY</span> and{' '}
-                    <span className="font-mono font-semibold text-zinc-700">SAFEPAY_SECRET_KEY</span> manually in{' '}
-                    <strong className="text-zinc-700">Settings → Secrets</strong> (server environment variables), then click Refresh Status. Regular users never see either key.
+                    Admin-only transaction monitor. All gateway keys, IDs, and webhook secrets live exclusively in AI Studio Secrets.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void loadSafepayDashboardData(true)}
-                  disabled={safepayLoading}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg self-start cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${safepayLoading ? 'animate-spin' : ''}`} />
-                  {safepayLoading ? 'Refreshing...' : 'Refresh Status'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2 self-start">
+                  <button
+                    type="button"
+                    onClick={() => setTab('gateways')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] rounded-lg cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    Payment Options
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadSafepayDashboardData(true)}
+                    disabled={safepayLoading}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-50 rounded-lg cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${safepayLoading ? 'animate-spin' : ''}`} />
+                    {safepayLoading ? 'Refreshing...' : 'Refresh Status'}
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                 <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
                   <div className="text-zinc-500">Environment &amp; Currency</div>
                   <div className="font-mono-tabular font-bold text-emerald-800 mt-1">
@@ -6631,27 +7001,18 @@ export function AdminDashboard({
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
-                  <div className="text-zinc-500">Sandbox Public API Key</div>
+                  <div className="text-zinc-500">Credentials Source</div>
                   <div
                     className={`font-bold mt-1 ${
-                      safepayConfig?.publicApiKeyConfigured ? 'text-emerald-800' : 'text-amber-700'
+                      safepayConfig?.configured ? 'text-emerald-800' : 'text-amber-700'
                     }`}
                   >
-                    {safepayConfig?.publicApiKeyConfigured
-                      ? `Configured (${safepayConfig.publicApiKeyPreview})`
-                      : 'Not Set (SAFEPAY_API_KEY)'}
+                    {safepayConfig?.configured
+                      ? 'Configured in AI Studio Secrets'
+                      : 'Pending in AI Studio Secrets'}
                   </div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
-                  <div className="text-zinc-500">Private Secret Key (Server Only)</div>
-                  <div
-                    className={`font-bold mt-1 ${
-                      safepayConfig?.secretKeyConfigured ? 'text-emerald-800' : 'text-amber-700'
-                    }`}
-                  >
-                    {safepayConfig?.secretKeyConfigured
-                      ? `${safepayConfig.secretKeyMasked || '••••••••••••••••••••••••'} · Secured`
-                      : 'Not Set (SAFEPAY_SECRET_KEY)'}
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    Server-only runtime verification
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200">
@@ -6661,7 +7022,7 @@ export function AdminDashboard({
                   </div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
                     {safepayConfig?.webhookConfigured
-                      ? `Webhook HMAC Secured (${safepayConfig.webhookSecretMasked || '••••'})`
+                      ? 'Webhook HMAC Secured'
                       : 'Reporter API + Webhook Active'}
                   </div>
                 </div>
@@ -6791,16 +7152,9 @@ export function AdminDashboard({
                       ).map((id) => {
                         const cap = safepayConfig?.paymentMethods?.[id];
                         const merchantDisabled = Boolean(cap && !cap.enabled);
-                        const hiddenForUsers =
-                          (id === 'card' && gwForm.showCard === false) ||
-                          (id === 'google_pay' && gwForm.showGooglePay === false) ||
-                          (id === 'jazzcash' && gwForm.showJazzcash === false) ||
-                          (id === 'easypaisa' && gwForm.showEasypaisa === false) ||
-                          (id === 'raast' && gwForm.showRaast === false);
                         return (
                           <option key={id} value={id}>
                             {cap?.label || id.toUpperCase()}
-                            {hiddenForUsers ? ' (Off for Users)' : ''}
                             {merchantDisabled ? ' (Merchant Inactive)' : ''}
                           </option>
                         );
@@ -7198,6 +7552,21 @@ export function AdminDashboard({
                                 className={`px-2 py-0.5 rounded-full font-bold text-[10px] border ${methodBadge.cls}`}
                               >
                                 {methodBadge.label}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-bold text-[10px] border ${
+                                  tx.gateway === 'cashmaal'
+                                    ? 'bg-sky-50 border-sky-200 text-sky-800'
+                                    : tx.gateway === 'volzix'
+                                      ? 'bg-violet-50 border-violet-200 text-violet-800'
+                                      : 'bg-indigo-50 border-indigo-200 text-[#312ECB]'
+                                }`}
+                              >
+                                {tx.gateway === 'cashmaal'
+                                  ? 'CashMaal'
+                                  : tx.gateway === 'volzix'
+                                    ? 'Volzix'
+                                    : 'SafePay'}
                               </span>
                               <span className="px-2 py-0.5 rounded-full font-semibold text-[10px] bg-zinc-50 border border-zinc-200 text-zinc-600">
                                 {tx.purpose === 'wallet_topup' ? 'Wallet Recharge' : 'Ticket Order'}

@@ -58,6 +58,7 @@ import {
   submitWalletTopupRequest,
   updateDrawClaimStatus,
   updateUserProfile,
+  upsertUserAppUpdateStatus,
 } from '../lib/drawService';
 import {
   isRunningInsideNativeWrapper,
@@ -68,11 +69,15 @@ import {
 import {
   createSafepaySession,
   fetchSafepayConfig,
-  isTrustedSafepayCheckoutUrl,
   linkSafepayPaymentIds,
   redirectToSafepayCheckout,
   verifySafepayPayment,
 } from '../lib/safepayClient';
+import {
+  createMultiGatewayCheckoutSession,
+  fetchPublicPaymentGateways,
+  isTrustedGatewayCheckoutUrl,
+} from '../lib/paymentGatewayClient';
 import { SafepayMobileWalletPanel } from './SafepayMobileWalletPanel';
 import {
   copyTextToClipboard,
@@ -87,19 +92,35 @@ import {
 } from './PasswordResetPanel';
 import {
   getPushPermissionState,
+  openNativeAppNotificationSettings,
   requestAppPushPermission,
+  sendTestPushNotification,
+  subscribePushStateChanges,
   type PushPermissionState,
 } from '../lib/pushNotificationService';
 import {
+  APP_BUILD_ID,
   INSTALLED_MOBILE_APP_VERSION,
-  computeAndroidUpdateState,
+  applyWebAppUpdateSafely,
+  computeUniversalUpdateState,
+  fetchAppVersionInfo,
+  fetchIosStoreLookup,
   fetchMobileAppConfig,
-  normalizeAppVersion,
+  getNativeCapacitorAppVersionAsync,
+  markPendingUpdateVerification,
+  openAndroidPlayStorePage,
+  startGooglePlayInAppUpdateFlow,
   triggerAutomaticAppUpdate,
+  type AppVersionApiResponse,
+  type IosStoreLookupResult,
+  type MobileAppConfig,
+  type UniversalUpdateState,
 } from '../lib/mobileAppConfig';
 import type {
   AppNotification,
+  AppReleaseSettings,
   DrawResult,
+  GatewayPublicStatus,
   Payment,
   PaymentSettings,
   Prize,
@@ -140,6 +161,12 @@ interface UserDashboardProps {
   walletTopups?: WalletTopup[];
   walletTransactions?: WalletTransaction[];
   paymentSettings?: PaymentSettings;
+  appRelease?: Omit<AppReleaseSettings, 'updatedAt'> | null;
+  appVersionInfo?: AppVersionApiResponse | null;
+  iosStoreLookup?: IosStoreLookupResult | null;
+  swUpdateAvailable?: boolean;
+  universalUpdateState?: UniversalUpdateState;
+  updateSuccessBanner?: { version: string; previousVersion: string; message: string } | null;
   requestedTab?: DashTab | null;
   onRequestedTabConsumed?: () => void;
   requestedTopup?: {
@@ -183,6 +210,12 @@ export function UserDashboard({
   walletTopups = [],
   walletTransactions = [],
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
+  appRelease = null,
+  appVersionInfo: externalVersionInfo = null,
+  iosStoreLookup: externalIosLookup = null,
+  swUpdateAvailable = false,
+  universalUpdateState: externalUpdateState,
+  updateSuccessBanner = null,
   requestedTab = null,
   onRequestedTabConsumed,
   requestedTopup = null,
@@ -258,10 +291,7 @@ export function UserDashboard({
 
   // Wallet Top-Up State
   const [topupAmountPkr, setTopupAmountPkr] = useState('1000');
-  const [manageWalletMethodsOpen, setManageWalletMethodsOpen] = useState(false);
-  const [togglingWalletMethodKey, setTogglingWalletMethodKey] = useState('');
   const [topupMethod, setTopupMethod] = useState<WalletTopupUiMethod>(() => {
-    if (isAdmin) return 'card';
     if (paymentSettings.showCard !== false) return 'card';
     if (paymentSettings.showGooglePay !== false && paymentSettings.showSafepay !== false) {
       return 'google_pay';
@@ -291,6 +321,9 @@ export function UserDashboard({
   );
   const [walletSafepayConfig, setWalletSafepayConfig] = useState<SafepayConfigStatus | null>(null);
   const [walletSafepayUnreachable, setWalletSafepayUnreachable] = useState(false);
+  const [publicGateways, setPublicGateways] = useState<GatewayPublicStatus[]>([]);
+  const [manageWalletMethodsOpen, setManageWalletMethodsOpen] = useState(false);
+  const [togglingWalletMethodKey, setTogglingWalletMethodKey] = useState<string | null>(null);
   const [nativeTopupOpenedUrl, setNativeTopupOpenedUrl] = useState('');
   const pendingAutoStartTopupRef = useRef<{
     amountPkr: number;
@@ -317,44 +350,143 @@ export function UserDashboard({
   const [pushState, setPushState] = useState<PushPermissionState>(() => getPushPermissionState());
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNotice, setPushNotice] = useState<string>('');
-  const [dashServerApkVersion, setDashServerApkVersion] = useState('');
-  const [dashServerApkUrl, setDashServerApkUrl] = useState('');
+  const [pushActionHint, setPushActionHint] = useState<{
+    needsNewTab?: boolean;
+    needsAppSettings?: boolean;
+  }>({});
+  const [dashMobileConfig, setDashMobileConfig] = useState<MobileAppConfig | null>(null);
+  const [dashVersionInfo, setDashVersionInfo] = useState<AppVersionApiResponse | null>(
+    externalVersionInfo
+  );
+  const [dashIosLookup, setDashIosLookup] = useState<IosStoreLookupResult | null>(
+    externalIosLookup
+  );
+  const [dashNativeVer, setDashNativeVer] = useState('');
   const [dashServerConfigChecked, setDashServerConfigChecked] = useState(false);
 
   useEffect(() => {
+    setPushState(getPushPermissionState());
+    return subscribePushStateChanges((nextState) => {
+      setPushState(nextState);
+    });
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    void fetchMobileAppConfig(tab === 'notifications' || tab === 'profile')
-      .then((cfg) => {
-        if (!active) return;
-        const v = normalizeAppVersion(cfg.androidApkVersion);
-        if (v) setDashServerApkVersion(v);
-        if (cfg.androidApkUrl) setDashServerApkUrl(cfg.androidApkUrl);
-        setDashServerConfigChecked(true);
-      })
-      .catch(() => {
-        // Non-blocking: paymentSettings still provides live Firestore version
-        if (active) setDashServerConfigChecked(true);
-      });
+    void getNativeCapacitorAppVersionAsync().then((ver) => {
+      if (active && ver) setDashNativeVer(ver);
+    });
     return () => {
       active = false;
     };
-  }, [tab]);
+  }, []);
 
-  const appUpdateInfo = computeAndroidUpdateState({
-    androidLatestVersion: paymentSettings.androidLatestVersion,
-    androidUpdateUrl: paymentSettings.androidUpdateUrl,
-    androidUpdateNotes: paymentSettings.androidUpdateNotes,
-    forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
-    paymentSettingsOrigin: paymentSettings.publicShareOrigin,
-    publicShareOrigin,
-    serverApkVersion: dashServerApkVersion,
-    serverApkUrl: dashServerApkUrl,
-    serverConfigChecked: dashServerConfigChecked,
-  });
+  useEffect(() => {
+    if (externalUpdateState) {
+      setDashServerConfigChecked(true);
+      return;
+    }
+    let active = true;
+    const forceFetch = tab === 'notifications' || tab === 'profile';
+    void Promise.allSettled([
+      fetchMobileAppConfig(forceFetch),
+      fetchAppVersionInfo(forceFetch),
+      fetchIosStoreLookup(),
+    ]).then(([cfgRes, verRes, iosRes]) => {
+      if (!active) return;
+      if (cfgRes.status === 'fulfilled') setDashMobileConfig(cfgRes.value);
+      if (verRes.status === 'fulfilled' && verRes.value) setDashVersionInfo(verRes.value);
+      if (iosRes.status === 'fulfilled' && iosRes.value) setDashIosLookup(iosRes.value);
+      setDashServerConfigChecked(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab, externalUpdateState]);
+
+  const appUpdateInfo =
+    externalUpdateState ||
+    computeUniversalUpdateState({
+      installedVersion: dashNativeVer || undefined,
+      currentBuildId: APP_BUILD_ID,
+      appRelease,
+      legacyPaymentSettings: {
+        androidLatestVersion: paymentSettings.androidLatestVersion,
+        androidUpdateUrl: paymentSettings.androidUpdateUrl,
+        androidUpdateNotes: paymentSettings.androidUpdateNotes,
+        forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+        publicShareOrigin: paymentSettings.publicShareOrigin || publicShareOrigin,
+      },
+      appVersionInfo: externalVersionInfo || dashVersionInfo,
+      mobileAppConfig: dashMobileConfig,
+      iosStoreLookup: externalIosLookup || dashIosLookup,
+      swUpdateAvailable,
+      serverConfigChecked: dashServerConfigChecked,
+    });
 
   const handleOpenAppUpdate = async () => {
+    void upsertUserAppUpdateStatus({
+      userId: user.uid,
+      userEmail: user.email,
+      platform: appUpdateInfo.platform,
+      installedVersion: appUpdateInfo.installedVersion,
+      targetVersion: appUpdateInfo.latestVersion,
+      buildId: APP_BUILD_ID,
+      publishedReleaseId: appUpdateInfo.publishedReleaseId,
+      status: 'updating',
+    });
+
+    if (appUpdateInfo.destination === 'web_sw_refresh') {
+      await applyWebAppUpdateSafely({
+        targetVersion: appUpdateInfo.latestVersion,
+        targetBuildId: (externalVersionInfo || dashVersionInfo)?.webBuildId,
+        publishedReleaseId: appUpdateInfo.publishedReleaseId,
+      });
+      return;
+    }
+
+    if (appUpdateInfo.destination === 'app_store') {
+      markPendingUpdateVerification({
+        targetVersion: appUpdateInfo.latestVersion,
+        previousVersion: appUpdateInfo.installedVersion,
+        platform: 'ios',
+        publishedReleaseId: appUpdateInfo.publishedReleaseId,
+      });
+      await openExternalUrlInBrowser(appUpdateInfo.iosAppStoreUrl || appUpdateInfo.updatePageUrl);
+      return;
+    }
+
+    markPendingUpdateVerification({
+      targetVersion: appUpdateInfo.latestVersion,
+      previousVersion: appUpdateInfo.installedVersion,
+      platform: 'android',
+      publishedReleaseId: appUpdateInfo.publishedReleaseId,
+    });
+
+    if (appUpdateInfo.destination === 'play_in_app_or_store') {
+      const playRes = await startGooglePlayInAppUpdateFlow(appUpdateInfo.isMandatory);
+      if (playRes === 'started') return;
+      if (openAndroidPlayStorePage(appUpdateInfo.playStoreUrl)) return;
+      if (appUpdateInfo.androidChannel === 'play_store') return;
+    }
+
     const res = await triggerAutomaticAppUpdate({
-      updateInfo: appUpdateInfo,
+      updateInfo: {
+        hasUpdate: appUpdateInfo.hasUpdate,
+        latestVersion: appUpdateInfo.latestVersion,
+        installedVersion: appUpdateInfo.installedVersion,
+        hostedApkVersion: appUpdateInfo.hostedApkVersion,
+        updateUrl: appUpdateInfo.updatePageUrl,
+        directApkUrl: appUpdateInfo.directApkUrl,
+        hasCustomUpdateUrl: Boolean(appRelease?.androidApkUrl || paymentSettings.androidUpdateUrl),
+        hasExternalUpdateUrl: Boolean(
+          appUpdateInfo.directApkUrl &&
+            !appUpdateInfo.directApkUrl.includes('/downloads/qismatdraw.apk')
+        ),
+        staleServerApkMismatch: appUpdateInfo.staleServerApkMismatch,
+        releaseNotes: appUpdateInfo.releaseNotes,
+        isForced: appUpdateInfo.isMandatory,
+      },
       isNative: isRunningInsideNativeWrapper(),
       openExternalUrl: openExternalUrlInBrowser,
     });
@@ -366,10 +498,29 @@ export function UserDashboard({
   const handleEnablePushAlerts = async () => {
     setPushBusy(true);
     setPushNotice('');
+    setPushActionHint({});
     try {
       const res = await requestAppPushPermission();
       setPushState(res.state);
       setPushNotice(res.message);
+      setPushActionHint({
+        needsNewTab: res.needsNewTab,
+        needsAppSettings: res.needsAppSettings,
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushBusy(true);
+    try {
+      const ok = await sendTestPushNotification();
+      setPushNotice(
+        ok
+          ? 'Test notification sent! Check your device or browser notification tray.'
+          : 'Unable to display test notification right now. Check browser/device notification settings.'
+      );
     } finally {
       setPushBusy(false);
     }
@@ -473,6 +624,13 @@ export function UserDashboard({
           setWalletSafepayUnreachable(true);
         }
       });
+    void fetchPublicPaymentGateways()
+      .then((gateways) => {
+        if (active) {
+          setPublicGateways(gateways);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -544,73 +702,65 @@ export function UserDashboard({
     { id: 'jazzcash', label: 'JazzCash', subtitle: 'Mobile Wallet' },
     { id: 'easypaisa', label: 'Easypaisa', subtitle: 'Mobile Wallet' },
     { id: 'raast', label: 'Raast', subtitle: 'Instant Bank Pay' },
+    { id: 'cashmaal', label: 'CashMaal', subtitle: 'CashMaal PKR Gateway' },
+    { id: 'volzix', label: 'Volzix', subtitle: 'Volzix Digital Gateway' },
     { id: 'bank_transfer', label: 'Bank IBFT', subtitle: 'Manual Transfer' },
   ];
 
+  const isWalletMultiGatewayReady = (gwId: 'cashmaal' | 'volzix'): boolean => {
+    const gw = publicGateways.find((g) => g.id === gwId);
+    return Boolean(gw?.checkoutReady);
+  };
+
+  const walletSafepayPublic = publicGateways.find((g) => g.id === 'safepay');
   const walletSafepayActive =
     !walletSafepayUnreachable &&
-    paymentSettings.showSafepay !== false &&
+    (walletSafepayPublic ? walletSafepayPublic.enabled : paymentSettings.showSafepay !== false) &&
     (walletSafepayConfig === null || walletSafepayConfig.configured);
 
   const isAdminTopupOptionEnabled = (id: WalletTopupUiMethod): boolean => {
     switch (id) {
+      case 'safepay':
       case 'card':
         return paymentSettings.showCard !== false;
       case 'google_pay':
-        return paymentSettings.showGooglePay !== false;
+        return paymentSettings.showGooglePay !== false && paymentSettings.showSafepay !== false;
       case 'jazzcash':
         return paymentSettings.showJazzcash !== false;
       case 'easypaisa':
         return paymentSettings.showEasypaisa !== false;
       case 'raast':
         return paymentSettings.showRaast !== false;
+      case 'cashmaal':
+        return paymentSettings.showCashmaal === true;
+      case 'volzix':
+        return paymentSettings.showVolzix === true;
       case 'bank_transfer':
         return paymentSettings.showBankTransfer !== false;
     }
   };
 
-  const visibleTopupMethods = topupMethodsAll.filter((m) => {
-    if (isAdmin) return true;
-    if (!isAdminTopupOptionEnabled(m.id)) return false;
-    switch (m.id) {
-      case 'card':
-        return walletSafepayActive ? isTopupMethodEnabledOnSafepay('card') : true;
-      case 'google_pay':
-        return (
-          (walletSafepayActive && isTopupMethodEnabledOnSafepay('google_pay')) ||
-          (isRunningInsideNativeWrapper() &&
-            walletSafepayUnreachable &&
-            paymentSettings.showSafepay !== false)
-        );
-      case 'jazzcash':
-        return walletSafepayActive ? isTopupMethodEnabledOnSafepay('jazzcash') : true;
-      case 'easypaisa':
-        return walletSafepayActive ? isTopupMethodEnabledOnSafepay('easypaisa') : true;
-      case 'raast':
-        return walletSafepayActive ? isTopupMethodEnabledOnSafepay('raast') : true;
-      case 'bank_transfer':
-        return true;
-    }
-  });
-
   const handleAdminToggleWalletMethod = async (
     key:
+      | 'showSafepay'
+      | 'showCashmaal'
+      | 'showVolzix'
       | 'showCard'
       | 'showGooglePay'
       | 'showJazzcash'
       | 'showEasypaisa'
       | 'showRaast'
-      | 'showBankTransfer'
+      | 'showBankTransfer',
+    nextEnabled: boolean
   ) => {
     if (!isAdmin) return;
     setTogglingWalletMethodKey(key);
     setTopupNotice(null);
     try {
-      const nextValue = paymentSettings[key] === false;
       await savePaymentSettings(
         {
           ...paymentSettings,
-          [key]: nextValue,
+          [key]: nextEnabled,
         },
         user.uid,
         user.email
@@ -621,17 +771,51 @@ export function UserDashboard({
         text: err instanceof Error ? err.message : 'Unable to update payment option.',
       });
     } finally {
-      setTogglingWalletMethodKey('');
+      setTogglingWalletMethodKey(null);
     }
   };
 
-  const unavailableWalletSafepayMethods =
-    walletSafepayConfig?.configured && walletSafepayConfig.paymentMethods
-      ? (['card', 'google_pay', 'jazzcash', 'easypaisa', 'raast'] as SafepayPaymentMethodId[])
-          .filter((id) => isAdminTopupOptionEnabled(id))
-          .map((id) => walletSafepayConfig.paymentMethods![id])
-          .filter((cap) => cap && !cap.enabled)
-      : [];
+  const visibleTopupMethods = topupMethodsAll.filter((m) => {
+    if (isAdmin) return true;
+    switch (m.id) {
+      case 'safepay':
+        return paymentSettings.showSafepay !== false && walletSafepayActive;
+      case 'card':
+        return (
+          paymentSettings.showCard !== false &&
+          (walletSafepayActive ? isTopupMethodEnabledOnSafepay('card') : true)
+        );
+      case 'google_pay':
+        return (
+          paymentSettings.showGooglePay !== false &&
+          ((walletSafepayActive && isTopupMethodEnabledOnSafepay('google_pay')) ||
+            (isRunningInsideNativeWrapper() &&
+              walletSafepayUnreachable &&
+              paymentSettings.showSafepay !== false))
+        );
+      case 'jazzcash':
+        return (
+          paymentSettings.showJazzcash !== false &&
+          (walletSafepayActive ? isTopupMethodEnabledOnSafepay('jazzcash') : true)
+        );
+      case 'easypaisa':
+        return (
+          paymentSettings.showEasypaisa !== false &&
+          (walletSafepayActive ? isTopupMethodEnabledOnSafepay('easypaisa') : true)
+        );
+      case 'raast':
+        return (
+          paymentSettings.showRaast !== false &&
+          (walletSafepayActive ? isTopupMethodEnabledOnSafepay('raast') : true)
+        );
+      case 'cashmaal':
+        return paymentSettings.showCashmaal === true && isWalletMultiGatewayReady('cashmaal');
+      case 'volzix':
+        return paymentSettings.showVolzix === true && isWalletMultiGatewayReady('volzix');
+      case 'bank_transfer':
+        return paymentSettings.showBankTransfer !== false;
+    }
+  });
 
   const isNativeTopupSafepayWalletHandoff =
     isRunningInsideNativeWrapper() &&
@@ -646,6 +830,10 @@ export function UserDashboard({
     paymentSettings.showSafepay !== false &&
     !manualTopupFallback &&
     (topupMethod === 'jazzcash' || topupMethod === 'easypaisa');
+
+  const isTopupUsingMultiGateway =
+    (topupMethod === 'cashmaal' || topupMethod === 'volzix') &&
+    isWalletMultiGatewayReady(topupMethod);
 
   const isTopupUsingSafepay =
     !walletSafepayUnreachable &&
@@ -667,9 +855,12 @@ export function UserDashboard({
     topupMethod,
     walletSafepayConfig,
     walletSafepayUnreachable,
+    publicGateways,
     paymentSettings.showCard,
     paymentSettings.showGooglePay,
     paymentSettings.showSafepay,
+    paymentSettings.showCashmaal,
+    paymentSettings.showVolzix,
     paymentSettings.showEasypaisa,
     paymentSettings.showJazzcash,
     paymentSettings.showBankTransfer,
@@ -859,18 +1050,24 @@ export function UserDashboard({
                   : null;
               const fallbackMethod: WalletTopupMethod = meta
                 ? toFirestoreTopupMethod(meta.method)
-                : res.order.paymentMethod === 'jazzcash' ||
-                    res.order.paymentMethod === 'easypaisa' ||
-                    res.order.paymentMethod === 'raast'
-                  ? res.order.paymentMethod
-                  : 'card';
+                : res.order.gateway === 'cashmaal' || res.order.gateway === 'volzix'
+                  ? res.order.gateway
+                  : res.order.paymentMethod === 'jazzcash' ||
+                      res.order.paymentMethod === 'easypaisa' ||
+                      res.order.paymentMethod === 'raast'
+                    ? res.order.paymentMethod
+                    : 'card';
               const fallbackLabel =
                 meta?.methodLabel ||
-                (res.order.paymentMethod === 'google_pay'
-                  ? 'Google Pay'
-                  : fallbackMethod === 'card'
-                    ? 'Card Payment'
-                    : fallbackMethod);
+                (res.order.gateway === 'cashmaal'
+                  ? 'CashMaal'
+                  : res.order.gateway === 'volzix'
+                    ? 'Volzix'
+                    : res.order.paymentMethod === 'google_pay'
+                      ? 'Google Pay'
+                      : fallbackMethod === 'card'
+                        ? 'Card Payment'
+                        : fallbackMethod);
               const fallbackAmount = Math.round(meta?.amountPkr || res.order.amountPkr || 0);
               if (fallbackAmount >= 100) {
                 const created = await submitWalletTopupRequest({
@@ -917,6 +1114,25 @@ export function UserDashboard({
               'Payment was verified, waiting for wallet recharge record to finish syncing. Tap "Check Again" to credit your balance.'
             );
             return 'pending';
+          }
+
+          if (
+            res.order.currency !== 'PKR' ||
+            Math.abs(Number(topupDoc.amountPkr) - Number(res.order.amountPkr)) > 0.01 ||
+            (topupDoc.safepayOrderId && topupDoc.safepayOrderId !== res.order.orderId)
+          ) {
+            settled = true;
+            stopAllWalletPollingTimers();
+            clearPendingStorage();
+            if (active) {
+              setWalletIframeSettling(false);
+              setWalletVerifyStatus('');
+              setTopupNotice({
+                kind: 'error',
+                text: 'Payment details (amount, currency, or order ID) did not match your recharge request. Please contact support.',
+              });
+            }
+            return 'settled';
           }
 
           let creditedBalance = Number(liveUser.walletBalancePkr || 0) + res.order.amountPkr;
@@ -1616,23 +1832,34 @@ export function UserDashboard({
     amountNum: number,
     targetMethod: WalletTopupUiMethod
   ) => {
+    const isExternalMultiGateway = targetMethod === 'cashmaal' || targetMethod === 'volzix';
     const spMethodId = toSafepayTopupMethodId(targetMethod);
-    if (!spMethodId || submittingTopupLockRef.current) return;
+    if ((!isExternalMultiGateway && !spMethodId) || submittingTopupLockRef.current) return;
     submittingTopupLockRef.current = true;
     setSubmittingTopup(true);
     try {
-      const idempotencyKey = `wtop_${user.uid}_${spMethodId}_${amountNum}_n${walletAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
-      const order = await createSafepaySession({
-        purpose: 'wallet_topup',
-        paymentMethod: spMethodId,
-        amountPkr: amountNum,
-        isTestPayment: false,
-        userId: user.uid,
-        userName: user.displayName,
-        userEmail: user.email,
-        userPhone: user.phone,
-        idempotencyKey,
-      });
+      const idempotencyKey = `wtop_${user.uid}_${isExternalMultiGateway ? targetMethod : spMethodId}_${amountNum}_n${walletAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
+      const order = isExternalMultiGateway
+        ? await createMultiGatewayCheckoutSession(targetMethod, {
+            purpose: 'wallet_topup',
+            amountPkr: amountNum,
+            userId: user.uid,
+            userName: user.displayName,
+            userEmail: user.email,
+            userPhone: user.phone,
+            idempotencyKey,
+          })
+        : await createSafepaySession({
+            purpose: 'wallet_topup',
+            paymentMethod: spMethodId!,
+            amountPkr: amountNum,
+            isTestPayment: false,
+            userId: user.uid,
+            userName: user.displayName,
+            userEmail: user.email,
+            userPhone: user.phone,
+            idempotencyKey,
+          });
 
       setWalletSafepayUnreachable(false);
       walletFullScreenRef.current = false;
@@ -1881,6 +2108,18 @@ export function UserDashboard({
         text: `Opened Safepay ${displayLabel} Checkout in your secure browser. Return here after paying — your wallet balance updates automatically.`,
       });
       await openExternalUrlInBrowser(handoffUrl);
+      return;
+    }
+
+    if (topupMethod === 'cashmaal' || topupMethod === 'volzix') {
+      if (!isWalletMultiGatewayReady(topupMethod)) {
+        setTopupNotice({
+          kind: 'error',
+          text: `${topupMethod === 'cashmaal' ? 'CashMaal' : 'Volzix'} gateway is currently turned OFF in Admin Gateway Management.`,
+        });
+        return;
+      }
+      await startTopupSafepayOrder(amountNum, topupMethod);
       return;
     }
 
@@ -2211,59 +2450,58 @@ export function UserDashboard({
                     <button
                       type="button"
                       onClick={() => setManageWalletMethodsOpen((prev) => !prev)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
                         manageWalletMethodsOpen
                           ? 'bg-[#312ECB] text-white border-[#312ECB]'
-                          : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                          : 'bg-indigo-50 text-[#312ECB] border-indigo-200 hover:bg-indigo-100'
                       }`}
                     >
                       <SlidersHorizontal className="w-3 h-3" />
-                      <span>{manageWalletMethodsOpen ? 'Done' : 'Enable / Disable'}</span>
+                      <span>{manageWalletMethodsOpen ? 'Done' : 'Payment Options'}</span>
                     </button>
                   )}
                 </div>
 
                 {isAdmin && manageWalletMethodsOpen && (
-                  <div className="mb-2.5 p-2.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
-                    <div className="text-[11px] font-bold text-zinc-700">
-                      Select payment options shown to users (Admin always sees all options):
+                  <div className="mb-2.5 p-3 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
+                    <div className="text-[11px] font-bold text-zinc-800">
+                      Admin Payment Options (Show / Hide for Customers)
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                       {(
                         [
-                          { key: 'showCard', label: 'Card Payment' },
-                          { key: 'showGooglePay', label: 'Google Pay' },
-                          { key: 'showJazzcash', label: 'JazzCash' },
-                          { key: 'showEasypaisa', label: 'Easypaisa' },
-                          { key: 'showRaast', label: 'Raast' },
-                          { key: 'showBankTransfer', label: 'Bank Transfer' },
-                        ] as const
-                      ).map((opt) => {
-                        const enabled = paymentSettings[opt.key] !== false;
-                        const busy = togglingWalletMethodKey === opt.key;
-                        return (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleAdminToggleWalletMethod(opt.key)}
-                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
-                              enabled
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
-                                : 'bg-white border-zinc-200 text-zinc-500 hover:bg-zinc-100'
+                          { key: 'showSafepay' as const, label: 'SafePay Gateway', active: paymentSettings.showSafepay !== false },
+                          { key: 'showCashmaal' as const, label: 'CashMaal Gateway', active: paymentSettings.showCashmaal === true },
+                          { key: 'showVolzix' as const, label: 'Volzix Gateway', active: paymentSettings.showVolzix === true },
+                          { key: 'showCard' as const, label: 'Card Payment', active: paymentSettings.showCard !== false },
+                          { key: 'showGooglePay' as const, label: 'Google Pay', active: paymentSettings.showGooglePay !== false },
+                          { key: 'showJazzcash' as const, label: 'JazzCash', active: paymentSettings.showJazzcash !== false },
+                          { key: 'showEasypaisa' as const, label: 'Easypaisa', active: paymentSettings.showEasypaisa !== false },
+                          { key: 'showRaast' as const, label: 'Raast', active: paymentSettings.showRaast !== false },
+                          { key: 'showBankTransfer' as const, label: 'Bank IBFT', active: paymentSettings.showBankTransfer !== false },
+                        ]
+                      ).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          disabled={togglingWalletMethodKey === opt.key}
+                          onClick={() => void handleAdminToggleWalletMethod(opt.key, !opt.active)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer ${
+                            opt.active
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-white border-zinc-300 text-zinc-600'
+                          }`}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          <span
+                            className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
+                              opt.active ? 'bg-emerald-600 text-white' : 'bg-zinc-300 text-zinc-700'
                             }`}
                           >
-                            <span className="truncate">{opt.label}</span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                enabled ? 'bg-emerald-600 text-white' : 'bg-zinc-200 text-zinc-600'
-                              }`}
-                            >
-                              {busy ? '...' : enabled ? 'On' : 'Off'}
-                            </span>
-                          </button>
-                        );
-                      })}
+                            {togglingWalletMethodKey === opt.key ? '...' : opt.active ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -2275,7 +2513,7 @@ export function UserDashboard({
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {visibleTopupMethods.map((m) => {
-                      const hiddenFromUsers = isAdmin && !isAdminTopupOptionEnabled(m.id);
+                      const disabledForCustomers = isAdmin && !isAdminTopupOptionEnabled(m.id);
                       return (
                         <button
                           key={m.id}
@@ -2288,16 +2526,16 @@ export function UserDashboard({
                           className={`p-2.5 text-left rounded-xl border transition-colors cursor-pointer ${
                             topupMethod === m.id
                               ? 'border-[#312ECB] bg-indigo-50/70 text-zinc-900'
-                              : hiddenFromUsers
-                                ? 'border-dashed border-zinc-300 bg-zinc-50/80 text-zinc-600 hover:border-zinc-400'
+                              : disabledForCustomers
+                                ? 'border-dashed border-amber-300 bg-amber-50/35 text-zinc-600 hover:border-amber-400'
                                 : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-1">
-                            <div className="text-xs font-bold text-zinc-900 leading-tight">{m.label}</div>
-                            {hiddenFromUsers && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-[9px] font-bold text-amber-800 whitespace-nowrap shrink-0">
-                                Off for Users
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold text-zinc-900 leading-tight">{m.label}</span>
+                            {disabledForCustomers && (
+                              <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[8px] font-bold uppercase whitespace-nowrap">
+                                Off
                               </span>
                             )}
                           </div>
@@ -2305,15 +2543,6 @@ export function UserDashboard({
                         </button>
                       );
                     })}
-                  </div>
-                )}
-                {isAdmin && unavailableWalletSafepayMethods.length > 0 && (
-                  <div className="mt-2 p-2.5 bg-zinc-50 border border-zinc-200 rounded-xl text-[11px] text-zinc-600">
-                    Unavailable on merchant account:{' '}
-                    <strong className="text-zinc-800">
-                      {unavailableWalletSafepayMethods.map((m) => m.label).join(', ')}
-                    </strong>
-                    .
                   </div>
                 )}
               </div>
@@ -2339,7 +2568,25 @@ export function UserDashboard({
                   </div>
                 )}
 
-              {visibleTopupMethods.length > 0 && (isTopupUsingSafepay || isNativeTopupSafepayWalletHandoff || isNativeTopupInAppMobileWallet) ? (
+              {visibleTopupMethods.length > 0 && (topupMethod === 'cashmaal' || topupMethod === 'volzix') ? (
+                isTopupUsingMultiGateway ? (
+                  <div className="px-3 py-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-center gap-2 text-[11px] font-medium text-emerald-950">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>
+                      {topupMethod === 'cashmaal' ? 'CashMaal' : 'Volzix'} Online PKR Gateway · Wallet credits automatically after payment confirmation.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed space-y-1">
+                    <div className="font-bold">
+                      {topupMethod === 'cashmaal' ? 'CashMaal' : 'Volzix'} Gateway Requires AI Studio Secrets
+                    </div>
+                    <div>
+                      Set {topupMethod === 'cashmaal' ? 'CASHMAAL_WEB_ID / CASHMAAL_ENABLED' : 'VOLZIX_API_KEY / VOLZIX_ENABLED'} in AI Studio Secrets and toggle {topupMethod === 'cashmaal' ? 'CashMaal' : 'Volzix'} ON under Admin Panel → Payment Options.
+                    </div>
+                  </div>
+                )
+              ) : visibleTopupMethods.length > 0 && (isTopupUsingSafepay || isNativeTopupSafepayWalletHandoff || isNativeTopupInAppMobileWallet) ? (
                 <div className="space-y-2">
                   <div className="px-3 py-2 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-center gap-2 text-[11px] font-medium text-emerald-950">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -3210,13 +3457,21 @@ export function UserDashboard({
 
       {tab === 'notifications' && (
         <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden divide-y divide-zinc-100">
+          {updateSuccessBanner && (
+            <div className="p-4 sm:px-5 bg-emerald-50 border-b border-emerald-200 text-emerald-950 flex items-center gap-3">
+              <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
+              <div className="text-xs sm:text-sm font-semibold">
+                {updateSuccessBanner.message}
+              </div>
+            </div>
+          )}
           {appUpdateInfo.hasUpdate && (
             <div className="p-4 sm:px-5 bg-gradient-to-r from-[#0B227A] to-[#312ECB] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <div className="text-xs sm:text-sm font-extrabold flex items-center gap-2">
                   <ArrowDownToLine className="w-4 h-4 text-amber-300 shrink-0" />
                   <span>
-                    New App Version Available (v{appUpdateInfo.installedVersion} → v
+                    A New Version of Qismat Draw Is Available! (v{appUpdateInfo.installedVersion} → v
                     {appUpdateInfo.latestVersion})
                   </span>
                 </div>
@@ -3230,7 +3485,7 @@ export function UserDashboard({
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#FF2A6D] hover:bg-[#e51f5f] text-white text-xs font-extrabold shrink-0 cursor-pointer transition-colors shadow-sm"
               >
                 <ArrowDownToLine className="w-3.5 h-3.5" />
-                Update Application
+                Update Now
               </button>
             </div>
           )}
@@ -3244,14 +3499,54 @@ export function UserDashboard({
                 Receive instant push notifications for ticket confirmations, live draws, winner announcements, and new app version updates.
               </p>
               {pushNotice && (
-                <p className="text-[11px] font-semibold text-[#312ECB]">{pushNotice}</p>
+                <p
+                  className={`text-[11px] font-semibold ${
+                    pushState === 'granted' ? 'text-emerald-800' : 'text-amber-800'
+                  }`}
+                >
+                  {pushNotice}
+                </p>
+              )}
+              {(pushActionHint.needsNewTab || pushActionHint.needsAppSettings) && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {pushActionHint.needsNewTab && (
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrlInBrowser(window.location.href)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Open in New Tab to Enable
+                    </button>
+                  )}
+                  {pushActionHint.needsAppSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openNativeAppNotificationSettings();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Open Notification Settings
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             {pushState === 'granted' ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold shrink-0">
-                <Check className="w-3.5 h-3.5" />
-                Push Alerts Active
-              </span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                  <Check className="w-3.5 h-3.5" />
+                  Push Alerts Active
+                </span>
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={() => void handleSendTestPush()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-700 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  Test Alert
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -3260,7 +3555,11 @@ export function UserDashboard({
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold shrink-0 cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5" />
-                {pushBusy ? 'Enabling...' : 'Enable Push Alerts'}
+                {pushBusy
+                  ? 'Enabling...'
+                  : pushState === 'denied'
+                    ? 'Retry Enable Alerts'
+                    : 'Enable Push Alerts'}
               </button>
             )}
           </div>
@@ -3712,12 +4011,20 @@ export function UserDashboard({
       {/* QismatDraw Branded Same-Window Checkout for Wallet Recharge */}
       {walletSafepaySession && (() => {
         const isDirectWalletRecharge =
-          walletSafepaySession.order.checkoutFlow === 'direct_wallet' ||
-          walletSafepaySession.order.paymentMethod === 'easypaisa' ||
-          walletSafepaySession.order.paymentMethod === 'jazzcash';
+          walletSafepaySession.order.gateway !== 'cashmaal' &&
+          walletSafepaySession.order.gateway !== 'volzix' &&
+          (walletSafepaySession.order.checkoutFlow === 'direct_wallet' ||
+            walletSafepaySession.order.paymentMethod === 'easypaisa' ||
+            walletSafepaySession.order.paymentMethod === 'jazzcash');
         const methodLabel =
           topupMethodsAll.find((m) => m.id === walletSafepaySession.method)?.label ||
           'Secure Pay';
+        const gatewayBrandLabel =
+          walletSafepaySession.order.gateway === 'cashmaal'
+            ? 'CashMaal Secure Checkout'
+            : walletSafepaySession.order.gateway === 'volzix'
+              ? 'Volzix Secure Checkout'
+              : 'Safepay Secure Checkout';
         return (
           <div
             onClick={(e) => {
@@ -3744,7 +4051,7 @@ export function UserDashboard({
                     Wallet Recharge · {methodLabel}
                   </div>
                   <div className="text-[11px] font-medium text-zinc-500 leading-tight mt-0.5">
-                    Safepay Secure Checkout
+                    {gatewayBrandLabel}
                   </div>
                 </div>
                 <span className="shrink-0 px-2.5 py-1 rounded-lg bg-zinc-100 border border-zinc-200 text-xs font-extrabold text-zinc-950 font-mono-tabular whitespace-nowrap">
@@ -3785,7 +4092,7 @@ export function UserDashboard({
                 </span>
                 <div className="flex items-center gap-2.5 shrink-0">
                   {!isDirectWalletRecharge &&
-                    isTrustedSafepayCheckoutUrl(walletSafepaySession.order.checkoutUrl) && (
+                    isTrustedGatewayCheckoutUrl(walletSafepaySession.order.checkoutUrl) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -3940,7 +4247,7 @@ export function UserDashboard({
                       </div>
                     )}
                     {!walletIframeSettling &&
-                      (isTrustedSafepayCheckoutUrl(walletSafepaySession.order.checkoutUrl) ? (
+                      (isTrustedGatewayCheckoutUrl(walletSafepaySession.order.checkoutUrl) ? (
                         <iframe
                           src={walletSafepaySession.order.checkoutUrl}
                           title="QismatDraw Wallet Recharge Checkout"

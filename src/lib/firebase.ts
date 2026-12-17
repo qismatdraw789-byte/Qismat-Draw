@@ -71,7 +71,7 @@ export async function applyAuthPersistence(rememberMe: boolean): Promise<void> {
 
 export const functions = getFunctions(
   app,
-  import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1'
+  import.meta.env?.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1'
 );
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

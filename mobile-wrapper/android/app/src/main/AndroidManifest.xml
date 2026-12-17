@@ -16,8 +16,13 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
-    <!-- Allow opening external HTTPS browsers & Chrome Custom Tabs on Android 11+ (API 30+) -->
+    <!-- Allow opening external HTTPS browsers, Chrome Custom Tabs & Google Play Store on Android 11+ (API 30+) -->
     <queries>
+        <package android:name="com.android.vending" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />

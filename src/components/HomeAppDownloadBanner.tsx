@@ -11,6 +11,7 @@ import {
   downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
   getInstalledMobileAppVersion,
+  openInstalledApplication,
   resolvePublicMobilePackageUrl,
   type ApkDownloadProgress,
   type MobileAppConfig,
@@ -39,13 +40,26 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
   const [cookieBlocked, setCookieBlocked] = useState(false);
   const [inAppBlockedPlatform, setInAppBlockedPlatform] = useState<'android' | 'ios' | null>(null);
   const [copiedSafariLink, setCopiedSafariLink] = useState(false);
-  const { isInstallable: isPwaInstallable, install: installPwa } = usePWAInstall();
+  const {
+    isInstallable: isPwaInstallable,
+    isInstalled,
+    installMethod,
+    install: installPwa,
+    markNativeAppInstalled,
+    recheckInstalled,
+  } = usePWAInstall();
   const [iosGuideVisible, setIosGuideVisible] = useState(false);
   const [iosReturnedFromPrompt, setIosReturnedFromPrompt] = useState(false);
   const [androidGuideVisible, setAndroidGuideVisible] = useState(false);
   const [installingPwa, setInstallingPwa] = useState(false);
+  const [openingApp, setOpeningApp] = useState(false);
 
   const blobUrlRef = useRef('');
+  const pendingInstallRef = useRef<{
+    platform: 'android' | 'ios';
+    source: 'native' | 'webclip';
+    leftAt: number | null;
+  } | null>(null);
 
   const isMobileAppShell = (() => {
     if (isRunningInsideNativeWrapper()) return true;
@@ -83,6 +97,66 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       }
     };
   }, [isMobileAppShell]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('open_app') === '1') {
+        params.delete('open_app');
+        const nextSearch = params.toString();
+        window.history.replaceState(
+          {},
+          '',
+          `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+        );
+        setStatusKind('info');
+        setStatusMessage(t('download.openFallbackMsg'));
+      }
+    } catch {
+      // Ignore URL cleanup errors
+    }
+  }, [t]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onVisibilityChange = () => {
+      const pending = pendingInstallRef.current;
+      if (!pending) return;
+      if (document.visibilityState === 'hidden') {
+        pending.leftAt = Date.now();
+      } else if (document.visibilityState === 'visible' && pending.leftAt) {
+        const awayMs = Date.now() - pending.leftAt;
+        if (awayMs >= 1200) {
+          markNativeAppInstalled(pending.platform, pending.source);
+          pendingInstallRef.current = null;
+          void recheckInstalled();
+        }
+      }
+    };
+    const onWindowBlur = () => {
+      const pending = pendingInstallRef.current;
+      if (pending && !pending.leftAt) {
+        pending.leftAt = Date.now();
+      }
+    };
+    const onWindowFocus = () => {
+      const pending = pendingInstallRef.current;
+      if (pending && pending.leftAt && Date.now() - pending.leftAt >= 1200) {
+        markNativeAppInstalled(pending.platform, pending.source);
+        pendingInstallRef.current = null;
+        void recheckInstalled();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, [markNativeAppInstalled, recheckInstalled]);
 
   const clearPreviousBlob = useCallback(() => {
     if (blobUrlRef.current) {
@@ -189,6 +263,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       setAndroidGuideVisible(true);
       setStatusKind('success');
       setStatusMessage(t('download.androidReady'));
+      pendingInstallRef.current = { platform: 'android', source: 'native', leftAt: null };
       return;
     }
 
@@ -257,6 +332,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
         setReadyFilename(ipaResult.filename);
         setStatusKind('success');
         setStatusMessage(t('download.iosReady'));
+        pendingInstallRef.current = { platform: 'ios', source: 'native', leftAt: null };
         return;
       }
     }
@@ -290,6 +366,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
         setIosGuideVisible(true);
         setStatusKind('success');
         setStatusMessage(t('download.iosReady'));
+        pendingInstallRef.current = { platform: 'ios', source: 'webclip', leftAt: null };
         return;
       }
       if (profileResult.blobUrl) {
@@ -310,9 +387,51 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     setStatusMessage('Tap below to open the direct iOS download in a new browser tab.');
   }, [clearPreviousBlob, config, downloadingPlatform, publicShareOrigin, t]);
 
+  const handleOpenInstalledApp = useCallback(async () => {
+    if (openingApp || downloadingPlatform) return;
+    const device = detectDeviceInfo();
+    setOpeningApp(true);
+    setCookieBlocked(false);
+    try {
+      const preferNativeScheme =
+        device.platform === 'ios'
+          ? Boolean(config.iosIpaAvailable || installMethod === 'native')
+          : true;
+      const result = await openInstalledApplication({
+        platform: device.platform,
+        browserHint: device.browserHint,
+        androidPackageId: config.androidPackageId,
+        preferNativeScheme,
+        isAlreadyInApp: isMobileAppShell,
+      });
+      if (!result.launched) {
+        setStatusKind('info');
+        setStatusMessage(
+          result.reason === 'webclip_home_screen' && device.platform === 'ios'
+            ? t('download.iosWebclipOpenMsg')
+            : t('download.openFallbackMsg')
+        );
+      }
+    } finally {
+      setOpeningApp(false);
+    }
+  }, [
+    config.androidPackageId,
+    config.iosIpaAvailable,
+    downloadingPlatform,
+    installMethod,
+    isMobileAppShell,
+    openingApp,
+    t,
+  ]);
+
   if (isMobileAppShell) {
     return null;
   }
+
+  const device = detectDeviceInfo();
+  const isAndroidVisitor = device.isAndroid;
+  const isIosVisitor = device.isIOS;
 
   return (
     <section
@@ -321,66 +440,149 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     >
       <div className="bg-gradient-to-b from-[#F4F6FA] to-[#EEF1F7] border border-zinc-200/80 rounded-3xl px-5 py-6 sm:px-8 sm:py-7 shadow-[0_8px_24px_rgba(15,23,42,0.05)]">
         <div className="flex items-start justify-center gap-7 sm:gap-14 md:gap-20">
-          {/* Android Direct Download Tile */}
-          <button
-            type="button"
-            onClick={handleAndroidDirectDownload}
-            disabled={downloadingPlatform !== null}
-            className="group flex flex-col items-center focus:outline-none disabled:opacity-75 cursor-pointer"
-          >
-            <div className="relative w-[124px] h-[124px] sm:w-[152px] sm:h-[152px] rounded-[28px] sm:rounded-[34px] bg-white shadow-[0_14px_28px_rgba(15,23,42,0.12),0_2px_6px_rgba(15,23,42,0.06)] border border-white/90 overflow-hidden transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-[0_18px_34px_rgba(15,23,42,0.16)] group-active:scale-95">
-              <img
-                src="/assets/download-android.png"
-                alt="Download for Android"
-                className="w-full h-full object-cover select-none"
-                draggable={false}
-              />
-              {downloadingPlatform === 'android' && (
-                <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
-                  <Loader2 className="w-7 h-7 text-emerald-600 animate-spin" />
-                  {androidProgress?.percent !== null && androidProgress?.percent !== undefined && (
-                    <span className="text-xs font-extrabold text-[#0B1B7D] font-mono-tabular">
-                      {androidProgress.percent}%
-                    </span>
+          {isInstalled ? (
+            <>
+              {/* Open Application Tile (same tile position & design) */}
+              <button
+                type="button"
+                onClick={() => void handleOpenInstalledApp()}
+                disabled={downloadingPlatform !== null || openingApp}
+                className="group flex flex-col items-center focus:outline-none disabled:opacity-75 cursor-pointer"
+              >
+                <div className="relative w-[124px] h-[124px] sm:w-[152px] sm:h-[152px] rounded-[28px] sm:rounded-[34px] bg-white shadow-[0_14px_28px_rgba(15,23,42,0.12),0_2px_6px_rgba(15,23,42,0.06)] border border-white/90 overflow-hidden transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-[0_18px_34px_rgba(15,23,42,0.16)] group-active:scale-95">
+                  <img
+                    src={isIosVisitor ? '/assets/download-ios.png' : '/assets/download-android.png'}
+                    alt={t('download.openApplication')}
+                    className="w-full h-full object-cover select-none"
+                    draggable={false}
+                  />
+                  {openingApp && (
+                    <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
+                      <Loader2
+                        className={`w-7 h-7 animate-spin ${
+                          isIosVisitor ? 'text-[#0B1B7D]' : 'text-emerald-600'
+                        }`}
+                      />
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
-            <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
-              {t('download.for')}
-            </span>
-            <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors">
-              {t('download.android')}
-            </span>
-          </button>
+                <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
+                  {isIosVisitor ? t('download.iosApp') : t('download.androidApp')}
+                </span>
+                <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors text-center">
+                  {t('download.openApplication')}
+                </span>
+              </button>
 
-          {/* iOS Direct Download Tile */}
-          <button
-            type="button"
-            onClick={handleIosDirectDownload}
-            disabled={downloadingPlatform !== null}
-            className="group flex flex-col items-center focus:outline-none disabled:opacity-75 cursor-pointer"
-          >
-            <div className="relative w-[124px] h-[124px] sm:w-[152px] sm:h-[152px] rounded-[28px] sm:rounded-[34px] bg-white shadow-[0_14px_28px_rgba(15,23,42,0.12),0_2px_6px_rgba(15,23,42,0.06)] border border-white/90 overflow-hidden transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-[0_18px_34px_rgba(15,23,42,0.16)] group-active:scale-95">
-              <img
-                src="/assets/download-ios.png"
-                alt="Download for iOS"
-                className="w-full h-full object-cover select-none"
-                draggable={false}
-              />
-              {downloadingPlatform === 'ios' && (
-                <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
-                  <Loader2 className="w-7 h-7 text-[#0B1B7D] animate-spin" />
+              {/* Download Again Tile (reinstall or update for detected OS) */}
+              <button
+                type="button"
+                onClick={() =>
+                  void (isIosVisitor ? handleIosDirectDownload() : handleAndroidDirectDownload())
+                }
+                disabled={downloadingPlatform !== null || openingApp}
+                className="group flex flex-col items-center focus:outline-none disabled:opacity-75 cursor-pointer"
+              >
+                <div className="relative w-[124px] h-[124px] sm:w-[152px] sm:h-[152px] rounded-[28px] sm:rounded-[34px] bg-white shadow-[0_14px_28px_rgba(15,23,42,0.12),0_2px_6px_rgba(15,23,42,0.06)] border border-white/90 overflow-hidden transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-[0_18px_34px_rgba(15,23,42,0.16)] group-active:scale-95">
+                  <img
+                    src={isIosVisitor ? '/assets/download-ios.png' : '/assets/download-android.png'}
+                    alt={t('download.downloadAgain')}
+                    className="w-full h-full object-cover select-none"
+                    draggable={false}
+                  />
+                  {downloadingPlatform !== null && (
+                    <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
+                      <Loader2
+                        className={`w-7 h-7 animate-spin ${
+                          isIosVisitor ? 'text-[#0B1B7D]' : 'text-emerald-600'
+                        }`}
+                      />
+                      {!isIosVisitor &&
+                        androidProgress?.percent !== null &&
+                        androidProgress?.percent !== undefined && (
+                          <span className="text-xs font-extrabold text-[#0B1B7D] font-mono-tabular">
+                            {androidProgress.percent}%
+                          </span>
+                        )}
+                    </div>
+                  )}
                 </div>
+                <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
+                  {isIosVisitor ? t('download.ios') : t('download.android')}
+                </span>
+                <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors text-center">
+                  {t('download.downloadAgain')}
+                </span>
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Android Direct Download Tile (strictly shown on Android & Desktop, hidden on iOS) */}
+              {!isIosVisitor && (
+                <button
+                  type="button"
+                  onClick={handleAndroidDirectDownload}
+                  disabled={downloadingPlatform !== null}
+                  className="group flex flex-col items-center focus:outline-none disabled:opacity-75 cursor-pointer"
+                >
+                  <div className="relative w-[124px] h-[124px] sm:w-[152px] sm:h-[152px] rounded-[28px] sm:rounded-[34px] bg-white shadow-[0_14px_28px_rgba(15,23,42,0.12),0_2px_6px_rgba(15,23,42,0.06)] border border-white/90 overflow-hidden transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-[0_18px_34px_rgba(15,23,42,0.16)] group-active:scale-95">
+                    <img
+                      src="/assets/download-android.png"
+                      alt="Download for Android"
+                      className="w-full h-full object-cover select-none"
+                      draggable={false}
+                    />
+                    {downloadingPlatform === 'android' && (
+                      <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
+                        <Loader2 className="w-7 h-7 text-emerald-600 animate-spin" />
+                        {androidProgress?.percent !== null && androidProgress?.percent !== undefined && (
+                          <span className="text-xs font-extrabold text-[#0B1B7D] font-mono-tabular">
+                            {androidProgress.percent}%
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
+                    {t('download.for')}
+                  </span>
+                  <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors">
+                    {t('download.android')}
+                  </span>
+                </button>
               )}
-            </div>
-            <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
-              {t('download.for')}
-            </span>
-            <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors">
-              {t('download.ios')}
-            </span>
-          </button>
+
+              {/* iOS Direct Download Tile (strictly shown on iOS & Desktop, hidden on Android) */}
+              {!isAndroidVisitor && (
+                <button
+                  type="button"
+                  onClick={handleIosDirectDownload}
+                  disabled={downloadingPlatform !== null}
+                  className="group flex flex-col items-center focus:outline-none disabled:opacity-75 cursor-pointer"
+                >
+                  <div className="relative w-[124px] h-[124px] sm:w-[152px] sm:h-[152px] rounded-[28px] sm:rounded-[34px] bg-white shadow-[0_14px_28px_rgba(15,23,42,0.12),0_2px_6px_rgba(15,23,42,0.06)] border border-white/90 overflow-hidden transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-[0_18px_34px_rgba(15,23,42,0.16)] group-active:scale-95">
+                    <img
+                      src="/assets/download-ios.png"
+                      alt="Download for iOS"
+                      className="w-full h-full object-cover select-none"
+                      draggable={false}
+                    />
+                    {downloadingPlatform === 'ios' && (
+                      <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
+                        <Loader2 className="w-7 h-7 text-[#0B1B7D] animate-spin" />
+                      </div>
+                    )}
+                  </div>
+                  <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
+                    {t('download.for')}
+                  </span>
+                  <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors">
+                    {t('download.ios')}
+                  </span>
+                </button>
+              )}
+            </>
+          )}
         </div>
 
         {/* Inline Download Progress / Verification Feedback */}

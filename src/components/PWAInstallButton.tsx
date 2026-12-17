@@ -154,7 +154,13 @@ export function PWAInstallButton({
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[#312ECB] text-xs font-semibold transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>Download App (Android &amp; iOS)</span>
+          <span>
+            {isAndroid
+              ? 'Download Android App'
+              : isIOS
+                ? 'Download iOS App'
+                : 'Download App (Android & iOS)'}
+          </span>
         </button>
       )}
 

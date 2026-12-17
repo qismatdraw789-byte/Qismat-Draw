@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   confirmPasswordReset,
   createUserWithEmailAndPassword,
@@ -55,38 +55,39 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { ShareModal } from './components/ShareModal';
 import { type AppView, TopNav } from './components/TopNav';
 import type { DashTab } from './components/UserDashboard';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
-const AboutAppModal = lazy(() =>
+const AboutAppModal = lazyWithRetry(() =>
   import('./components/AboutAppModal').then((m) => ({ default: m.AboutAppModal }))
 );
-const AdminDashboard = lazy(() =>
+const AdminDashboard = lazyWithRetry(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
-const AppDownloadView = lazy(() =>
+const AppDownloadView = lazyWithRetry(() =>
   import('./components/AppDownloadView').then((m) => ({ default: m.AppDownloadView }))
 );
-const AuthModal = lazy(() =>
+const AuthModal = lazyWithRetry(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
-const CartView = lazy(() =>
+const CartView = lazyWithRetry(() =>
   import('./components/CartView').then((m) => ({ default: m.CartView }))
 );
-const FaqSection = lazy(() =>
+const FaqSection = lazyWithRetry(() =>
   import('./components/FaqSection').then((m) => ({ default: m.FaqSection }))
 );
-const LegalRulesSection = lazy(() =>
+const LegalRulesSection = lazyWithRetry(() =>
   import('./components/LegalRulesSection').then((m) => ({ default: m.LegalRulesSection }))
 );
-const LiveDrawStage = lazy(() =>
+const LiveDrawStage = lazyWithRetry(() =>
   import('./components/LiveDrawStage').then((m) => ({ default: m.LiveDrawStage }))
 );
-const TicketPurchaseModal = lazy(() =>
+const TicketPurchaseModal = lazyWithRetry(() =>
   import('./components/TicketPurchaseModal').then((m) => ({ default: m.TicketPurchaseModal }))
 );
-const UserDashboard = lazy(() =>
+const UserDashboard = lazyWithRetry(() =>
   import('./components/UserDashboard').then((m) => ({ default: m.UserDashboard }))
 );
-const WinnersArchive = lazy(() =>
+const WinnersArchive = lazyWithRetry(() =>
   import('./components/WinnersArchive').then((m) => ({ default: m.WinnersArchive }))
 );
 import { useLanguage } from './contexts/LanguageContext';
@@ -97,16 +98,25 @@ import {
   getSeenPushIds,
   isPushOptedIn,
   rememberSeenPushIds,
+  syncPushRegistrationWithServer,
 } from './lib/pushNotificationService';
 import {
+  APP_BUILD_ID,
   INSTALLED_MOBILE_APP_VERSION,
   compareSemver,
-  computeAndroidUpdateState,
+  computeUniversalUpdateState,
+  evaluateAndVerifyPostUpdate,
+  fetchAppVersionInfo,
+  fetchIosStoreLookup,
   fetchMobileAppConfig,
   getInstalledMobileAppVersion,
+  getNativeCapacitorAppVersionAsync,
   isSelfHostedDefaultUpdateUrl,
   normalizeAppVersion,
   resolveSafeUpdateUrl,
+  type AppVersionApiResponse,
+  type IosStoreLookupResult,
+  type MobileAppConfig,
 } from './lib/mobileAppConfig';
 import {
   loadCachedAppearanceSettings,
@@ -129,6 +139,7 @@ import {
   clearCancelledUnpaidTickets,
   cleanupOtherAdmins,
   createWinnerMediaEntry,
+  DEFAULT_APP_RELEASE_SETTINGS,
   DEFAULT_MAINTENANCE_SETTINGS,
   DEFAULT_PAYMENT_SETTINGS,
   deleteOwnUserAccountData,
@@ -136,6 +147,7 @@ import {
   HISTORY_AUTO_CLEAR_DAYS,
   isBootstrappedAdminEmail,
   issueVerifiedGatewayTicketsTransaction,
+  markAppUpdateNotificationsRead,
   reconcilePrizePendingTickets,
   recordAdminPasswordResetAction,
   saveMaintenanceSettings,
@@ -145,6 +157,7 @@ import {
   submitWalletTopupRequest,
   updateUserProfile,
   uploadWinnerMediaFile,
+  upsertUserAppUpdateStatus,
 } from './lib/drawService';
 import {
   buildOfficialClipCaption,
@@ -205,6 +218,8 @@ import {
 } from './lib/formatters';
 import type {
   AppNotification,
+  AppReleaseSettings,
+  AppUpdateStatusRecord,
   AuditLogEntry,
   DrawResult,
   MaintenanceSettings,
@@ -355,8 +370,24 @@ export default function App() {
   }));
   const [rawFirestoreAndroidVersion, setRawFirestoreAndroidVersion] = useState<string | null>(null);
   const [navServerApkVersion, setNavServerApkVersion] = useState<string>('');
-  const [navServerApkUrl, setNavServerApkUrl] = useState<string>('');
+  const [navMobileAppConfig, setNavMobileAppConfig] = useState<MobileAppConfig | null>(null);
+  const [appRelease, setAppRelease] = useState<Omit<AppReleaseSettings, 'updatedAt'> | null>(() => ({
+    ...DEFAULT_APP_RELEASE_SETTINGS,
+  }));
+  const [appVersionInfo, setAppVersionInfo] = useState<AppVersionApiResponse | null>(null);
+  const [iosStoreLookup, setIosStoreLookup] = useState<IosStoreLookupResult | null>(null);
+  const [nativeAppVersion, setNativeAppVersion] = useState<string>('');
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? Boolean(window.__QISMAT_SW_UPDATE_READY__) : false
+  );
   const [navServerConfigChecked, setNavServerConfigChecked] = useState<boolean>(false);
+  const [updateSuccessBanner, setUpdateSuccessBanner] = useState<{
+    version: string;
+    previousVersion: string;
+    message: string;
+  } | null>(null);
+  const lastSyncedStatusKeyRef = useRef('');
+  const lastPostUpdateVerifyKeyRef = useRef('');
   const syncedReleaseVersionRef = useRef('');
   const [maintenanceSettings, setMaintenanceSettings] = useState<MaintenanceSettings>({
     ...DEFAULT_MAINTENANCE_SETTINGS,
@@ -370,6 +401,18 @@ export default function App() {
   const [recentlyAnnouncedDraw, setRecentlyAnnouncedDraw] = useState<DrawResult | null>(null);
   const [recentlyCompletedPrizeIds, setRecentlyCompletedPrizeIds] = useState<string[]>([]);
   const [highlightedWinnerDrawId, setHighlightedWinnerDrawId] = useState<string | null>(null);
+  const [autoLaunchDueDraws, setAutoLaunchDueDraws] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('qismatdraw_auto_launch_draws') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [autoLaunchDrawRequest, setAutoLaunchDrawRequest] = useState<{
+    prizeId: string;
+    nonce: number;
+  } | null>(null);
+  const autoLaunchedPrizeIdsRef = useRef<Set<string>>(new Set());
 
   // User-scoped collections
   const [myTickets, setMyTickets] = useState<Ticket[]>([]);
@@ -389,6 +432,7 @@ export default function App() {
   const [allNotifications, setAllNotifications] = useState<AppNotification[]>([]);
   const [allWalletTopups, setAllWalletTopups] = useState<WalletTopup[]>([]);
   const [allWalletTransactions, setAllWalletTransactions] = useState<WalletTransaction[]>([]);
+  const [appUpdateStatuses, setAppUpdateStatuses] = useState<AppUpdateStatusRecord[]>([]);
   const autoClearHistoryInFlightRef = useRef(false);
 
   const [pendingPrizeIdFromUrl, setPendingPrizeIdFromUrl] = useState<string | null>(() => {
@@ -552,6 +596,16 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!userProfile?.uid) return;
+    const timer = window.setTimeout(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        void import('./components/UserDashboard').catch(() => undefined);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [userProfile?.uid]);
+
   // Clear optimistic recentlyAnnouncedDraw once Firestore snapshot includes it (or after 12s fallback)
   // so deleting a winner announcement in WinnersArchive can never resurrect the optimistic copy.
   useEffect(() => {
@@ -648,6 +702,9 @@ export default function App() {
       notifSnapshotBaselineRef.current = false;
       return;
     }
+    if (getPushPermissionState() === 'granted') {
+      void syncPushRegistrationWithServer();
+    }
     if (!notifSnapshotBaselineRef.current) {
       if (myNotifications.length === 0) return;
       notifSnapshotBaselineRef.current = true;
@@ -662,14 +719,17 @@ export default function App() {
         isPushOptedIn() &&
         getPushPermissionState() === 'granted'
       ) {
-        const updateUrl = resolveSafeUpdateUrl(
-          paymentSettings.androidUpdateUrl,
-          publicShareOrigin || paymentSettings.publicShareOrigin || '',
-          '/download?autodownload=1'
-        );
+        const isIos = detectDeviceInfo().isIOS;
+        const updateUrl = isIos
+          ? appRelease?.iosAppStoreUrl || '/'
+          : resolveSafeUpdateUrl(
+              appRelease?.androidApkUrl || paymentSettings.androidUpdateUrl,
+              publicShareOrigin || paymentSettings.publicShareOrigin || '',
+              '/download?autodownload=1'
+            );
         const latestUpdateNotif = unseenAppUpdates[0];
         void dispatchLocalAppNotification({
-          title: latestUpdateNotif.title || 'New QismatDraw App Update',
+          title: latestUpdateNotif.title || 'A New Version of Qismat Draw Is Available!',
           body: latestUpdateNotif.message,
           tag: `qd-${latestUpdateNotif.id}`,
           url: updateUrl,
@@ -681,11 +741,14 @@ export default function App() {
     const seen = getSeenPushIds();
     const unseen = myNotifications.filter((n) => !n.read && !seen.has(n.id));
     if (unseen.length === 0) return;
-    const updateUrl = resolveSafeUpdateUrl(
-      paymentSettings.androidUpdateUrl,
-      publicShareOrigin || paymentSettings.publicShareOrigin || '',
-      '/download?autodownload=1'
-    );
+    const isIos = detectDeviceInfo().isIOS;
+    const updateUrl = isIos
+      ? appRelease?.iosAppStoreUrl || '/'
+      : resolveSafeUpdateUrl(
+          appRelease?.androidApkUrl || paymentSettings.androidUpdateUrl,
+          publicShareOrigin || paymentSettings.publicShareOrigin || '',
+          '/download?autodownload=1'
+        );
     unseen.slice(0, 3).forEach((n) => {
       seen.add(n.id);
       void dispatchLocalAppNotification({
@@ -699,6 +762,8 @@ export default function App() {
   }, [
     userProfile?.uid,
     myNotifications,
+    appRelease?.androidApkUrl,
+    appRelease?.iosAppStoreUrl,
     paymentSettings.androidUpdateUrl,
     paymentSettings.publicShareOrigin,
     publicShareOrigin,
@@ -708,8 +773,17 @@ export default function App() {
   // the moment the admin taps "Start Live Draw Online & Reveal Winner" (countdown / spinning / slowing / revealed),
   // or opens the live stage while the user is already on the Draws tab.
   useEffect(() => {
-    if (isHostingLiveDraw) return;
+    if (isHostingLiveDraw || autoLaunchDrawRequest) return;
     if (!liveBroadcast?.active || !liveBroadcast.prizeId) return;
+
+    const isMotionPhase =
+      liveBroadcast.phase === 'countdown' ||
+      liveBroadcast.phase === 'spinning' ||
+      liveBroadcast.phase === 'slowing';
+    if (isMotionPhase && Date.now() - liveBroadcast.updatedAtMs > 25000) return;
+    if (liveBroadcast.phase !== 'revealed' && draws.some((d) => d.prizeId === liveBroadcast.prizeId)) {
+      return;
+    }
 
     const isActiveDrawSequence =
       liveBroadcast.phase === 'countdown' ||
@@ -739,10 +813,13 @@ export default function App() {
     }
   }, [
     isHostingLiveDraw,
+    autoLaunchDrawRequest,
     liveBroadcast?.active,
     liveBroadcast?.sessionId,
     liveBroadcast?.prizeId,
     liveBroadcast?.phase,
+    liveBroadcast?.updatedAtMs,
+    draws,
     dismissedLiveStageKey,
     view,
   ]);
@@ -1042,16 +1119,23 @@ export default function App() {
                 savedPendingCheckout?.uiMethod === 'google_pay' ||
                 result.order.paymentMethod === 'google_pay';
               const fallbackMethod =
-                result.order.paymentMethod === 'jazzcash' ||
-                result.order.paymentMethod === 'easypaisa' ||
-                result.order.paymentMethod === 'raast'
-                  ? result.order.paymentMethod
-                  : 'card';
-              const fallbackLabel = isGooglePay
-                ? 'Google Pay'
-                : fallbackMethod === 'card'
-                  ? 'Card Payment'
-                  : fallbackMethod;
+                result.order.gateway === 'cashmaal' || result.order.gateway === 'volzix'
+                  ? result.order.gateway
+                  : result.order.paymentMethod === 'jazzcash' ||
+                      result.order.paymentMethod === 'easypaisa' ||
+                      result.order.paymentMethod === 'raast'
+                    ? result.order.paymentMethod
+                    : 'card';
+              const fallbackLabel =
+                result.order.gateway === 'cashmaal'
+                  ? 'CashMaal'
+                  : result.order.gateway === 'volzix'
+                    ? 'Volzix'
+                    : isGooglePay
+                      ? 'Google Pay'
+                      : fallbackMethod === 'card'
+                        ? 'Card Payment'
+                        : fallbackMethod;
               const created = await submitWalletTopupRequest({
                 user: userProfile,
                 amountPkr: Math.round(result.order.amountPkr),
@@ -1071,7 +1155,13 @@ export default function App() {
                 topupData = { id: snap.id, ...(snap.data() as Omit<WalletTopup, 'id'>) };
               }
             }
-            if (topupData && topupData.status === 'pending') {
+            const orderMatchesTopup =
+              Boolean(topupData) &&
+              result.order.status === 'paid' &&
+              result.order.currency === 'PKR' &&
+              Math.abs(Number(topupData!.amountPkr) - Number(result.order.amountPkr)) <= 0.01 &&
+              (!topupData!.safepayOrderId || topupData!.safepayOrderId === result.order.orderId);
+            if (topupData && topupData.status === 'pending' && orderMatchesTopup) {
               await autoConfirmGatewayWalletTopup({
                 topup: topupData,
                 actorUid: userProfile.uid,
@@ -1130,7 +1220,10 @@ export default function App() {
               }
 
               if (resolvedItems.length > 0) {
-                const rawMethod = savedPendingCheckout?.method || result.order.paymentMethod;
+                const rawMethod =
+                  result.order.gateway === 'cashmaal' || result.order.gateway === 'volzix'
+                    ? result.order.gateway
+                    : savedPendingCheckout?.method || result.order.paymentMethod;
                 const isGooglePay =
                   savedPendingCheckout?.uiMethod === 'google_pay' ||
                   rawMethod === 'google_pay' ||
@@ -1141,6 +1234,8 @@ export default function App() {
                   rawMethod === 'easypaisa' ||
                   rawMethod === 'jazzcash' ||
                   rawMethod === 'raast' ||
+                  rawMethod === 'cashmaal' ||
+                  rawMethod === 'volzix' ||
                   rawMethod === 'bank_transfer'
                     ? rawMethod === 'google_pay'
                       ? 'card'
@@ -1681,7 +1776,13 @@ export default function App() {
             !isCardTopup &&
             nowMs - getEffectiveTopupCreatedMs(topupDoc) >= UNPAID_TICKET_AUTO_CLEAR_MS;
 
-          if (matchedOrder && matchedOrder.status === 'paid') {
+          if (
+            matchedOrder &&
+            matchedOrder.status === 'paid' &&
+            matchedOrder.currency === 'PKR' &&
+            Math.abs(Number(topupDoc.amountPkr) - Number(matchedOrder.amountPkr)) <= 0.01 &&
+            (!topupDoc.safepayOrderId || topupDoc.safepayOrderId === matchedOrder.orderId)
+          ) {
             try {
               await autoConfirmGatewayWalletTopup({
                 topup: topupDoc,
@@ -1795,6 +1896,77 @@ export default function App() {
       window.clearInterval(timerId);
     };
   }, [authReady, userProfile?.uid, userProfile?.email, isAdmin, draws.length]);
+
+  const handleToggleAutoLaunchDraws = (next: boolean) => {
+    setAutoLaunchDueDraws(next);
+    try {
+      window.localStorage.setItem('qismatdraw_auto_launch_draws', next ? 'true' : 'false');
+    } catch {
+      // Ignore storage restriction
+    }
+    showToast(
+      next
+        ? 'Automatic draw launch & winner announcement at countdown end is ON.'
+        : 'Automatic draw launch at countdown end is OFF.'
+    );
+  };
+
+  // Automatically launch Live Draw Theater & Winner Announcement when a prize countdown finishes
+  useEffect(() => {
+    if (!authReady || !isAdmin || !userProfile?.uid || !autoLaunchDueDraws) return;
+    if (isHostingLiveDraw || liveBroadcast?.active || autoLaunchDrawRequest) return;
+
+    const checkDueDraws = () => {
+      const now = Date.now();
+      const drawByPrizeId = new Set(draws.map((d) => d.prizeId));
+      const confirmedByPrizeId = new Set(
+        publicConfirmedTickets
+          .filter((t) => t.status === 'confirmed' || t.status === 'won')
+          .map((t) => t.prizeId)
+      );
+
+      const duePrize = prizes
+        .filter((p) => {
+          if (!p.drawScheduledAt) return false;
+          const schedMs = Date.parse(p.drawScheduledAt);
+          if (!Number.isFinite(schedMs) || schedMs > now) return false;
+          if (p.status === 'completed' || p.status === 'cancelled') return false;
+          if (p.drawStatus === 'completed' || p.drawStatus === 'live') return false;
+          if (p.isDisabled) return false;
+          if (p.soldTickets <= 0) return false;
+          if (!confirmedByPrizeId.has(p.id)) return false;
+          if (drawByPrizeId.has(p.id)) return false;
+          if (autoLaunchedPrizeIdsRef.current.has(p.id)) return false;
+          return true;
+        })
+        .sort((a, b) => Date.parse(a.drawScheduledAt) - Date.parse(b.drawScheduledAt))[0];
+
+      if (!duePrize) return;
+
+      autoLaunchedPrizeIdsRef.current.add(duePrize.id);
+      setLiveDrawPrizeId(duePrize.id);
+      setAutoLaunchDrawRequest({ prizeId: duePrize.id, nonce: Date.now() });
+      setView('live-draws');
+      showToast(
+        `Countdown finished for "${duePrize.title}" — Automatically launching Live Draw & Winner Announcement!`
+      );
+    };
+
+    checkDueDraws();
+    const timerId = window.setInterval(checkDueDraws, 1000);
+    return () => window.clearInterval(timerId);
+  }, [
+    authReady,
+    isAdmin,
+    userProfile?.uid,
+    autoLaunchDueDraws,
+    isHostingLiveDraw,
+    liveBroadcast?.active,
+    autoLaunchDrawRequest,
+    prizes,
+    draws,
+    publicConfirmedTickets,
+  ]);
 
   // 1. Auth & Token State Listener (reacts immediately when emailVerified changes on token refresh)
   useEffect(() => {
@@ -2174,6 +2346,24 @@ export default function App() {
           // Non-blocking fallback
         });
 
+      void getDocFromServer(doc(db, 'settings', 'appRelease'))
+        .then((snap) => {
+          if (!active) return;
+          if (snap.exists()) {
+            setAppRelease({
+              ...DEFAULT_APP_RELEASE_SETTINGS,
+              ...(snap.data() as Partial<AppReleaseSettings>),
+            });
+          }
+        })
+        .catch(() => {
+          // Non-blocking fallback
+        });
+
+      void fetchAppVersionInfo(force).then((ver) => {
+        if (active && ver) setAppVersionInfo(ver);
+      });
+
       // Direct Firestore REST HTTPS fallback: works inside Capacitor Android APK even if
       // WebChannel streams stall OR the fallback backend server has not been republished yet.
       if (firebasePublicClientConfig.projectId && firebasePublicClientConfig.apiKey) {
@@ -2220,6 +2410,21 @@ export default function App() {
       (err) => reportSnapshotError(err, OperationType.GET, 'settings/paymentConfig', false)
     );
 
+    const unsubAppRelease = onSnapshot(
+      doc(db, 'settings', 'appRelease'),
+      (snap) => {
+        if (snap.exists()) {
+          setAppRelease({
+            ...DEFAULT_APP_RELEASE_SETTINGS,
+            ...(snap.data() as Partial<AppReleaseSettings>),
+          });
+        } else {
+          setAppRelease({ ...DEFAULT_APP_RELEASE_SETTINGS });
+        }
+      },
+      (err) => reportSnapshotError(err, OperationType.GET, 'settings/appRelease', false)
+    );
+
     const unsubMaintenance = onSnapshot(
       doc(db, 'settings', 'maintenance'),
       (snap) => {
@@ -2248,6 +2453,7 @@ export default function App() {
       unsubConfirmedTickets();
       unsubWonTickets();
       unsubSettings();
+      unsubAppRelease();
       unsubMaintenance();
     };
   }, []);
@@ -2264,12 +2470,31 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    void fetchMobileAppConfig(false)
-      .then((cfg) => {
+    void getNativeCapacitorAppVersionAsync().then((ver) => {
+      if (active && ver) setNativeAppVersion(ver);
+    });
+    const onSwReady = () => setSwUpdateAvailable(true);
+    window.addEventListener('qismat:sw-update-available', onSwReady);
+
+    void Promise.allSettled([
+      fetchMobileAppConfig(false),
+      fetchAppVersionInfo(false),
+      fetchIosStoreLookup(),
+    ])
+      .then(([cfgRes, verRes, iosRes]) => {
         if (!active) return;
-        const v = normalizeAppVersion(cfg.androidApkVersion);
-        if (v) setNavServerApkVersion(v);
-        if (cfg.androidApkUrl) setNavServerApkUrl(cfg.androidApkUrl);
+        if (cfgRes.status === 'fulfilled') {
+          const cfg = cfgRes.value;
+          setNavMobileAppConfig(cfg);
+          const v = normalizeAppVersion(cfg.androidApkVersion);
+          if (v) setNavServerApkVersion(v);
+        }
+        if (verRes.status === 'fulfilled' && verRes.value) {
+          setAppVersionInfo(verRes.value);
+        }
+        if (iosRes.status === 'fulfilled' && iosRes.value) {
+          setIosStoreLookup(iosRes.value);
+        }
         setNavServerConfigChecked(true);
       })
       .catch(() => {
@@ -2277,6 +2502,7 @@ export default function App() {
       });
     return () => {
       active = false;
+      window.removeEventListener('qismat:sw-update-available', onSwReady);
     };
   }, []);
 
@@ -3022,6 +3248,16 @@ export default function App() {
       (err) => reportSnapshotError(err, OperationType.LIST, 'notifications', true)
     );
 
+    const unsubAppUpdateStatuses = onSnapshot(
+      collection(db, 'appUpdateStatuses'),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as AppUpdateStatusRecord);
+        list.sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+        setAppUpdateStatuses(list);
+      },
+      (err) => reportSnapshotError(err, OperationType.LIST, 'appUpdateStatuses', true)
+    );
+
     return () => {
       unsubPayments();
       unsubTickets();
@@ -3030,6 +3266,7 @@ export default function App() {
       unsubAllWalletTopups();
       unsubAllWalletTxs();
       unsubAllNotifications();
+      unsubAppUpdateStatuses();
     };
   }, [authReady, userProfile?.uid, isAdmin]);
 
@@ -4415,17 +4652,106 @@ export default function App() {
     handleNavigate('dashboard', 'profile');
   };
 
-  const navAppUpdateState = computeAndroidUpdateState({
-    androidLatestVersion: paymentSettings.androidLatestVersion,
-    androidUpdateUrl: paymentSettings.androidUpdateUrl,
-    androidUpdateNotes: paymentSettings.androidUpdateNotes,
-    forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
-    paymentSettingsOrigin: paymentSettings.publicShareOrigin,
-    publicShareOrigin,
-    serverApkVersion: navServerApkVersion,
-    serverApkUrl: navServerApkUrl,
-    serverConfigChecked: navServerConfigChecked,
-  });
+  const navAppUpdateState = useMemo(
+    () =>
+      computeUniversalUpdateState({
+        installedVersion: nativeAppVersion || undefined,
+        currentBuildId: APP_BUILD_ID,
+        appRelease,
+        legacyPaymentSettings: {
+          androidLatestVersion: paymentSettings.androidLatestVersion,
+          androidUpdateUrl: paymentSettings.androidUpdateUrl,
+          androidUpdateNotes: paymentSettings.androidUpdateNotes,
+          forceAndroidUpdate: paymentSettings.forceAndroidUpdate,
+          publicShareOrigin: paymentSettings.publicShareOrigin || publicShareOrigin,
+        },
+        appVersionInfo,
+        mobileAppConfig: navMobileAppConfig,
+        iosStoreLookup,
+        swUpdateAvailable,
+        serverConfigChecked: navServerConfigChecked,
+      }),
+    [
+      nativeAppVersion,
+      appRelease,
+      paymentSettings.androidLatestVersion,
+      paymentSettings.androidUpdateUrl,
+      paymentSettings.androidUpdateNotes,
+      paymentSettings.forceAndroidUpdate,
+      paymentSettings.publicShareOrigin,
+      publicShareOrigin,
+      appVersionInfo,
+      navMobileAppConfig,
+      iosStoreLookup,
+      swUpdateAvailable,
+      navServerConfigChecked,
+    ]
+  );
+
+  // Post-update version verification, repeat-notification suppression, and Firebase telemetry sync
+  useEffect(() => {
+    if (!navServerConfigChecked) return;
+    const verifyKey = `${navAppUpdateState.platform}|${navAppUpdateState.installedVersion}|${APP_BUILD_ID}`;
+    const verification = evaluateAndVerifyPostUpdate({
+      runningVersion: navAppUpdateState.installedVersion,
+      platform: navAppUpdateState.platform,
+      currentBuildId: APP_BUILD_ID,
+    });
+
+    if (verification.justVerified && lastPostUpdateVerifyKeyRef.current !== verifyKey) {
+      lastPostUpdateVerifyKeyRef.current = verifyKey;
+      const msg = verification.previousVersion
+        ? `Update Successful! Qismat Draw upgraded from v${verification.previousVersion} to v${verification.verifiedVersion}.`
+        : `Update Successful! Qismat Draw v${verification.verifiedVersion} is active and verified.`;
+      setUpdateSuccessBanner({
+        version: verification.verifiedVersion,
+        previousVersion: verification.previousVersion,
+        message: msg,
+      });
+      showToast(msg);
+      if (userProfile?.uid) {
+        void markAppUpdateNotificationsRead(myNotifications, verification.verifiedVersion);
+      }
+    } else if (
+      userProfile?.uid &&
+      !navAppUpdateState.hasUpdate &&
+      myNotifications.some((n) => n.type === 'app_update' && !n.read)
+    ) {
+      void markAppUpdateNotificationsRead(myNotifications, navAppUpdateState.installedVersion);
+    }
+
+    if (userProfile?.uid) {
+      const lifecycleStatus = verification.justVerified
+        ? 'updated'
+        : navAppUpdateState.hasUpdate
+          ? 'update_available'
+          : 'up_to_date';
+      const syncKey = `${userProfile.uid}|${navAppUpdateState.platform}|${lifecycleStatus}|${navAppUpdateState.installedVersion}|${navAppUpdateState.latestVersion}|${navAppUpdateState.publishedReleaseId}`;
+      if (lastSyncedStatusKeyRef.current !== syncKey) {
+        lastSyncedStatusKeyRef.current = syncKey;
+        void upsertUserAppUpdateStatus({
+          userId: userProfile.uid,
+          userEmail: userProfile.email,
+          platform: navAppUpdateState.platform,
+          installedVersion: navAppUpdateState.installedVersion,
+          targetVersion: navAppUpdateState.latestVersion,
+          buildId: APP_BUILD_ID,
+          publishedReleaseId: navAppUpdateState.publishedReleaseId,
+          status: lifecycleStatus,
+        });
+      }
+    }
+  }, [
+    navServerConfigChecked,
+    navAppUpdateState.platform,
+    navAppUpdateState.installedVersion,
+    navAppUpdateState.latestVersion,
+    navAppUpdateState.hasUpdate,
+    navAppUpdateState.publishedReleaseId,
+    userProfile?.uid,
+    userProfile?.email,
+    myNotifications,
+  ]);
 
   const handleQuickResumeFromMaintenance = async () => {
     if (!userProfile || !isAdmin || maintenanceQuickBusy) return;
@@ -4565,6 +4891,32 @@ export default function App() {
       )}
 
       <main className="flex-1">
+        {updateSuccessBanner && (
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start gap-2.5 text-xs sm:text-sm text-emerald-950">
+                <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold">
+                    Update Successful · v{updateSuccessBanner.version}
+                  </div>
+                  <div className="text-xs text-emerald-900 mt-0.5">
+                    {updateSuccessBanner.message}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpdateSuccessBanner(null)}
+                aria-label="Dismiss update confirmation"
+                className="p-1.5 text-emerald-800 hover:bg-emerald-100 rounded-lg cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </section>
+        )}
+
         {snapshotError && (
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5">
             <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -5097,6 +5449,10 @@ export default function App() {
               liveViewerCount={liveViewerCount}
               autoWatchLive={autoWatchLive}
               onConsumeAutoWatch={() => setAutoWatchLive(false)}
+              autoLaunchRequest={autoLaunchDrawRequest}
+              onConsumeAutoLaunch={() => setAutoLaunchDrawRequest(null)}
+              autoLaunchEnabled={autoLaunchDueDraws}
+              onToggleAutoLaunch={isAdmin ? handleToggleAutoLaunchDraws : undefined}
               dismissedLiveStageKey={dismissedLiveStageKey}
               onDismissLiveStage={(sessionId, phase) => {
                 const key = phase === 'standby' ? `${sessionId}:standby` : `${sessionId}:active`;
@@ -5216,6 +5572,12 @@ export default function App() {
               walletTopups={myWalletTopups}
               walletTransactions={myWalletTransactions}
               paymentSettings={paymentSettings}
+              appRelease={appRelease}
+              appVersionInfo={appVersionInfo}
+              iosStoreLookup={iosStoreLookup}
+              swUpdateAvailable={swUpdateAvailable}
+              universalUpdateState={navAppUpdateState}
+              updateSuccessBanner={updateSuccessBanner}
               requestedTab={dashboardTabRequest}
               onRequestedTabConsumed={() => setDashboardTabRequest(null)}
               requestedTopup={walletTopupRequest}
@@ -5242,6 +5604,7 @@ export default function App() {
           {view === 'download' && (
             <AppDownloadView
               publicShareOrigin={publicShareOrigin}
+              appRelease={appRelease}
               onBackHome={() => handleNavigate('home')}
             />
           )}
@@ -5261,6 +5624,10 @@ export default function App() {
               walletTransactions={allWalletTransactions}
               paymentSettings={paymentSettings}
               maintenanceSettings={maintenanceSettings}
+              appRelease={appRelease}
+              appVersionInfo={appVersionInfo}
+              iosStoreLookup={iosStoreLookup}
+              appUpdateStatuses={appUpdateStatuses}
               formatMoney={(amountPkr) =>
                 formatMoneyFromPkr(amountPkr, adminDefaultCurrencyCode, paymentSettings)
               }
@@ -5504,6 +5871,11 @@ export default function App() {
             onClose={() => setAboutModalOpen(false)}
             paymentSettings={paymentSettings}
             publicShareOrigin={publicShareOrigin}
+            appRelease={appRelease}
+            appVersionInfo={appVersionInfo}
+            iosStoreLookup={iosStoreLookup}
+            swUpdateAvailable={swUpdateAvailable}
+            universalUpdateState={navAppUpdateState}
             onOpenRules={() => handleNavigate('rules')}
             onOpenFaq={() => handleNavigate('faq')}
           />
@@ -5513,6 +5885,13 @@ export default function App() {
       <AppUpdatePrompt
         paymentSettings={paymentSettings}
         publicShareOrigin={publicShareOrigin}
+        appRelease={appRelease}
+        appVersionInfo={appVersionInfo}
+        iosStoreLookup={iosStoreLookup}
+        swUpdateAvailable={swUpdateAvailable}
+        universalUpdateState={navAppUpdateState}
+        userUid={userProfile?.uid}
+        userEmail={userProfile?.email}
       />
     </div>
   );

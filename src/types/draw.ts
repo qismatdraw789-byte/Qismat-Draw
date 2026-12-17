@@ -74,7 +74,9 @@ export type PaymentMethod =
   | 'bank_transfer'
   | 'raast'
   | 'wallet'
-  | 'safepay';
+  | 'safepay'
+  | 'cashmaal'
+  | 'volzix';
 export type PaymentStatus =
   | 'pending'
   | 'processing'
@@ -212,6 +214,8 @@ export interface PaymentSettings {
   showRaast?: boolean;
   showWallet?: boolean;
   showSafepay?: boolean;
+  showCashmaal?: boolean;
+  showVolzix?: boolean;
   cardSettlementBank?: string;
   cardSettlementHolder?: string;
   cardSettlementIban?: string;
@@ -319,7 +323,15 @@ export interface WinnerMediaItem {
   createdAt?: Timestamp;
 }
 
-export type WalletTopupMethod = 'card' | 'easypaisa' | 'jazzcash' | 'bank_transfer' | 'raast';
+export type WalletTopupMethod =
+  | 'card'
+  | 'easypaisa'
+  | 'jazzcash'
+  | 'bank_transfer'
+  | 'raast'
+  | 'safepay'
+  | 'cashmaal'
+  | 'volzix';
 export type WalletTopupStatus = 'pending' | 'approved' | 'rejected';
 
 export interface WalletTopup {
@@ -391,7 +403,10 @@ export interface SafepayMethodCapability {
   activationRequirement?: string;
 }
 
+export type PaymentGatewayId = 'safepay' | 'cashmaal' | 'volzix';
+
 export interface SafepayOrderRecord {
+  gateway?: PaymentGatewayId;
   orderId: string;
   tracker: string;
   checkoutUrl: string;
@@ -441,9 +456,6 @@ export interface SafepayConfigStatus {
   publicApiKeyConfigured: boolean;
   secretKeyConfigured: boolean;
   webhookConfigured: boolean;
-  publicApiKeyPreview: string;
-  secretKeyMasked?: string;
-  webhookSecretMasked?: string;
   environment: 'sandbox' | 'production';
   currency: 'PKR';
   customAmountAllowed?: boolean;
@@ -458,3 +470,66 @@ export interface SafepayConfigStatus {
   supportedMethods?: SafepayPaymentMethodId[];
   capabilitiesCheckedAt?: string;
 }
+
+export type AppPlatform = 'android' | 'ios' | 'web';
+
+export type AndroidUpdateChannel = 'play_store_or_apk' | 'play_store' | 'verified_apk';
+
+export type AppUpdateLifecycleStatus =
+  | 'up_to_date'
+  | 'update_available'
+  | 'updating'
+  | 'updated'
+  | 'failed';
+
+export interface AppReleaseSettings {
+  id: 'appRelease';
+  latestVersion: string;
+  androidVersion: string;
+  iosVersion: string;
+  webVersion: string;
+  minSupportedVersion: string;
+  mandatory: boolean;
+  releaseNotes: string;
+  publishedReleaseId: string;
+  androidChannel: AndroidUpdateChannel;
+  androidPlayStoreUrl?: string;
+  androidApkUrl?: string;
+  iosAppStoreUrl?: string;
+  publishedByUid: string;
+  publishedByEmail: string;
+  publishedAt: string;
+  updatedAt?: Timestamp;
+}
+
+export interface AppUpdateStatusRecord {
+  id: string;
+  userId: string;
+  userEmail?: string;
+  platform: AppPlatform;
+  installedVersion: string;
+  targetVersion: string;
+  buildId: string;
+  publishedReleaseId: string;
+  status: AppUpdateLifecycleStatus;
+  errorMessage: string;
+  verifiedAt: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface GatewayPublicStatus {
+  id: PaymentGatewayId;
+  name: string;
+  subtitle: string;
+  enabled: boolean;
+  checkoutEnabled: boolean;
+  configured: boolean;
+  checkoutReady: boolean;
+  environment: 'sandbox' | 'production';
+  currency: 'PKR';
+  apiKeyConfigured: boolean;
+  secretKeyConfigured: boolean;
+  webhookConfigured: boolean;
+}
+
