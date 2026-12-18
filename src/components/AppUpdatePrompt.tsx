@@ -511,7 +511,7 @@ export function AppUpdatePrompt({
   if (isModalDismissed) {
     return (
       <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-50">
-        <div className="bg-[#0B227A] text-white rounded-2xl px-3.5 py-2.5 shadow-xl border border-white/15 flex items-center justify-between gap-3">
+        <div className="bg-[var(--qd-brand-deep-end)] text-white rounded-2xl px-3.5 py-2.5 shadow-xl border border-white/15 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4 text-amber-300" />
@@ -520,7 +520,7 @@ export function AppUpdatePrompt({
               <div className="text-xs font-extrabold leading-tight truncate">
                 A New Version Is Available · v{updateInfo.latestVersion}
               </div>
-              <div className="text-[11px] text-indigo-100 leading-tight truncate">
+              <div className="text-[11px] text-white/80 leading-tight truncate">
                 Current: v{updateInfo.installedVersion}
               </div>
             </div>
@@ -553,7 +553,7 @@ export function AppUpdatePrompt({
       className="fixed inset-0 z-[70] bg-zinc-950/65 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div className="bg-white rounded-3xl max-w-sm w-full overflow-hidden shadow-2xl border border-zinc-200">
-        <div className="bg-gradient-to-br from-[#04145E] via-[#0B227A] to-[#312ECB] px-5 pt-5 pb-6 text-white relative">
+        <div className="bg-gradient-to-br from-[var(--qd-brand-deep)] via-[var(--qd-brand-deep-end)] to-[var(--qd-buy-btn)] px-5 pt-5 pb-6 text-white relative">
           {updateInfo.canDismissLater && !updating && (
             <button
               type="button"
@@ -609,10 +609,10 @@ export function AppUpdatePrompt({
           </div>
 
           {updating && downloadProgress && (
-            <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 space-y-2">
-              <div className="flex items-center justify-between text-xs font-bold text-[#0B227A]">
+            <div className="rounded-xl bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-[var(--qd-accent)]">
                 <span className="inline-flex items-center gap-1.5">
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#312ECB]" />
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--qd-accent)]" />
                   {updatePhase === 'installing'
                     ? 'Verifying signature & opening installer...'
                     : `Downloading v${updateInfo.latestVersion}...`}
@@ -621,14 +621,14 @@ export function AppUpdatePrompt({
                   {percentValue !== null ? `${percentValue}%` : 'Working...'}
                 </span>
               </div>
-              <div className="w-full h-2.5 rounded-full bg-indigo-100 overflow-hidden">
+              <div className="w-full h-2.5 rounded-full bg-[var(--qd-accent-soft-hover)] overflow-hidden">
                 <div
-                  className="h-full bg-[#312ECB] transition-all duration-150"
+                  className="h-full bg-[var(--qd-buy-btn)] transition-all duration-150"
                   style={{ width: `${Math.max(5, percentValue ?? 20)}%` }}
                 />
               </div>
               {downloadProgress.receivedBytes > 0 && (
-                <div className="text-[11px] font-mono-tabular text-indigo-800/80 text-right">
+                <div className="text-[11px] font-mono-tabular text-[var(--qd-accent)] text-right">
                   {formatMegabytes(downloadProgress.receivedBytes)}
                   {downloadProgress.totalBytes > 0
                     ? ` / ${formatMegabytes(downloadProgress.totalBytes)}`
@@ -670,7 +670,7 @@ export function AppUpdatePrompt({
                 <button
                   type="button"
                   onClick={() => triggerPendingNativeApkInstall()}
-                  className="w-full py-2 px-3 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-2 px-3 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Allow &amp; Complete Install</span>
@@ -685,7 +685,7 @@ export function AppUpdatePrompt({
                   <a
                     href={readyBlobUrl || readyDirectUrl}
                     download={readyFilename}
-                    className="w-full py-2 px-3 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                    className="w-full py-2 px-3 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Install {readyFilename}</span>
@@ -720,7 +720,7 @@ export function AppUpdatePrompt({
               type="button"
               disabled={updating}
               onClick={() => void handleTriggerUpdate()}
-              className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 shadow-md shadow-[#312ECB]/20"
+              className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 shadow-md"
             >
               {updating ? (
                 <>
@@ -768,7 +768,7 @@ export function AppUpdatePrompt({
                     type="button"
                     disabled={enablingPush}
                     onClick={() => void handleEnableUpdateNotifications()}
-                    className="w-full py-2 px-3 rounded-xl text-[11px] font-semibold text-[#312ECB] hover:bg-indigo-50 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    className="w-full py-2 px-3 rounded-xl text-[11px] font-semibold text-[var(--qd-accent)] hover:bg-[var(--qd-accent-soft)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <Bell className="w-3.5 h-3.5" />
                     {enablingPush ? 'Enabling...' : 'Turn on push alerts for new releases'}
@@ -794,7 +794,7 @@ export function AppUpdatePrompt({
                     onClick={() => {
                       openNativeAppNotificationSettings();
                     }}
-                    className="w-full py-1.5 px-3 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                    className="w-full py-1.5 px-3 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
                   >
                     Open Notification Settings
                   </button>

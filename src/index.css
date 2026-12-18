@@ -8,6 +8,23 @@
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-sans: var(--font-body);
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --qd-buy-btn: #312ECB;
+    --qd-buy-btn-hover: #2522B4;
+    --qd-buy-btn-text: #FFFFFF;
+    --qd-accent: #312ECB;
+    --qd-accent-soft: rgba(49, 46, 203, 0.09);
+    --qd-accent-soft-hover: rgba(49, 46, 203, 0.16);
+    --qd-accent-border: rgba(49, 46, 203, 0.28);
+    --qd-accent-shadow: rgba(49, 46, 203, 0.22);
+    --qd-brand-deep: #04145E;
+    --qd-brand-deep-end: #0B227A;
+    --qd-status-bar: #0B227A;
+    --qd-surface-bg: #FAFAF9;
+    --qd-price-color: #FF4D4D;
+    --qd-price-on-light: #FF4D4D;
+    --qd-price-font: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --qd-price-weight: 900;
+    --qd-price-style: normal;
   }
 
   html[data-app-font="outfit"] {

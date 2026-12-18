@@ -460,7 +460,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                     <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
                       <Loader2
                         className={`w-7 h-7 animate-spin ${
-                          isIosVisitor ? 'text-[#0B1B7D]' : 'text-emerald-600'
+                          isIosVisitor ? 'text-[var(--qd-accent)]' : 'text-emerald-600'
                         }`}
                       />
                     </div>
@@ -469,7 +469,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                 <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
                   {isIosVisitor ? t('download.iosApp') : t('download.androidApp')}
                 </span>
-                <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors text-center">
+                <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[var(--qd-brand-deep-end)] group-hover:text-[var(--qd-buy-btn)] transition-colors text-center">
                   {t('download.openApplication')}
                 </span>
               </button>
@@ -494,13 +494,13 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                     <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
                       <Loader2
                         className={`w-7 h-7 animate-spin ${
-                          isIosVisitor ? 'text-[#0B1B7D]' : 'text-emerald-600'
+                          isIosVisitor ? 'text-[var(--qd-accent)]' : 'text-emerald-600'
                         }`}
                       />
                       {!isIosVisitor &&
                         androidProgress?.percent !== null &&
                         androidProgress?.percent !== undefined && (
-                          <span className="text-xs font-extrabold text-[#0B1B7D] font-mono-tabular">
+                          <span className="text-xs font-extrabold text-[var(--qd-accent)] font-mono-tabular">
                             {androidProgress.percent}%
                           </span>
                         )}
@@ -510,7 +510,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                 <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
                   {isIosVisitor ? t('download.ios') : t('download.android')}
                 </span>
-                <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors text-center">
+                <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[var(--qd-brand-deep-end)] group-hover:text-[var(--qd-buy-btn)] transition-colors text-center">
                   {t('download.downloadAgain')}
                 </span>
               </button>
@@ -536,7 +536,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                       <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
                         <Loader2 className="w-7 h-7 text-emerald-600 animate-spin" />
                         {androidProgress?.percent !== null && androidProgress?.percent !== undefined && (
-                          <span className="text-xs font-extrabold text-[#0B1B7D] font-mono-tabular">
+                          <span className="text-xs font-extrabold text-[var(--qd-accent)] font-mono-tabular">
                             {androidProgress.percent}%
                           </span>
                         )}
@@ -546,7 +546,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                   <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
                     {t('download.for')}
                   </span>
-                  <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors">
+                  <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[var(--qd-brand-deep-end)] group-hover:text-[var(--qd-buy-btn)] transition-colors">
                     {t('download.android')}
                   </span>
                 </button>
@@ -569,14 +569,14 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                     />
                     {downloadingPlatform === 'ios' && (
                       <div className="absolute inset-0 bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5">
-                        <Loader2 className="w-7 h-7 text-[#0B1B7D] animate-spin" />
+                        <Loader2 className="w-7 h-7 text-[var(--qd-accent)] animate-spin" />
                       </div>
                     )}
                   </div>
                   <span className="mt-3.5 text-[11px] sm:text-xs font-semibold tracking-[0.08em] uppercase text-[#64748B]">
                     {t('download.for')}
                   </span>
-                  <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[#0B1B7D] group-hover:text-[#1D2FC4] transition-colors">
+                  <span className="mt-0.5 text-xl sm:text-[26px] leading-tight font-extrabold tracking-tight text-[var(--qd-brand-deep-end)] group-hover:text-[var(--qd-buy-btn)] transition-colors">
                     {t('download.ios')}
                   </span>
                 </button>
@@ -611,7 +611,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                   {statusKind === 'success' ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : downloadingPlatform ? (
-                    <Loader2 className="w-4 h-4 text-[#0B1B7D] animate-spin shrink-0" />
+                    <Loader2 className="w-4 h-4 text-[var(--qd-accent)] animate-spin shrink-0" />
                   ) : (
                     <Download className="w-4 h-4 text-amber-700 shrink-0" />
                   )}
@@ -622,7 +622,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                   <a
                     href={readyBlobUrl || readyDirectUrl}
                     download={readyFilename}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0B1B7D] hover:bg-[#1629A8] text-white text-xs font-bold whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t('download.saveNow')}
@@ -671,9 +671,9 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
             )}
 
             {iosGuideVisible && (
-              <div className="rounded-2xl bg-white border border-indigo-200 shadow-xs p-3.5 sm:p-4 text-left space-y-2.5">
+              <div className="rounded-2xl bg-white border border-[var(--qd-accent-border)] shadow-xs p-3.5 sm:p-4 text-left space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="text-xs sm:text-sm font-extrabold text-[#0B1B7D] leading-snug">
+                  <div className="text-xs sm:text-sm font-extrabold text-[var(--qd-accent)] leading-snug">
                     {iosReturnedFromPrompt ? '1 Step Left in iPhone Settings' : t('download.iosStepTitle')}
                   </div>
                   <button
@@ -688,18 +688,18 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
 
                 <div className="space-y-1.5 text-xs text-zinc-700 leading-relaxed">
                   <div className="flex items-start gap-2">
-                    <span className="w-4 h-4 rounded-full bg-[#0B1B7D] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-4 h-4 rounded-full bg-[var(--qd-accent)] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                       1
                     </span>
                     <span>{t('download.iosStep1')}</span>
                   </div>
                   <div className="flex items-start gap-2">
-                    <span className="w-4 h-4 rounded-full bg-[#0B1B7D] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-4 h-4 rounded-full bg-[var(--qd-accent)] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                       2
                     </span>
                     <span>{t('download.iosStep2')}</span>
                   </div>
-                  <div className="flex items-start gap-2 pt-1 border-t border-zinc-100 text-[#0B1B7D] font-semibold">
+                  <div className="flex items-start gap-2 pt-1 border-t border-zinc-100 text-[var(--qd-accent)] font-semibold">
                     <Share className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>{t('download.iosOrShare')}</span>
                   </div>
@@ -714,7 +714,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                     type="button"
                     onClick={() => void handleIosDirectDownload()}
                     disabled={downloadingPlatform !== null}
-                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 text-[#0B1B7D] text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
                   >
                     <Download className="w-3 h-3" />
                     <span>{t('download.iosRetryProfile')}</span>
@@ -752,7 +752,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                     </span>
                     <span>{t('download.androidStep2')}</span>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 text-[#0B1B7D] font-semibold">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 text-[var(--qd-accent)] font-semibold">
                     <span className="inline-flex items-start gap-1.5">
                       <MoreVertical className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       <span>{t('download.androidOrPwa')}</span>
@@ -769,7 +769,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                             setInstallingPwa(false);
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-[#0B1B7D] text-[11px] font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] text-[11px] font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
                       >
                         <Download className="w-3 h-3" />
                         <span>{t('download.androidInstantInstall')}</span>

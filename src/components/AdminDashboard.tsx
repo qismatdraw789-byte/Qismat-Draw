@@ -3066,7 +3066,7 @@ export function AdminDashboard({
                             href={p.safepayCheckoutUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[#312ECB] font-semibold hover:underline"
+                            className="inline-flex items-center gap-1 text-[var(--qd-accent)] font-semibold hover:underline"
                           >
                             <ExternalLink className="w-3 h-3" />
                             Checkout Link
@@ -3385,7 +3385,7 @@ export function AdminDashboard({
                       const canDeleteThisTicket = isTicketWinnerAnnounced(t);
                       return (
                         <tr key={t.id} className="hover:bg-zinc-50/70">
-                          <td className="py-3 px-4 font-mono-tabular font-bold text-[#312ECB] whitespace-nowrap">
+                          <td className="py-3 px-4 font-mono-tabular font-bold text-[var(--qd-accent)] whitespace-nowrap">
                             {t.ticketNumber}
                           </td>
                           <td className="py-3 px-4 font-medium text-zinc-900 max-w-[220px] truncate">
@@ -3499,7 +3499,7 @@ export function AdminDashboard({
             <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-xl overflow-hidden">
               <div className="p-6 border-b border-zinc-200">
                 <h2 className="text-base font-bold text-zinc-900 flex items-center gap-2">
-                  <Wallet className="w-4 h-4 text-[#312ECB]" />
+                  <Wallet className="w-4 h-4 text-[var(--qd-accent)]" />
                   Wallet Top-Up Requests ({walletTopups.length})
                 </h2>
                 <p className="text-xs text-zinc-500 mt-0.5">
@@ -3712,7 +3712,7 @@ export function AdminDashboard({
               <button
                 type="submit"
                 disabled={busyId === 'wallet_adjust' || customers.length === 0}
-                className="w-full py-2.5 px-4 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-lg cursor-pointer"
+                className="w-full py-2.5 px-4 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-lg cursor-pointer"
               >
                 {busyId === 'wallet_adjust'
                   ? 'Applying Adjustment...'
@@ -3784,7 +3784,7 @@ export function AdminDashboard({
           <div className="bg-white border border-zinc-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-4">
               <div className="flex items-start gap-2.5">
-                <Globe className="w-5 h-5 text-[#312ECB] shrink-0 mt-0.5" />
+                <Globe className="w-5 h-5 text-[var(--qd-accent)] shrink-0 mt-0.5" />
                 <div>
                   <h2 className="text-sm font-bold text-zinc-900">
                     Prize Currency &amp; All Countries Currency Settings
@@ -3815,7 +3815,7 @@ export function AdminDashboard({
                   onClick={handleToggleShowAllCurrencies}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                     gwForm.showAllCountryCurrencies !== false
-                      ? 'bg-indigo-50 border-indigo-200 text-[#312ECB] hover:bg-indigo-100'
+                      ? 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-[var(--qd-accent)] hover:bg-[var(--qd-accent-soft-hover)]'
                       : 'bg-zinc-100 border-zinc-300 text-zinc-700 hover:bg-zinc-200'
                   }`}
                 >
@@ -3833,7 +3833,7 @@ export function AdminDashboard({
                   value={gwForm.prizeCurrencyCode || 'PKR'}
                   onChange={(e) => handleSaveCurrencySelection(e.target.value)}
                   disabled={busyId === 'save_currency_code'}
-                  className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                  className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-buy-btn)]"
                 >
                   {WORLD_CURRENCIES.map((cur) => (
                     <option key={cur.code} value={cur.code}>
@@ -3877,7 +3877,7 @@ export function AdminDashboard({
                       gwForm.prizeCurrencyCustomRate ?? 0
                     )
                   }
-                  className="w-full px-3.5 py-2 bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  className="w-full px-3.5 py-2 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   Apply Rate
                 </button>
@@ -3928,8 +3928,8 @@ export function AdminDashboard({
                 </div>
               </div>
               {relaunchSourcePrize && (
-                <div className="p-3.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 flex items-start gap-2.5">
-                  <RotateCcw className="w-4 h-4 text-[#312ECB] shrink-0 mt-0.5" />
+                <div className="p-3.5 rounded-lg bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] text-xs text-zinc-900 flex items-start gap-2.5">
+                  <RotateCcw className="w-4 h-4 text-[var(--qd-accent)] shrink-0 mt-0.5" />
                   <div>
                     <span className="font-bold">
                       Relaunching from completed draw {relaunchSourcePrize.code}:
@@ -4209,7 +4209,7 @@ export function AdminDashboard({
                         onClick={() => handlePhotoFrameOptionChange('fit', 'center')}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
                           photoFitMode === 'fit'
-                            ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                            ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] border-[var(--qd-buy-btn)]'
                             : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-100'
                         }`}
                       >
@@ -4220,7 +4220,7 @@ export function AdminDashboard({
                         onClick={() => handlePhotoFrameOptionChange('cover', photoFocalPosition)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
                           photoFitMode === 'cover'
-                            ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                            ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] border-[var(--qd-buy-btn)]'
                             : 'bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-100'
                         }`}
                       >
@@ -4293,7 +4293,7 @@ export function AdminDashboard({
                             photoOffsetY
                           )
                         }
-                        className="w-full accent-[#312ECB] cursor-pointer"
+                        className="w-full accent-[var(--qd-buy-btn)] cursor-pointer"
                       />
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -4320,7 +4320,7 @@ export function AdminDashboard({
                                 photoOffsetY
                               )
                             }
-                            className="w-full accent-[#312ECB] cursor-pointer"
+                            className="w-full accent-[var(--qd-buy-btn)] cursor-pointer"
                           />
                         </div>
 
@@ -4347,7 +4347,7 @@ export function AdminDashboard({
                                 Number(e.target.value)
                               )
                             }
-                            className="w-full accent-[#312ECB] cursor-pointer"
+                            className="w-full accent-[var(--qd-buy-btn)] cursor-pointer"
                           />
                         </div>
                       </div>
@@ -4505,7 +4505,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => setTab('payments')}
-                            className="inline-block px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] border border-indigo-200 text-[10px] font-bold cursor-pointer"
+                            className="inline-block px-2 py-0.5 rounded bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] border border-[var(--qd-accent-border)] text-[10px] font-bold cursor-pointer"
                           >
                             Review {prizePendingPayments.length} Pending
                           </button>
@@ -4562,7 +4562,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => openRelaunchPrize(p)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] rounded-md cursor-pointer whitespace-nowrap"
                             title="Edit details and relaunch as a brand-new enabled prize"
                           >
                             <RotateCcw className="w-3 h-3" />
@@ -4775,7 +4775,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => openRelaunchPrize(sourcePrize)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] rounded-md cursor-pointer whitespace-nowrap"
                             title="Edit details and relaunch as a brand-new active prize"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
@@ -4958,7 +4958,7 @@ export function AdminDashboard({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-[#312ECB]" />
+                  <CreditCard className="w-4 h-4 text-[var(--qd-accent)]" />
                   Online Payment Gateways (SafePay · CashMaal · Volzix)
                 </div>
                 <p className="text-xs text-zinc-500 mt-0.5">
@@ -5035,7 +5035,7 @@ export function AdminDashboard({
                         <span
                           className={`px-2 py-0.5 rounded border ${
                             secretsReady
-                              ? 'bg-indigo-50 border-indigo-200 text-[#312ECB]'
+                              ? 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-[var(--qd-accent)]'
                               : 'bg-amber-50 border-amber-200 text-amber-800'
                           }`}
                         >
@@ -5082,7 +5082,7 @@ export function AdminDashboard({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-4 h-4 text-[#312ECB]" />
+                  <SlidersHorizontal className="w-4 h-4 text-[var(--qd-accent)]" />
                   Checkout &amp; Wallet Recharge Payment Options
                 </div>
                 <p className="text-xs text-zinc-500 mt-0.5">
@@ -5283,11 +5283,11 @@ export function AdminDashboard({
           </div>
 
           {/* Prize Currency & All Countries Currency Controls */}
-          <div className="p-4 sm:p-5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 space-y-4">
+          <div className="p-4 sm:p-5 rounded-xl border border-[var(--qd-accent-border)] bg-[var(--qd-accent-soft)] space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                  <Globe className="w-4 h-4 text-[#312ECB]" />
+                  <Globe className="w-4 h-4 text-[var(--qd-accent)]" />
                   Prize Currency &amp; All Countries Currency Option
                 </div>
                 <div className="text-xs text-zinc-600 mt-0.5">
@@ -5313,7 +5313,7 @@ export function AdminDashboard({
                   onClick={handleToggleShowAllCurrencies}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
                     gwForm.showAllCountryCurrencies !== false
-                      ? 'bg-indigo-100 border-indigo-300 text-[#312ECB]'
+                      ? 'bg-[var(--qd-accent-soft-hover)] border-[var(--qd-accent-border)] text-[var(--qd-accent)]'
                       : 'bg-white border-zinc-300 text-zinc-700'
                   }`}
                 >
@@ -5429,7 +5429,7 @@ export function AdminDashboard({
               compareSemver(releaseForm.androidVersion, hostedApkMeta.version) > 0 &&
               isSelfHostedDefaultUpdateUrl(releaseForm.androidApkUrl) &&
               releaseForm.androidChannel !== 'play_store' && (
-                <div className="space-y-2 rounded-lg bg-indigo-50/75 border border-indigo-200/80 p-3 text-xs text-indigo-950">
+                <div className="space-y-2 rounded-lg bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] p-3 text-xs text-zinc-900">
                   <p className="text-[11px] font-medium">
                     Hosted APK binary on server is{' '}
                     <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong> while Android target is{' '}
@@ -5443,7 +5443,7 @@ export function AdminDashboard({
                         androidVersion: hostedApkMeta.version,
                       }))
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
                   >
                     Sync Android Target to Hosted APK (v{hostedApkMeta.version})
                   </button>
@@ -5498,7 +5498,7 @@ export function AdminDashboard({
                     webVersion: clean,
                   }));
                 }}
-                className="px-3.5 py-2 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] text-xs font-bold cursor-pointer"
+                className="px-3.5 py-2 rounded-lg border border-[var(--qd-accent-border)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] text-xs font-bold cursor-pointer"
               >
                 Apply v{releaseForm.latestVersion || '1.0.8'} to Android, iOS &amp; Web
               </button>
@@ -5668,7 +5668,7 @@ export function AdminDashboard({
                   onChange={(e) =>
                     setReleaseForm((prev) => ({ ...prev, mandatory: e.target.checked }))
                   }
-                  className="rounded border-zinc-300 text-[#312ECB]"
+                  className="rounded border-zinc-300 text-[var(--qd-accent)]"
                 />
                 <span>
                   <strong>Mandatory security update</strong> (hides &ldquo;Later&rdquo; button until users upgrade)
@@ -5679,7 +5679,7 @@ export function AdminDashboard({
                   type="checkbox"
                   checked={notifyUsersOnUpdateSave}
                   onChange={(e) => setNotifyUsersOnUpdateSave(e.target.checked)}
-                  className="rounded border-zinc-300 text-[#312ECB]"
+                  className="rounded border-zinc-300 text-[var(--qd-accent)]"
                 />
                 <span>
                   <strong>Notify all users automatically on publish</strong> (sends duplicate-safe in-app + push alerts)
@@ -5703,7 +5703,7 @@ export function AdminDashboard({
                         ).length
                       }
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-[#312ECB]">
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)]">
                       Pending:{' '}
                       {
                         appUpdateStatuses.filter(
@@ -5758,7 +5758,7 @@ export function AdminDashboard({
               type="button"
               disabled={busyId === 'gateways' || busyId === 'publish_release' || busyId === 'publish_and_notify'}
               onClick={() => void handlePublishAppRelease(notifyUsersOnUpdateSave)}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-semibold rounded-lg cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
               {busyId === 'publish_and_notify' || busyId === 'publish_release'
@@ -5779,7 +5779,7 @@ export function AdminDashboard({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-bold text-zinc-900 inline-flex items-center gap-2">
-                  <Link2 className="w-4 h-4 text-[#312ECB]" />
+                  <Link2 className="w-4 h-4 text-[var(--qd-accent)]" />
                   <span>Ghar Ka Dastarkhwan — Auto-Invoice Webhook Integration</span>
                 </div>
                 <p className="text-xs text-zinc-600 mt-0.5">
@@ -5955,7 +5955,7 @@ export function AdminDashboard({
                                         setGkRetryingPaymentId(null);
                                       }
                                     }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-[#312ECB] text-[#312ECB] hover:bg-indigo-50 disabled:opacity-60 cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-[var(--qd-accent-border)] text-[var(--qd-accent)] hover:bg-[var(--qd-accent-soft)] disabled:opacity-60 cursor-pointer"
                                   >
                                     <RotateCcw className="w-3 h-3" />
                                     {isRetrying ? 'Retrying...' : 'Retry'}
@@ -5999,7 +5999,7 @@ export function AdminDashboard({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
               <div>
                 <h2 className="text-base font-bold text-zinc-900 inline-flex items-center gap-2">
-                  <Palette className="w-4 h-4 text-[#312ECB]" />
+                  <Palette className="w-4 h-4 text-[var(--qd-accent)]" />
                   <span>Ticket Price Color, Button Color &amp; Font Styles</span>
                 </h2>
                 <p className="text-xs text-zinc-500 mt-0.5">
@@ -6207,7 +6207,7 @@ export function AdminDashboard({
             <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
               <div>
                 <h3 className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
-                  <Type className="w-4 h-4 text-[#312ECB]" />
+                  <Type className="w-4 h-4 text-[var(--qd-accent)]" />
                   <span>Ticket Price Font Style</span>
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
@@ -6239,7 +6239,7 @@ export function AdminDashboard({
                         onClick={() => setGwForm({ ...gwForm, ticketPriceFontFamily: opt.value })}
                         className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                           active
-                            ? 'border-[#312ECB] bg-indigo-50/70 ring-1 ring-[#312ECB]'
+                            ? 'border-[var(--qd-buy-btn)] bg-[var(--qd-accent-soft)] ring-1 ring-[var(--qd-buy-btn)]'
                             : 'border-zinc-200 bg-white hover:bg-zinc-50'
                         }`}
                       >
@@ -6309,7 +6309,7 @@ export function AdminDashboard({
                     }
                     className={`w-full px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
                       previewAppearance.ticketPriceItalic
-                        ? 'bg-[#312ECB] border-[#312ECB] text-white italic'
+                        ? 'bg-[var(--qd-buy-btn)] border-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] italic'
                         : 'bg-white border-zinc-300 text-zinc-800 hover:bg-zinc-50'
                     }`}
                   >
@@ -6345,7 +6345,7 @@ export function AdminDashboard({
                       onClick={() => setGwForm({ ...gwForm, appFontStyle: opt.value })}
                       className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
                         active
-                          ? 'border-[#312ECB] bg-indigo-50/70 ring-1 ring-[#312ECB]'
+                          ? 'border-[var(--qd-buy-btn)] bg-[var(--qd-accent-soft)] ring-1 ring-[var(--qd-buy-btn)]'
                           : 'border-zinc-200 bg-white hover:bg-zinc-50'
                       }`}
                     >
@@ -6676,7 +6676,7 @@ export function AdminDashboard({
                                 }
                                 setTab('security');
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 border border-indigo-200 text-[#312ECB] hover:bg-indigo-50 text-[11px] font-semibold rounded cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 border border-[var(--qd-accent-border)] text-[var(--qd-accent)] hover:bg-[var(--qd-accent-soft)] text-[11px] font-semibold rounded cursor-pointer"
                             >
                               <KeyRound className="w-3 h-3" />
                               Reset Password
@@ -6962,7 +6962,7 @@ export function AdminDashboard({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
                 <div>
                   <div className="inline-flex items-center gap-2 text-base font-bold text-zinc-900">
-                    <ShieldCheck className="w-5 h-5 text-[#312ECB]" />
+                    <ShieldCheck className="w-5 h-5 text-[var(--qd-accent)]" />
                     Safepay Pakistan — Sandbox Gateway &amp; Webhook Monitor
                   </div>
                   <p className="text-xs text-zinc-500 mt-0.5">
@@ -6973,7 +6973,7 @@ export function AdminDashboard({
                   <button
                     type="button"
                     onClick={() => setTab('gateways')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-[var(--qd-accent-border)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] rounded-lg cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
                     Payment Options
@@ -7085,7 +7085,7 @@ export function AdminDashboard({
                 </div>
               )}
 
-              <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="p-4 rounded-xl bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-zinc-900">
                     Safepay Webhook Endpoint URL (Add in Safepay Sandbox Dashboard)
@@ -7145,7 +7145,7 @@ export function AdminDashboard({
                       onChange={(e) =>
                         setSafepayTestMethod(e.target.value as SafepayPaymentMethodId)
                       }
-                      className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                      className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-buy-btn)]"
                     >
                       {(
                         ['card', 'google_pay', 'jazzcash', 'easypaisa', 'raast'] as SafepayPaymentMethodId[]
@@ -7173,13 +7173,13 @@ export function AdminDashboard({
                       placeholder="Any PKR amount"
                       value={safepayTestAmount}
                       onChange={(e) => setSafepayTestAmount(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                      className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-buy-btn)]"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={busyId === 'safepay_test_link' || (safepayConfig ? !safepayConfig.configured : false)}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-lg cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-lg cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     {busyId === 'safepay_test_link'
@@ -7220,7 +7220,7 @@ export function AdminDashboard({
                             href={latestGeneratedSafepayOrder.checkoutUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#312ECB] text-white font-semibold rounded-md hover:bg-[#2522B4]"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] font-semibold rounded-md hover:bg-[var(--qd-buy-btn-hover)]"
                           >
                             <ExternalLink className="w-3 h-3" />
                             Open Checkout
@@ -7384,7 +7384,7 @@ export function AdminDashboard({
                             setConfirmSafepayClearScope(null);
                           }
                         }}
-                        className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg text-zinc-900 focus:outline-none focus:border-[#312ECB] cursor-pointer"
+                        className="px-3 py-1.5 text-xs font-semibold bg-white border border-zinc-300 rounded-lg text-zinc-900 focus:outline-none focus:border-[var(--qd-buy-btn)] cursor-pointer"
                       >
                         <option value="current">Current (Today / 24h)</option>
                         <option value="last_week">Last Week (Last 7 Days)</option>
@@ -7425,7 +7425,7 @@ export function AdminDashboard({
                         onClick={() => setSafepayStatusFilter(f.id)}
                         className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                           safepayStatusFilter === f.id
-                            ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                            ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] border-[var(--qd-buy-btn)]'
                             : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
                         }`}
                       >
@@ -7513,7 +7513,7 @@ export function AdminDashboard({
                           setSafepayStatusFilter('all');
                           setSafepayMethodFilter('all');
                         }}
-                        className="text-xs font-bold text-[#312ECB] hover:underline cursor-pointer"
+                        className="text-xs font-bold text-[var(--qd-accent)] hover:underline cursor-pointer"
                       >
                         Show all {safepayTxs.length} Safepay record(s)
                       </button>
@@ -7536,7 +7536,7 @@ export function AdminDashboard({
                                   tx.status === 'paid'
                                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                                     : tx.status === 'processing'
-                                      ? 'bg-indigo-50 border-indigo-200 text-[#312ECB]'
+                                      ? 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-[var(--qd-accent)]'
                                       : tx.status === 'failed'
                                         ? 'bg-red-50 border-red-200 text-red-700'
                                         : tx.status === 'cancelled'
@@ -7559,7 +7559,7 @@ export function AdminDashboard({
                                     ? 'bg-sky-50 border-sky-200 text-sky-800'
                                     : tx.gateway === 'volzix'
                                       ? 'bg-violet-50 border-violet-200 text-violet-800'
-                                      : 'bg-indigo-50 border-indigo-200 text-[#312ECB]'
+                                      : 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-[var(--qd-accent)]'
                                 }`}
                               >
                                 {tx.gateway === 'cashmaal'
@@ -7586,7 +7586,7 @@ export function AdminDashboard({
                                 Gateway State: {tx.safepayState}
                               </span>
                               {tx.isTestPayment && (
-                                <span className="px-2 py-0.5 rounded bg-indigo-50 text-[#312ECB] font-semibold text-[10px]">
+                                <span className="px-2 py-0.5 rounded bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] font-semibold text-[10px]">
                                   Sandbox Test
                                 </span>
                               )}
@@ -7594,7 +7594,7 @@ export function AdminDashboard({
 
                             <div className="text-sm font-semibold text-zinc-900">
                               {tx.prizeTitle || 'Safepay Sandbox Order'} —{' '}
-                              <span className="font-mono-tabular text-[#312ECB]">
+                              <span className="font-mono-tabular text-[var(--qd-accent)]">
                                 {formatPkr(tx.amountPkr)}
                               </span>
                             </div>

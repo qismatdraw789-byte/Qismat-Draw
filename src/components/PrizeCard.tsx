@@ -13,12 +13,14 @@ import {
 } from '../lib/formatters';
 import type { DrawResult, PaymentSettings, Prize } from '../types/draw';
 import { CountdownTimer } from './CountdownTimer';
+import { getSyncedNowMs } from '../lib/liveBroadcastClient';
 import { PrizePhotoFrame } from './PrizePhotoFrame';
 
 interface PrizeCardProps {
   prize: Prize;
   winnerDraw?: DrawResult;
   paymentSettings?: Partial<PaymentSettings>;
+  hasPurchasedTicket?: boolean;
   formatMoney?: (amountPkr: number) => string;
   onBuyTicket: (prize: Prize, quantity: number) => void;
   onAddToCart: (prize: Prize, quantity: number) => void;
@@ -30,6 +32,7 @@ export function PrizeCard({
   prize,
   winnerDraw,
   paymentSettings,
+  hasPurchasedTicket = false,
   formatMoney = formatPkr,
   onBuyTicket,
   onAddToCart,
@@ -88,7 +91,7 @@ export function PrizeCard({
   const [countdownCompleted, setCountdownCompleted] = useState<boolean>(() => {
     if (!prize.drawScheduledAt) return false;
     const ms = Date.parse(prize.drawScheduledAt);
-    return Number.isFinite(ms) && ms <= Date.now();
+    return Number.isFinite(ms) && ms <= getSyncedNowMs();
   });
 
   useEffect(() => {
@@ -97,10 +100,16 @@ export function PrizeCard({
       return;
     }
     const ms = Date.parse(prize.drawScheduledAt);
-    setCountdownCompleted(Number.isFinite(ms) && ms <= Date.now());
+    setCountdownCompleted(Number.isFinite(ms) && ms <= getSyncedNowMs());
   }, [prize.id, prize.drawScheduledAt]);
 
-  const isLaunchingAnnouncement = !isCompleted && isActuallySoldOut && countdownCompleted;
+  const showScheduledCountdownStrip =
+    !isCompleted &&
+    (isActuallySoldOut || (hasPurchasedTicket && Boolean(prize.drawScheduledAt)));
+  const isLaunchingAnnouncement =
+    !isCompleted &&
+    (isActuallySoldOut || hasPurchasedTicket) &&
+    (prize.drawStatus === 'live' || countdownCompleted);
 
   const drawDateText =
     isCompleted
@@ -113,7 +122,7 @@ export function PrizeCard({
 
   return (
     <article className="bg-white border border-zinc-200/90 rounded-3xl shadow-xs overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5">
-      {/* Top Line: Countdown on Sold-Out Prizes, Winner Banner on Completed Prizes */}
+      {/* Top Line: Countdown on Sold-Out or Ticket-Holder Scheduled Prizes, Winner Banner on Completed Prizes */}
       {isCompleted ? (
         <div className="bg-zinc-900 text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide">
           <span className="inline-flex items-center gap-1.5">
@@ -126,12 +135,17 @@ export function PrizeCard({
               : `${prize.soldTickets.toLocaleString('en-PK')}/${prize.totalTickets.toLocaleString('en-PK')}`}
           </span>
         </div>
-      ) : isActuallySoldOut ? (
+      ) : showScheduledCountdownStrip ? (
         <div className="bg-[#F43F5E] text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-bold tracking-wide">
-          <span>
-            {isLaunchingAnnouncement
-              ? 'Countdown Complete · Launching Draw'
-              : t('prize.soldOutCountdown')}
+          <span className="inline-flex items-center gap-1.5">
+            {isLaunchingAnnouncement && (
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
+            )}
+            <span>
+              {isLaunchingAnnouncement
+                ? 'LIVE NOW · Draw Opening'
+                : t('prize.soldOutCountdown')}
+            </span>
           </span>
           <span className="font-mono-tabular">
             <CountdownTimer
@@ -234,7 +248,7 @@ export function PrizeCard({
               }}
               aria-label={`Share ${prize.title}`}
               title="Share campaign link"
-              className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/95 hover:bg-white backdrop-blur-xs border border-zinc-200/80 flex items-center justify-center text-zinc-700 hover:text-[#312ECB] shadow-xs transition-colors cursor-pointer"
+              className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/95 hover:bg-white backdrop-blur-xs border border-zinc-200/80 flex items-center justify-center text-zinc-700 hover:text-[var(--qd-accent)] shadow-xs transition-colors cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5" />
             </button>
@@ -278,7 +292,7 @@ export function PrizeCard({
                     {formatMoney(prize.ticketPricePkr)} {t('prize.each')} · {t('prize.total')}{' '}
                     <strong
                       style={{
-                        color: buyButtonIsLight ? '#312ECB' : appearance.buyButtonColor,
+                        color: buyButtonIsLight ? '#18181B' : appearance.buyButtonColor,
                       }}
                     >
                       {formatMoney(selectedQty * prize.ticketPricePkr)}

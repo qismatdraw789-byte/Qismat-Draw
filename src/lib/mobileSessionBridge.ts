@@ -4,6 +4,7 @@ import {
   setPersistence,
 } from 'firebase/auth';
 import { auth } from './firebase';
+import { getDynamicStatusBarColor } from './appearanceTheme';
 
 interface CapacitorAppPluginLike {
   addListener?: (
@@ -80,13 +81,14 @@ export function resolveMobileBackendOrigin(): string {
 
 export async function openExternalUrlInBrowser(targetUrl: string): Promise<boolean> {
   if (typeof window === 'undefined' || !targetUrl) return false;
+  const dynamicToolbarColor = getDynamicStatusBarColor();
   try {
     const cap = (window as unknown as CapacitorWindowLike).Capacitor;
     if (cap?.Plugins?.Browser?.open) {
       await cap.Plugins.Browser.open({
         url: targetUrl,
         presentationStyle: 'popover',
-        toolbarColor: '#04145E',
+        ...(dynamicToolbarColor ? { toolbarColor: dynamicToolbarColor } : {}),
       });
       return true;
     }
@@ -135,6 +137,24 @@ export function subscribeNativeBrowserReturn(onReturn: () => void): () => void {
   cleanups.push(() => {
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', safeNotify);
+  });
+
+  const win = window as unknown as {
+    __onQismatNativeAppResume?: () => void;
+  };
+  const prevNativeResume = win.__onQismatNativeAppResume;
+  win.__onQismatNativeAppResume = () => {
+    try {
+      prevNativeResume?.();
+    } catch {
+      // Non-blocking
+    }
+    safeNotify();
+  };
+  cleanups.push(() => {
+    if (win.__onQismatNativeAppResume) {
+      win.__onQismatNativeAppResume = prevNativeResume;
+    }
   });
 
   try {

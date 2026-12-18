@@ -69,14 +69,14 @@ export function LegalRulesSection() {
             For ticket verification inquiries, refund assistance, account recovery, or prize claim coordination, contact QismatDraw Customer Support at{' '}
             <a
               href={SUPPORT_EMAIL_HREF}
-              className="font-semibold text-[#312ECB] hover:underline"
+              className="font-semibold text-[var(--qd-accent)] hover:underline"
             >
               {SUPPORT_EMAIL}
             </a>{' '}
             or call{' '}
             <a
               href={SUPPORT_PHONE_HREF}
-              className="font-semibold text-[#312ECB] hover:underline tabular-nums"
+              className="font-semibold text-[var(--qd-accent)] hover:underline tabular-nums"
             >
               {SUPPORT_PHONE_DISPLAY}
             </a>

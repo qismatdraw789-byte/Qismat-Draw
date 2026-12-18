@@ -440,7 +440,7 @@ export function SafepayMobileWalletPanel({
                     setError('');
                   }}
                   placeholder="03XX XXXXXXX"
-                  className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono-tabular text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB] focus:ring-2 focus:ring-indigo-100"
+                  className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono-tabular text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-buy-btn)] focus:ring-2 focus:ring-[var(--qd-accent-soft)]"
                 />
               </div>
               <p className="text-[11px] text-zinc-500 leading-relaxed">
@@ -472,7 +472,7 @@ export function SafepayMobileWalletPanel({
                     setError('');
                   }}
                   placeholder="4210112345671"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono-tabular text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB] focus:ring-2 focus:ring-indigo-100"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono-tabular text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-buy-btn)] focus:ring-2 focus:ring-[var(--qd-accent-soft)]"
                 />
                 <p className="text-[11px] text-zinc-500">
                   Required by Safepay PayFast rail to verify wallet ownership.
@@ -515,7 +515,7 @@ export function SafepayMobileWalletPanel({
                         onClick={() => {
                           redirectToSafepayCheckout(activeCheckoutUrl);
                         }}
-                        className="inline-flex items-center gap-1 font-bold text-[#312ECB] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 font-bold text-[var(--qd-accent)] hover:underline cursor-pointer"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>Open Safepay Hosted Checkout Page</span>
@@ -610,7 +610,7 @@ export function SafepayMobileWalletPanel({
                       setError('');
                     }}
                     placeholder="e.g. TID 1234567890"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB] focus:ring-2 focus:ring-indigo-100"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono-tabular font-bold text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-buy-btn)] focus:ring-2 focus:ring-[var(--qd-accent-soft)]"
                   />
                   <p className="text-[11px] text-zinc-500 leading-relaxed">
                     After sending {formatPkr(order.amountPkr)} in your {methodName} app, paste the TID from your receipt SMS to confirm without leaving the app.
@@ -649,7 +649,7 @@ export function SafepayMobileWalletPanel({
                     setError('');
                   }}
                   placeholder="999999"
-                  className="w-full px-3.5 py-2.5 text-base tracking-[0.25em] text-center font-mono-tabular font-bold text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB] focus:ring-2 focus:ring-indigo-100"
+                  className="w-full px-3.5 py-2.5 text-base tracking-[0.25em] text-center font-mono-tabular font-bold text-zinc-950 bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-buy-btn)] focus:ring-2 focus:ring-[var(--qd-accent-soft)]"
                 />
                 <p className="text-[11px] text-zinc-500">
                   {isSandbox

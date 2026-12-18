@@ -24,6 +24,8 @@ const config = {
     allowNavigation: Array.from(new Set([
       appHostname,
       'localhost',
+      '*.ai.studio',
+      'qismatdraw.ai.studio',
       '*.qismatdraw.app',
       '*.run.app',
       '*.firebaseapp.com',
@@ -39,13 +41,11 @@ const config = {
     allowMixedContent: false,
     captureInput: true,
     webContentsDebuggingEnabled: false,
-    backgroundColor: '#04145E',
   },
   ios: {
     contentInset: 'automatic',
     allowsLinkPreview: false,
     scrollEnabled: true,
-    backgroundColor: '#04145E',
     limitsNavigationsToAppBoundDomains: false,
   },
   plugins: {
@@ -53,7 +53,6 @@ const config = {
       launchShowDuration: 900,
       launchAutoHide: true,
       launchFadeOutDuration: 300,
-      backgroundColor: '#04145E',
       androidSplashResourceName: 'splash',
       androidScaleType: 'CENTER_CROP',
       showSpinner: false,
@@ -61,8 +60,6 @@ const config = {
       splashImmersive: true,
     },
     StatusBar: {
-      style: 'LIGHT',
-      backgroundColor: '#0B227A',
       overlaysWebView: false,
     },
     PushNotifications: {

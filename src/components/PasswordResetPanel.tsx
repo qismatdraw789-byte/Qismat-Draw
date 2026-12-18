@@ -366,7 +366,7 @@ export function PasswordResetPanel({
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-zinc-900 font-bold text-base">
-            <KeyRound className="w-4 h-4 text-[#312ECB]" />
+            <KeyRound className="w-4 h-4 text-[var(--qd-accent)]" />
             Reset {roleLabel} Password (By Email or Calling Number OTP)
           </div>
           <p className="text-xs text-zinc-500 mt-0.5">
@@ -386,7 +386,7 @@ export function PasswordResetPanel({
           }}
           className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
             method === 'email'
-              ? 'border-[#312ECB] bg-indigo-50/70 text-[#312ECB]'
+              ? 'border-[var(--qd-accent)] bg-[var(--qd-accent-soft)] text-[var(--qd-accent)]'
               : 'border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900'
           }`}
         >
@@ -401,7 +401,7 @@ export function PasswordResetPanel({
           }}
           className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
             method === 'phone'
-              ? 'border-[#312ECB] bg-indigo-50/70 text-[#312ECB]'
+              ? 'border-[var(--qd-accent)] bg-[var(--qd-accent-soft)] text-[var(--qd-accent)]'
               : 'border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900'
           }`}
         >
@@ -428,14 +428,14 @@ export function PasswordResetPanel({
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="you@example.com"
-                className="flex-1 px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                className="flex-1 px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
               />
               {hasRealFirebaseAuthEmail && (
                 <button
                   type="button"
                   disabled={busy || resetEmailCooldown > 0}
                   onClick={handleSendResetEmail}
-                  className="px-4 py-2.5 border border-[#312ECB] text-[#312ECB] hover:bg-indigo-50 disabled:opacity-60 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-4 py-2.5 border border-[var(--qd-accent)] text-[var(--qd-accent)] hover:bg-[var(--qd-accent-soft)] disabled:opacity-60 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {busyAction === 'send_email'
                     ? 'Sending Link...'
@@ -450,7 +450,7 @@ export function PasswordResetPanel({
                 This account signs in using your Calling Number rather than an Email login. Switch to <strong>By Calling Number</strong> above to reset your password via 6-digit SMS OTP or Current Password.
               </p>
             ) : !hasPasswordProvider && authProvider === 'google' ? (
-              <p className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
+              <p className="text-[11px] text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] rounded-lg px-3 py-2">
                 You signed in with Google. You can click <strong>Send Reset Email Link</strong> above or enter a new password below and tap <strong>Reset Password via Email</strong> to set a password.
               </p>
             ) : null}
@@ -531,7 +531,7 @@ export function PasswordResetPanel({
                       setOtpCode('');
                       setNotice(null);
                     }}
-                    className="text-[11px] font-semibold text-[#312ECB] hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-[var(--qd-accent)] hover:underline cursor-pointer"
                   >
                     Resend
                   </button>
@@ -547,7 +547,7 @@ export function PasswordResetPanel({
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="123456"
-                    className="w-full pl-8 pr-3 py-2 text-sm font-mono-tabular tracking-widest border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                    className="w-full pl-8 pr-3 py-2 text-sm font-mono-tabular tracking-widest border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                   />
                 </div>
               </div>
@@ -564,7 +564,7 @@ export function PasswordResetPanel({
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Min 6 characters"
                   autoComplete="new-password"
-                  className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                  className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                 />
               </div>
 
@@ -581,7 +581,7 @@ export function PasswordResetPanel({
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Repeat password"
                     autoComplete="new-password"
-                    className="w-full px-3.5 pr-9 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                    className="w-full px-3.5 pr-9 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                   />
                   <button
                     type="button"
@@ -615,7 +615,7 @@ export function PasswordResetPanel({
                     onChange={(e) => setCurrentPassword(e.target.value)}
                     placeholder="Current password"
                     autoComplete="current-password"
-                    className="w-full pl-8 pr-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                    className="w-full pl-8 pr-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                   />
                 </div>
               </div>
@@ -641,7 +641,7 @@ export function PasswordResetPanel({
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Min 6 characters"
                 autoComplete="new-password"
-                className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
               />
             </div>
 
@@ -658,7 +658,7 @@ export function PasswordResetPanel({
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Repeat password"
                   autoComplete="new-password"
-                  className="w-full px-3.5 pr-9 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                  className="w-full px-3.5 pr-9 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                 />
                 <button
                   type="button"
@@ -688,7 +688,7 @@ export function PasswordResetPanel({
         <button
           type="submit"
           disabled={busy}
-          className="px-5 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+          className="px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-semibold rounded-lg cursor-pointer"
         >
           {busyAction === 'send_otp'
             ? 'Sending 6-Digit SMS OTP...'

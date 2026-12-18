@@ -2250,7 +2250,7 @@ export function UserDashboard({
           <>
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold text-[#312ECB] mb-1">
+                <p className="text-xs font-semibold text-[var(--qd-accent)] mb-1">
                   {t('dash.participantAccount')}
                 </p>
                 <h1 className="text-2xl sm:text-3xl font-bold text-zinc-900 font-display">
@@ -2269,7 +2269,7 @@ export function UserDashboard({
                   onClick={() => handleSelectTab('wallet')}
                   className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-900 text-xs font-bold rounded-full transition-colors cursor-pointer"
                 >
-                  <Wallet className="w-3.5 h-3.5 text-[#312ECB]" />
+                  <Wallet className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                   <span>
                     {t('dash.wallet')} · {formatMoney(walletBalancePkr)}
                   </span>
@@ -2349,7 +2349,7 @@ export function UserDashboard({
           {/* Wallet Summary Banner */}
           <div className="bg-white border border-zinc-200 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#312ECB]">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--qd-accent)]">
                 <Wallet className="w-4 h-4" />
                 QismatDraw PKR Wallet
               </div>
@@ -2420,7 +2420,7 @@ export function UserDashboard({
                       onClick={() => setTopupAmountPkr(String(preset))}
                       className={`px-3 py-1.5 rounded-lg text-xs font-mono-tabular font-bold border transition-colors cursor-pointer ${
                         Number(topupAmountPkr) === preset
-                          ? 'bg-[#312ECB] text-white border-[#312ECB]'
+                          ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] border-[var(--qd-buy-btn)]'
                           : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
                       }`}
                     >
@@ -2437,7 +2437,7 @@ export function UserDashboard({
                   value={topupAmountPkr}
                   onChange={(e) => setTopupAmountPkr(e.target.value)}
                   placeholder="Enter amount in PKR (min 100)"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB]"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-accent)]"
                 />
               </div>
 
@@ -2452,8 +2452,8 @@ export function UserDashboard({
                       onClick={() => setManageWalletMethodsOpen((prev) => !prev)}
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
                         manageWalletMethodsOpen
-                          ? 'bg-[#312ECB] text-white border-[#312ECB]'
-                          : 'bg-indigo-50 text-[#312ECB] border-indigo-200 hover:bg-indigo-100'
+                          ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] border-[var(--qd-buy-btn)]'
+                          : 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] border-[var(--qd-accent-border)] hover:bg-[var(--qd-accent-soft-hover)]'
                       }`}
                     >
                       <SlidersHorizontal className="w-3 h-3" />
@@ -2525,7 +2525,7 @@ export function UserDashboard({
                           }}
                           className={`p-2.5 text-left rounded-xl border transition-colors cursor-pointer ${
                             topupMethod === m.id
-                              ? 'border-[#312ECB] bg-indigo-50/70 text-zinc-900'
+                              ? 'border-[var(--qd-accent)] bg-[var(--qd-accent-soft)] text-zinc-900'
                               : disabledForCustomers
                                 ? 'border-dashed border-amber-300 bg-amber-50/35 text-zinc-600 hover:border-amber-400'
                                 : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300'
@@ -2561,7 +2561,7 @@ export function UserDashboard({
                         setManualTopupFallback(false);
                         setTopupNotice(null);
                       }}
-                      className="font-bold text-[#312ECB] hover:underline cursor-pointer"
+                      className="font-bold text-[var(--qd-accent)] hover:underline cursor-pointer"
                     >
                       Switch back to Tap to Pay Auto Checkout
                     </button>
@@ -2616,7 +2616,7 @@ export function UserDashboard({
                         onClick={() => {
                           void openExternalUrlInBrowser(nativeTopupOpenedUrl);
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
                       >
                         Re-open Safepay Checkout
                       </button>
@@ -2633,7 +2633,7 @@ export function UserDashboard({
                         setNativeTopupOpenedUrl('');
                         setTopupNotice(null);
                       }}
-                      className="text-[11px] font-semibold text-zinc-500 hover:text-[#312ECB] underline cursor-pointer"
+                      className="text-[11px] font-semibold text-zinc-500 hover:text-[var(--qd-accent)] underline cursor-pointer"
                     >
                       Prefer manual transfer / TID receipt instead?
                     </button>
@@ -2841,7 +2841,7 @@ export function UserDashboard({
                         value={topupTransactionId}
                         onChange={(e) => setTopupTransactionId(e.target.value)}
                         placeholder="e.g. EP8942019384"
-                        className="w-full px-3 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB]"
+                        className="w-full px-3 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                     </div>
                     <div>
@@ -2856,7 +2856,7 @@ export function UserDashboard({
                         value={topupSenderAccount}
                         onChange={(e) => setTopupSenderAccount(e.target.value)}
                         placeholder="e.g. 0300-1234567"
-                        className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB]"
+                        className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                     </div>
                   </div>
@@ -2866,7 +2866,7 @@ export function UserDashboard({
                     value={topupReceiptNote}
                     onChange={(e) => setTopupReceiptNote(e.target.value)}
                     placeholder="Optional receipt note or bank reference"
-                    className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB]"
+                    className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-accent)]"
                   />
                 </div>
               ) : null}
@@ -2907,7 +2907,7 @@ export function UserDashboard({
                               const base = resolveMobileBackendOrigin();
                               void openExternalUrlInBrowser(base || window.location.origin);
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
                           >
                             Open Web Recharge
                           </button>
@@ -2920,7 +2920,7 @@ export function UserDashboard({
               <button
                 type="submit"
                 disabled={submittingTopup || visibleTopupMethods.length === 0}
-                className="w-full py-3 px-4 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-full transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-full transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
               >
                 {submittingTopup ? (
                   <>
@@ -3341,7 +3341,7 @@ export function UserDashboard({
                 {drawVideoClips.length > 0 && (
                   <div className="space-y-2.5 pt-2 border-t border-zinc-100">
                     <div className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
-                      <Film className="w-3.5 h-3.5 text-[#312ECB]" />
+                      <Film className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                       Your Winner Announcement Video Clips ({drawVideoClips.length})
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3441,7 +3441,7 @@ export function UserDashboard({
                     <button
                       type="button"
                       onClick={onOpenWinnersWindow}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold border border-indigo-200 bg-indigo-50/80 hover:bg-indigo-100 text-[#312ECB] rounded-full cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold border border-[var(--qd-accent-border)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] rounded-full cursor-pointer"
                     >
                       <Trophy className="w-3.5 h-3.5" />
                       View Winners Gallery
@@ -3466,7 +3466,7 @@ export function UserDashboard({
             </div>
           )}
           {appUpdateInfo.hasUpdate && (
-            <div className="p-4 sm:px-5 bg-gradient-to-r from-[#0B227A] to-[#312ECB] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-4 sm:px-5 bg-gradient-to-r from-[var(--qd-brand-deep-end)] to-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <div className="text-xs sm:text-sm font-extrabold flex items-center gap-2">
                   <ArrowDownToLine className="w-4 h-4 text-amber-300 shrink-0" />
@@ -3475,7 +3475,7 @@ export function UserDashboard({
                     {appUpdateInfo.latestVersion})
                   </span>
                 </div>
-                <p className="text-[11px] sm:text-xs text-indigo-100 leading-relaxed">
+                <p className="text-[11px] sm:text-xs opacity-90 leading-relaxed">
                   {appUpdateInfo.releaseNotes}
                 </p>
               </div>
@@ -3489,10 +3489,10 @@ export function UserDashboard({
               </button>
             </div>
           )}
-          <div className="p-4 sm:px-5 bg-indigo-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="p-4 sm:px-5 bg-[var(--qd-accent-soft)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="text-xs sm:text-sm font-bold text-zinc-900 flex items-center gap-1.5">
-                <Bell className="w-4 h-4 text-[#312ECB]" />
+                <Bell className="w-4 h-4 text-[var(--qd-accent)]" />
                 <span>Mobile &amp; Browser Push Alerts</span>
               </div>
               <p className="text-[11px] sm:text-xs text-zinc-600">
@@ -3524,7 +3524,7 @@ export function UserDashboard({
                       onClick={() => {
                         openNativeAppNotificationSettings();
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
                     >
                       Open Notification Settings
                     </button>
@@ -3552,7 +3552,7 @@ export function UserDashboard({
                 type="button"
                 disabled={pushBusy}
                 onClick={() => void handleEnablePushAlerts()}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold shrink-0 cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5" />
                 {pushBusy
@@ -3635,13 +3635,13 @@ export function UserDashboard({
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     {n.type === 'app_update' ? (
-                      <ArrowDownToLine className="w-4 h-4 text-[#312ECB] shrink-0" />
+                      <ArrowDownToLine className="w-4 h-4 text-[var(--qd-accent)] shrink-0" />
                     ) : (
                       <Bell className="w-4 h-4 text-emerald-800 shrink-0" />
                     )}
                     <h3 className="text-sm font-semibold text-zinc-900">{n.title}</h3>
                     {n.type === 'app_update' && (
-                      <span className="text-[11px] font-bold text-[#312ECB] bg-indigo-50 px-2 py-0.5 rounded-full">
+                      <span className="text-[11px] font-bold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] px-2 py-0.5 rounded-full">
                         App Update
                       </span>
                     )}
@@ -3663,7 +3663,7 @@ export function UserDashboard({
                           if (!n.read) handleMarkNotificationRead(n.id);
                           void handleOpenAppUpdate();
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-md cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] rounded-md cursor-pointer"
                       >
                         <ArrowDownToLine className="w-3.5 h-3.5" />
                         Update App
@@ -3931,7 +3931,7 @@ export function UserDashboard({
           <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-[#312ECB]" />
+                <Smartphone className="w-4 h-4 text-[var(--qd-accent)]" />
                 <h3 className="text-sm font-bold text-zinc-900">Application Version</h3>
               </div>
               <span
@@ -3963,7 +3963,7 @@ export function UserDashboard({
               )}
               <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-zinc-200/70">
                 <span className="text-zinc-600 font-medium">Latest Release</span>
-                <span className="font-mono-tabular font-bold text-[#312ECB]">
+                <span className="font-mono-tabular font-bold text-[var(--qd-accent)]">
                   v{appUpdateInfo.latestVersion}
                 </span>
               </div>
@@ -3972,7 +3972,7 @@ export function UserDashboard({
               <button
                 type="button"
                 onClick={() => void handleOpenAppUpdate()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold cursor-pointer transition-colors"
               >
                 <ArrowDownToLine className="w-3.5 h-3.5" />
                 Install New Version (v{appUpdateInfo.latestVersion})
@@ -3990,9 +3990,9 @@ export function UserDashboard({
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <a
                 href={SUPPORT_EMAIL_HREF}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-50 border border-zinc-200 hover:border-[#312ECB] text-zinc-900 font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-50 border border-zinc-200 hover:border-[var(--qd-accent)] text-zinc-900 font-semibold transition-colors"
               >
-                <Mail className="w-3.5 h-3.5 text-[#312ECB]" />
+                <Mail className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                 {SUPPORT_EMAIL}
               </a>
               <a
@@ -4098,7 +4098,7 @@ export function UserDashboard({
                         onClick={() => {
                           redirectToSafepayCheckout(walletSafepaySession.order.checkoutUrl);
                         }}
-                        className="inline-flex items-center gap-1 font-bold text-[#312ECB] hover:underline whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center gap-1 font-bold text-[var(--qd-accent)] hover:underline whitespace-nowrap cursor-pointer"
                       >
                         <ArrowUpRight className="w-3 h-3" />
                         Browser
@@ -4136,8 +4136,8 @@ export function UserDashboard({
               <div className="relative flex-1 min-h-0 flex flex-col">
                 {walletIframeSettling && (
                   <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-white p-6 text-center space-y-3">
-                    <div className="w-12 h-12 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center">
-                      <RefreshCw className="w-5 h-5 text-[#312ECB] animate-spin" />
+                    <div className="w-12 h-12 rounded-full bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] flex items-center justify-center">
+                      <RefreshCw className="w-5 h-5 text-[var(--qd-accent)] animate-spin" />
                     </div>
                     <div className="space-y-1">
                       <div className="text-base font-extrabold text-zinc-950 font-display">
@@ -4153,7 +4153,7 @@ export function UserDashboard({
                         type="button"
                         disabled={walletVerifyingNow}
                         onClick={() => void walletPollRef.current?.('success', true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#312ECB] hover:bg-[#2724a8] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold cursor-pointer disabled:opacity-60"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${walletVerifyingNow ? 'animate-spin' : ''}`} />
                         {walletVerifyingNow ? 'Crediting...' : 'Check Again'}
@@ -4240,7 +4240,7 @@ export function UserDashboard({
                   <>
                     {!walletIframeLoaded && !walletIframeSettling && (
                       <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white gap-2.5">
-                        <RefreshCw className="w-5 h-5 text-[#312ECB] animate-spin" />
+                        <RefreshCw className="w-5 h-5 text-[var(--qd-accent)] animate-spin" />
                         <span className="text-xs font-semibold text-zinc-600">
                           Loading Secure Checkout...
                         </span>

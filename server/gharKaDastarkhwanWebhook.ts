@@ -398,6 +398,86 @@ export function verifyGharKaDastarkhwanWebhookSignature(params: {
   return match ? { valid: true } : { valid: false, reason: 'Signature verification failed.' };
 }
 
+function cleanInboundEnvCredential(val: string | undefined): string {
+  const trimmed = String(val || '').trim();
+  if (!trimmed || trimmed.startsWith('MY_')) return '';
+  return trimmed;
+}
+
+function timingSafeEqualUtf8(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function getGharKaDastarkhwanInboundAuthConfig(
+  env: Record<string, string | undefined> = process.env
+): {
+  webhookSecret: string;
+  apiKey: string;
+  secretConfigured: boolean;
+  apiKeyConfigured: boolean;
+  configured: boolean;
+  configError: string;
+} {
+  const webhookSecret = cleanInboundEnvCredential(env.GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET);
+  const apiKey = cleanInboundEnvCredential(env.GHAR_KA_DASTARKHWAN_API_KEY);
+  const secretConfigured = webhookSecret.length >= 16;
+  const apiKeyConfigured = apiKey.length > 0;
+  const configured = secretConfigured && apiKeyConfigured;
+
+  let configError = '';
+  if (!secretConfigured) {
+    configError =
+      'GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET must be configured (at least 16 characters) for inbound HMAC-SHA256 verification.';
+  } else if (!apiKeyConfigured) {
+    configError =
+      'GHAR_KA_DASTARKHWAN_API_KEY must be configured for inbound webhook authentication.';
+  }
+
+  return {
+    webhookSecret,
+    apiKey,
+    secretConfigured,
+    apiKeyConfigured,
+    configured,
+    configError,
+  };
+}
+
+export function verifyGharKaDastarkhwanApiKey(params: {
+  apiKeyHeader?: string;
+  authorizationHeader?: string;
+  expectedApiKey: string;
+}): { valid: boolean; reason?: string } {
+  const expectedApiKey = String(params.expectedApiKey || '').trim();
+  if (!expectedApiKey) {
+    return { valid: false, reason: 'GHAR_KA_DASTARKHWAN_API_KEY is not configured.' };
+  }
+
+  const apiKeyHeader = String(params.apiKeyHeader || '').trim();
+  const authHeader = String(params.authorizationHeader || '').trim();
+  const bearerToken = /^bearer\s+/i.test(authHeader)
+    ? authHeader.replace(/^bearer\s+/i, '').trim()
+    : '';
+
+  if (!apiKeyHeader && !bearerToken) {
+    return { valid: false, reason: 'Missing Ghar Ka Dastarkhwan API key.' };
+  }
+
+  if (apiKeyHeader && !timingSafeEqualUtf8(apiKeyHeader, expectedApiKey)) {
+    return { valid: false, reason: 'Invalid Ghar Ka Dastarkhwan API key.' };
+  }
+
+  if (bearerToken && !timingSafeEqualUtf8(bearerToken, expectedApiKey)) {
+    return { valid: false, reason: 'Invalid Ghar Ka Dastarkhwan bearer API key.' };
+  }
+
+  return { valid: true };
+}
+
 export function buildGharKaDastarkhwanPayload(
   record: GharKaDastarkhwanWebhookRecord
 ): GharKaDastarkhwanWebhookPayload {

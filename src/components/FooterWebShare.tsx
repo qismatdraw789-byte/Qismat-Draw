@@ -159,14 +159,14 @@ export function FooterWebShare({ publicShareOrigin = '', compact = false }: Foot
     <div
       className={`${
         compact ? 'w-full' : 'mt-2.5 w-full sm:w-auto max-w-md'
-      } rounded-2xl bg-gradient-to-r from-[#312ECB]/12 via-indigo-50 to-sky-50 border border-[#312ECB]/40 p-2.5 shadow-[0_6px_20px_rgba(49,46,203,0.16)]`}
+      } rounded-2xl bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] p-2.5 shadow-[0_6px_20px_var(--qd-accent-shadow)]`}
     >
       {/* Website | Mobile App Switcher */}
       <div className="flex items-center justify-between gap-2 mb-2">
         <div
           role="tablist"
           aria-label="Choose Website or Mobile App to share"
-          className="inline-flex items-center p-0.5 rounded-full bg-white/90 border border-indigo-200/80 shadow-2xs"
+          className="inline-flex items-center p-0.5 rounded-full bg-white/90 border border-[var(--qd-accent-border)] shadow-2xs"
         >
           <button
             type="button"
@@ -179,7 +179,7 @@ export function FooterWebShare({ publicShareOrigin = '', compact = false }: Foot
             }}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
               shareTarget === 'web'
-                ? 'bg-[#312ECB] text-white shadow-xs'
+                ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] shadow-xs'
                 : 'text-zinc-600 hover:text-zinc-900'
             }`}
           >
@@ -197,7 +197,7 @@ export function FooterWebShare({ publicShareOrigin = '', compact = false }: Foot
             }}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
               shareTarget === 'app'
-                ? 'bg-[#312ECB] text-white shadow-xs'
+                ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] shadow-xs'
                 : 'text-zinc-600 hover:text-zinc-900'
             }`}
           >
@@ -216,7 +216,7 @@ export function FooterWebShare({ publicShareOrigin = '', compact = false }: Foot
         <button
           type="button"
           onClick={handleNativeShare}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-[#312ECB] to-[#2563EB] hover:from-[#2522B4] hover:to-[#1D4ED8] text-white text-xs font-extrabold tracking-wide shadow-[0_4px_14px_rgba(49,46,203,0.38)] ring-2 ring-[#312ECB]/20 transition-all active:scale-95 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-extrabold tracking-wide shadow-[0_4px_14px_var(--qd-accent-shadow)] ring-2 ring-[var(--qd-accent-border)] transition-all active:scale-95 cursor-pointer"
         >
           <Share2 className="w-3.5 h-3.5 shrink-0" />
           <span>{shareTarget === 'app' ? t('footer.shareApp') : t('footer.shareWebsite')}</span>
@@ -240,7 +240,7 @@ export function FooterWebShare({ publicShareOrigin = '', compact = false }: Foot
           className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
             copied
               ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-              : 'bg-white hover:bg-zinc-50 border-indigo-200 text-[#312ECB]'
+              : 'bg-white hover:bg-zinc-50 border-[var(--qd-accent-border)] text-[var(--qd-accent)]'
           }`}
         >
           {copied ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
@@ -260,7 +260,7 @@ export function FooterWebShare({ publicShareOrigin = '', compact = false }: Foot
       </div>
 
       <div className="mt-1.5 px-1 flex items-center justify-between gap-2 text-[11px]">
-        <span className="font-semibold text-[#312ECB]/90 truncate">
+        <span className="font-semibold text-[var(--qd-accent)] truncate">
           {shareNote || (shareTarget === 'app' ? t('footer.shareAppTagline') : t('footer.shareTagline'))}
         </span>
       </div>

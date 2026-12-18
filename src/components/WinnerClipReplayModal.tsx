@@ -239,7 +239,7 @@ export function WinnerClipReplayModal({
               ? 'bg-amber-400/30'
               : phase === 'slowing'
                 ? 'bg-rose-500/25'
-                : 'bg-[#312ECB]/28'
+                : 'bg-[var(--qd-buy-btn)]/30'
           }`}
         />
         {phase === 'revealed' &&
@@ -404,7 +404,7 @@ export function WinnerClipReplayModal({
                       className={`flex-1 min-w-0 py-4 sm:py-6 px-2.5 sm:px-5 rounded-xl sm:rounded-2xl border-2 transition-colors overflow-hidden ${
                         phase === 'slowing'
                           ? 'bg-amber-500/20 border-amber-400'
-                          : 'bg-indigo-500/20 border-indigo-400'
+                          : 'bg-[var(--qd-buy-btn)]/25 border-[var(--qd-buy-btn)]/80'
                       }`}
                     >
                       <div className="flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-amber-300 mb-1.5">

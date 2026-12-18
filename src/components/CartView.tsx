@@ -10,6 +10,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { formatPkr } from '../lib/formatters';
+import { getTicketPriceClassName, resolveAppearanceSettings } from '../lib/appearanceTheme';
 import { fetchPublicPaymentGateways } from '../lib/paymentGatewayClient';
 import type { GatewayPublicStatus, PaymentSettings, Prize, UserProfile } from '../types/draw';
 import { CurrencySelector } from './CurrencySelector';
@@ -81,6 +82,8 @@ export function CartView({
   }, []);
   const cashmaalReady = Boolean(publicGateways.find((g) => g.id === 'cashmaal')?.checkoutReady);
   const volzixReady = Boolean(publicGateways.find((g) => g.id === 'volzix')?.checkoutReady);
+  const appearance = resolveAppearanceSettings(paymentSettings);
+  const priceStyleClass = getTicketPriceClassName(appearance);
   const totalTickets = items.reduce((sum, item) => sum + item.quantity, 0);
   const grandTotal = items.reduce(
     (sum, item) => sum + item.prize.ticketPricePkr * item.quantity,
@@ -137,7 +140,7 @@ export function CartView({
           </div>
           <div>
             Tickets:{' '}
-            <strong className="font-mono-tabular text-[#312ECB]">{totalTickets}</strong>
+            <strong className="font-mono-tabular text-[var(--qd-accent)]">{totalTickets}</strong>
           </div>
         </div>
       </div>
@@ -170,7 +173,7 @@ export function CartView({
 
       {items.length === 0 ? (
         <div className="bg-white border border-zinc-200 rounded-3xl p-8 sm:p-12 text-center space-y-4 shadow-xs">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-[#312ECB] flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] flex items-center justify-center mx-auto">
             <ShoppingBag className="w-7 h-7" />
           </div>
           <h2 className="text-lg font-bold text-zinc-900 font-display">Your Ticket Cart is Empty</h2>
@@ -180,7 +183,7 @@ export function CartView({
           <button
             type="button"
             onClick={onBrowsePrizes}
-            className="min-h-[48px] px-7 py-3 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.98] text-white text-sm font-bold rounded-full transition-all cursor-pointer"
+            className="min-h-[48px] px-7 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] active:scale-[0.98] text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-full transition-all cursor-pointer"
           >
             Browse Active Campaigns
           </button>
@@ -225,7 +228,7 @@ export function CartView({
                           <h2 className="text-sm sm:text-base font-extrabold text-zinc-900 font-display leading-snug line-clamp-2">
                             {prize.title}
                           </h2>
-                          <div className="text-xs font-semibold text-[#312ECB] mt-0.5 tabular-nums">
+                          <div className="text-xs font-semibold text-[var(--qd-accent)] mt-0.5 tabular-nums">
                             You will get {quantity} {quantity === 1 ? 'Ticket Entry' : 'Ticket Entries'}
                           </div>
                         </div>
@@ -260,7 +263,7 @@ export function CartView({
                   {/* Unit Price + Touch-Friendly Stepper Row */}
                   <div className="flex items-center justify-between gap-2 bg-[#F4F4F7] rounded-2xl px-3.5 py-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-extrabold font-mono-tabular text-zinc-900 leading-tight truncate">
+                      <div className={`text-sm font-extrabold leading-tight truncate ${priceStyleClass}`} style={{ color: 'var(--qd-price-on-light)' }}>
                         {formatMoney(prize.ticketPricePkr)}
                       </div>
                       <div className="text-[11px] text-zinc-500 leading-tight">
@@ -285,7 +288,7 @@ export function CartView({
                         disabled={isClosed || quantity >= maxAllowed}
                         onClick={() => onUpdateQuantity(prize.id, 1)}
                         aria-label={`Increase quantity for ${prize.title}`}
-                        className="w-10 h-10 rounded-full bg-[#312ECB] hover:bg-[#2522B4] active:scale-95 disabled:opacity-40 text-white flex items-center justify-center transition-all cursor-pointer touch-manipulation"
+                        className="w-10 h-10 rounded-full bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] active:scale-95 disabled:opacity-40 text-[var(--qd-buy-btn-text)] flex items-center justify-center transition-all cursor-pointer touch-manipulation"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
@@ -310,7 +313,7 @@ export function CartView({
           {addablePrizes.length > 0 && (
             <div className="bg-white border border-zinc-200/90 rounded-2xl p-4 space-y-3 shadow-xs">
               <div className="text-xs font-bold text-zinc-800 flex items-center gap-1.5">
-                <TicketIcon className="w-4 h-4 text-[#312ECB]" />
+                <TicketIcon className="w-4 h-4 text-[var(--qd-accent)]" />
                 Add Available Tickets from Other Campaigns
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -324,14 +327,14 @@ export function CartView({
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-zinc-900 truncate">{p.title}</div>
                         <div className="text-[11px] font-mono-tabular text-zinc-600 mt-0.5">
-                          <strong className="text-[#312ECB]">{formatMoney(p.ticketPricePkr)}</strong> ·{' '}
+                          <strong className={priceStyleClass} style={{ color: 'var(--qd-price-on-light)' }}>{formatMoney(p.ticketPricePkr)}</strong> ·{' '}
                           {avail.toLocaleString('en-PK')} left
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => onAddItem(p)}
-                        className="min-h-[40px] px-3.5 py-2 text-xs font-bold bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-[#312ECB] rounded-full shrink-0 cursor-pointer transition-all whitespace-nowrap touch-manipulation"
+                        className="min-h-[40px] px-3.5 py-2 text-xs font-bold bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] active:scale-95 text-[var(--qd-accent)] rounded-full shrink-0 cursor-pointer transition-all whitespace-nowrap touch-manipulation"
                       >
                         + Add
                       </button>
@@ -477,7 +480,7 @@ export function CartView({
                 type="button"
                 disabled={hasBlockedItem}
                 onClick={onCheckoutAll}
-                className="min-h-[48px] px-6 sm:px-8 py-3 bg-[#312ECB] hover:bg-[#2522B4] active:scale-[0.98] disabled:opacity-50 text-white text-sm sm:text-base font-extrabold tracking-wide rounded-full uppercase transition-all cursor-pointer inline-flex items-center justify-center whitespace-nowrap shrink-0 shadow-md shadow-[#312ECB]/20 touch-manipulation"
+                className="min-h-[48px] px-6 sm:px-8 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] active:scale-[0.98] disabled:opacity-50 text-[var(--qd-buy-btn-text)] text-sm sm:text-base font-extrabold tracking-wide rounded-full uppercase transition-all cursor-pointer inline-flex items-center justify-center whitespace-nowrap shrink-0 shadow-md shadow-[var(--qd-accent-shadow)] touch-manipulation"
               >
                 CONTINUE
               </button>

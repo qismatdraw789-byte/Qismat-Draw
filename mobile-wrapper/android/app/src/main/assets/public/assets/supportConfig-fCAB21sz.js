@@ -1,0 +1,1 @@
+var e=`QismatDraw@gmail.com`,t=`mailto:${e}`,n=`+1 660-707-8101`,r=`+16607078101`,i=`tel:${r}`,a=`https://wa.me/16607078101`;export{r as a,i,t as n,a as o,n as r,e as t};

@@ -674,7 +674,7 @@ export function WinnersArchive({
             <button
               type="button"
               onClick={() => handleOpenUploaderForDraw(draws[0]?.id || 'general')}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold rounded-full transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-full transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
               <ImagePlus className="w-3.5 h-3.5" />
               Upload Photo / Video
@@ -757,7 +757,7 @@ export function WinnersArchive({
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-zinc-900 font-display flex items-center gap-2">
-                <Upload className="w-4 h-4 text-[#312ECB]" />
+                <Upload className="w-4 h-4 text-[var(--qd-accent)]" />
                 Upload Winner Photo or Video
               </h2>
               <p className="text-xs text-zinc-500 mt-0.5">
@@ -785,7 +785,7 @@ export function WinnersArchive({
               <select
                 value={selectedDrawId}
                 onChange={(e) => setSelectedDrawId(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB]"
+                className="w-full px-3.5 py-2.5 text-sm bg-white border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-buy-btn)]"
               >
                 {draws.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -805,7 +805,7 @@ export function WinnersArchive({
                 type="file"
                 accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
                 onChange={handleFileChange}
-                className="w-full text-xs text-zinc-600 file:mr-3 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-[#312ECB] hover:file:bg-indigo-100 cursor-pointer"
+                className="w-full text-xs text-zinc-600 file:mr-3 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold file:bg-[var(--qd-accent-soft)] file:text-[var(--qd-accent)] hover:file:bg-[var(--qd-accent-soft-hover)] cursor-pointer"
               />
             </div>
           </div>
@@ -839,7 +839,7 @@ export function WinnersArchive({
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
               placeholder="e.g. Congratulations on receiving the prize handover!"
-              className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-xl focus:outline-none focus:border-[#312ECB]"
+              className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-xl focus:outline-none focus:border-[var(--qd-buy-btn)]"
             />
           </div>
 
@@ -863,7 +863,7 @@ export function WinnersArchive({
             <button
               type="submit"
               disabled={uploading || !selectedFile}
-              className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold rounded-full cursor-pointer"
+              className="inline-flex items-center gap-2 px-6 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-full cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               {uploading ? 'Uploading Media...' : 'Publish Photo / Video'}
@@ -1024,7 +1024,7 @@ export function WinnersArchive({
                         type="button"
                         disabled={generatingCertDrawId === draw.id}
                         onClick={() => void handleOpenCertificateModal(resolvedDraw)}
-                        className="min-h-[40px] px-3 py-2 text-xs font-bold bg-[#0B227A] hover:bg-[#081A5E] disabled:opacity-60 text-white rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
+                        className="min-h-[40px] px-3 py-2 text-xs font-bold bg-[var(--qd-brand-deep-end)] hover:bg-[var(--qd-brand-deep)] disabled:opacity-60 text-white rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
                       >
                         {generatingCertDrawId === draw.id ? (
                           <>
@@ -1085,7 +1085,7 @@ export function WinnersArchive({
                         <button
                           type="button"
                           onClick={() => handleOpenUploaderForDraw(draw.id)}
-                          className="min-h-[36px] px-2.5 py-1.5 text-[11px] font-semibold border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-[#312ECB] rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          className="min-h-[36px] px-2.5 py-1.5 text-[11px] font-semibold border border-[var(--qd-accent-border)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
                           <ImagePlus className="w-3.5 h-3.5 shrink-0" />
                           <span>Add Media</span>
@@ -1210,9 +1210,9 @@ export function WinnersArchive({
                     <div className="pt-3 border-t border-zinc-100 space-y-2.5">
                       <div className="text-[11px] font-semibold text-zinc-700 flex items-center gap-1.5">
                         {hasVideo && !hasPhoto ? (
-                          <Film className="w-3.5 h-3.5 text-[#312ECB]" />
+                          <Film className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                         ) : (
-                          <Camera className="w-3.5 h-3.5 text-[#312ECB]" />
+                          <Camera className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                         )}
                         {sectionHeading}
                       </div>
@@ -1240,7 +1240,10 @@ export function WinnersArchive({
         aria-labelledby="winner-gallery-heading"
         className="bg-white border border-zinc-200/90 rounded-3xl overflow-hidden shadow-xs"
       >
-        <div className="bg-gradient-to-r from-[#071854] via-[#0D2885] to-[#071854] px-5 sm:px-7 py-5 sm:py-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div
+          className="px-5 sm:px-7 py-5 sm:py-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          style={{ background: 'linear-gradient(to right, var(--qd-brand-deep), var(--qd-brand-deep-end), var(--qd-brand-deep))' }}
+        >
           <div className="flex items-start gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-2xl bg-amber-400/15 border border-amber-300/40 flex items-center justify-center shrink-0">
               <Camera className="w-5 h-5 text-amber-300" />
@@ -1358,7 +1361,7 @@ export function WinnersArchive({
                           <button
                             type="button"
                             onClick={() => setLightboxMedia(item)}
-                            className="text-[#0B227A] hover:underline font-bold cursor-pointer"
+                            className="text-[var(--qd-accent)] hover:underline font-bold cursor-pointer"
                           >
                             View
                           </button>
@@ -1433,7 +1436,10 @@ export function WinnersArchive({
                               className="w-10 h-10 rounded-full object-cover border-2 border-amber-300 shrink-0"
                             />
                           ) : (
-                            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#0B227A] to-[#1D4ED8] text-amber-300 font-display font-extrabold text-xs flex items-center justify-center border-2 border-amber-300/70 shrink-0">
+                            <div
+                              className="w-10 h-10 rounded-full text-amber-300 font-display font-extrabold text-xs flex items-center justify-center border-2 border-amber-300/70 shrink-0"
+                              style={{ background: 'linear-gradient(to bottom right, var(--qd-brand-deep-end), var(--qd-buy-btn))' }}
+                            >
                               {initials}
                             </div>
                           )}
@@ -1454,7 +1460,7 @@ export function WinnersArchive({
                           <button
                             type="button"
                             onClick={() => void handleOpenCertificateModal(resolvedDraw)}
-                            className="inline-flex items-center gap-1 font-bold text-[#0B227A] hover:underline cursor-pointer shrink-0"
+                            className="inline-flex items-center gap-1 font-bold text-[var(--qd-accent)] hover:underline cursor-pointer shrink-0"
                           >
                             <Award className="w-3.5 h-3.5 text-amber-600" />
                             <span>Certificate</span>
@@ -1467,14 +1473,14 @@ export function WinnersArchive({
               </div>
 
               {isAdmin && (
-                <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-indigo-950">
+                <div className="p-3.5 rounded-xl bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-900">
                   <span>
                     Upload real prize handover and winner celebration photos to showcase them here in the Winner Gallery.
                   </span>
                   <button
                     type="button"
                     onClick={() => handleOpenUploaderForDraw(draws[0]?.id || 'general')}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B227A] hover:bg-[#081A5E] text-white font-bold cursor-pointer shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--qd-brand-deep-end)] hover:bg-[var(--qd-brand-deep)] text-white font-bold cursor-pointer shrink-0"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>Upload Handover Photo</span>
@@ -1615,7 +1621,7 @@ export function WinnersArchive({
           >
             <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-zinc-200 bg-white">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#0B227A] text-amber-300 flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-lg bg-[var(--qd-brand-deep-end)] text-amber-300 flex items-center justify-center shrink-0">
                   <Award className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
@@ -1648,7 +1654,7 @@ export function WinnersArchive({
                 </div>
               ) : !certificatePreview ? (
                 <div className="aspect-[1600/1132] w-full rounded-xl bg-white border border-zinc-200 flex flex-col items-center justify-center gap-2.5 text-zinc-600">
-                  <Loader2 className="w-7 h-7 animate-spin text-[#0B227A]" />
+                  <Loader2 className="w-7 h-7 animate-spin text-[var(--qd-accent)]" />
                   <span className="text-xs font-semibold">
                     Preparing your official winner certificate...
                   </span>
@@ -1680,7 +1686,7 @@ export function WinnersArchive({
                     onClick={() =>
                       void handleDownloadCertificateFormat(certificateModalDraw, 'pdf')
                     }
-                    className="flex-1 sm:flex-initial min-h-[38px] px-4 py-2 text-xs font-bold bg-[#0B227A] hover:bg-[#081A5E] disabled:opacity-50 text-white rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+                    className="flex-1 sm:flex-initial min-h-[38px] px-4 py-2 text-xs font-bold bg-[var(--qd-brand-deep-end)] hover:bg-[var(--qd-brand-deep)] disabled:opacity-50 text-white rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
                   >
                     <FileText className="w-3.5 h-3.5 text-amber-300" />
                     <span>Download PDF (A4)</span>

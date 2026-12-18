@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { getSyncedNowMs } from '../lib/liveBroadcastClient';
 
 interface CountdownTimerProps {
   targetIso: string;
   compact?: boolean;
   variant?: 'default' | 'highlight' | 'stage' | 'refined';
+  expiredLabel?: string;
   onComplete?: () => void;
 }
 
@@ -15,12 +17,12 @@ interface TimeParts {
   expired: boolean;
 }
 
-function getRemainingParts(targetIso: string): TimeParts {
+function getRemainingParts(targetIso: string, nowMs = getSyncedNowMs()): TimeParts {
   const targetMs = new Date(targetIso).getTime();
   if (Number.isNaN(targetMs)) {
     return { days: 0, hours: 0, minutes: 0, seconds: 0, expired: true };
   }
-  const diff = targetMs - Date.now();
+  const diff = targetMs - nowMs;
   if (diff <= 0) {
     return { days: 0, hours: 0, minutes: 0, seconds: 0, expired: true };
   }
@@ -36,6 +38,7 @@ export function CountdownTimer({
   targetIso,
   compact = false,
   variant = 'default',
+  expiredLabel,
   onComplete,
 }: CountdownTimerProps) {
   const [parts, setParts] = useState<TimeParts>(() => getRemainingParts(targetIso));
@@ -62,11 +65,12 @@ export function CountdownTimer({
   }, [targetIso]);
 
   if (parts.expired) {
+    const labelText = expiredLabel || (compact ? 'LIVE NOW' : 'LIVE NOW · Draw Window Open');
     if (variant === 'highlight' || variant === 'refined') {
       return (
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white font-mono-tabular text-xs font-bold uppercase tracking-wider shadow-xs">
           <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
-          <span>Draw Window Open · Ready to Launch</span>
+          <span>{labelText}</span>
         </div>
       );
     }
@@ -74,7 +78,7 @@ export function CountdownTimer({
       return (
         <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-mono-tabular text-xs sm:text-sm font-extrabold uppercase tracking-wider">
           <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Draw Window Open · Ready to Launch</span>
+          <span>{labelText}</span>
         </div>
       );
     }
@@ -84,7 +88,7 @@ export function CountdownTimer({
           compact ? 'text-current' : 'text-emerald-700'
         }`}
       >
-        Draw Window Open
+        {labelText}
       </span>
     );
   }

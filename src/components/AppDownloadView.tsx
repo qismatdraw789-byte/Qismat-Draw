@@ -673,7 +673,7 @@ export function AppDownloadOptions({
 
         {configLoading ? (
           <div className="py-3 px-4 rounded-xl bg-zinc-50 border border-zinc-200 text-zinc-700 text-xs font-semibold inline-flex items-center justify-center gap-2 w-full">
-            <Loader2 className="w-4 h-4 animate-spin text-[#312ECB]" />
+            <Loader2 className="w-4 h-4 animate-spin text-[var(--qd-accent)]" />
             <span>Checking Android APK package...</span>
           </div>
         ) : configError ? (
@@ -706,7 +706,7 @@ export function AppDownloadOptions({
                 href={playStoreUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
+                className="w-full py-2.5 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
               >
                 <ExternalLink className="w-4 h-4 shrink-0" />
                 <span>Get on Google Play Store</span>
@@ -857,14 +857,14 @@ export function AppDownloadOptions({
                   <div>
                     <strong>2.</strong> Allow <strong>&ldquo;Install unknown apps&rdquo;</strong> if Android asks, then tap <strong>Install</strong>.
                   </div>
-                  <div className="pt-1 border-t border-zinc-200/80 text-[#0B1B7D] font-semibold flex flex-wrap items-center justify-between gap-2">
+                  <div className="pt-1 border-t border-zinc-200/80 text-[var(--qd-accent)] font-semibold flex flex-wrap items-center justify-between gap-2">
                     <span>Zero-warning option: tap Chrome menu (⋮) → Install app.</span>
                     {isInstallable && (
                       <button
                         type="button"
                         disabled={installingPwa}
                         onClick={handleInstallAndroidPwa}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] font-bold cursor-pointer disabled:opacity-60"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] font-bold cursor-pointer disabled:opacity-60"
                       >
                         <Download className="w-3 h-3" />
                         <span>{installingPwa ? 'Installing...' : 'Install Directly'}</span>
@@ -877,7 +877,7 @@ export function AppDownloadOptions({
                       <button
                         type="button"
                         onClick={handleCopyDeviceLink}
-                        className="font-semibold text-[#312ECB] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        className="font-semibold text-[var(--qd-accent)] hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
                         {copiedDeviceLink ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         {copiedDeviceLink ? 'Copied' : 'Copy Install Link'}
@@ -886,7 +886,7 @@ export function AppDownloadOptions({
                         href={currentTabDownloadUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-semibold text-[#312ECB] hover:underline inline-flex items-center gap-1"
+                        className="font-semibold text-[var(--qd-accent)] hover:underline inline-flex items-center gap-1"
                       >
                         Open in New Tab
                         <ExternalLink className="w-3 h-3" />
@@ -906,7 +906,7 @@ export function AppDownloadOptions({
                   type="button"
                   disabled={openingPlatform !== null || installingPwa}
                   onClick={() => void handleOpenInstalledApp('android')}
-                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                  className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
                 >
                   <ExternalLink className="w-4 h-4 shrink-0" />
                   <span>Open Application</span>
@@ -921,7 +921,7 @@ export function AppDownloadOptions({
                       window.location.assign('/download?autodownload=1');
                     }
                   }}
-                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                  className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>{installingPwa ? 'Opening Android Installer...' : 'Download Again'}</span>
@@ -932,7 +932,7 @@ export function AppDownloadOptions({
                 type="button"
                 disabled={installingPwa}
                 onClick={handleInstallAndroidPwa}
-                className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
               >
                 <Download className="w-4 h-4 shrink-0" />
                 <span>
@@ -946,7 +946,7 @@ export function AppDownloadOptions({
                 </div>
                 <ol className="space-y-1.5 text-xs text-zinc-700">
                   <li className="flex items-start gap-2">
-                    <span className="w-4 h-4 rounded-full bg-[#312ECB] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-4 h-4 rounded-full bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                       1
                     </span>
                     <span>
@@ -955,7 +955,7 @@ export function AppDownloadOptions({
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="w-4 h-4 rounded-full bg-[#312ECB] text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-4 h-4 rounded-full bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                       2
                     </span>
                     <span className="inline-flex flex-wrap items-center gap-1">
@@ -982,7 +982,7 @@ export function AppDownloadOptions({
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-2">
-            <span className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-[#312ECB] flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-xl bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] text-[var(--qd-accent)] flex items-center justify-center shrink-0">
               <Share className="w-5 h-5" />
             </span>
             <div>
@@ -1000,13 +1000,13 @@ export function AppDownloadOptions({
               disabled={iosDownloading}
               onClick={() => void handleDownloadIosProfile()}
               title={`Tap to download QismatDraw iOS v${config.iosAppVersion || config.androidApkVersion}`}
-              className="text-[11px] font-mono-tabular font-extrabold px-2.5 py-1 rounded-full bg-[#312ECB] hover:bg-[#2522B4] text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
+              className="text-[11px] font-mono-tabular font-extrabold px-2.5 py-1 rounded-full bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
             >
               <Download className="w-3 h-3" />
               <span>v{config.iosAppVersion || config.androidApkVersion}</span>
             </button>
             {device.platform === 'ios' && (
-              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-indigo-50 text-[#312ECB] border border-indigo-200 shrink-0">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] border border-[var(--qd-accent-border)] shrink-0">
                 Detected
               </span>
             )}
@@ -1032,7 +1032,7 @@ export function AppDownloadOptions({
           <a
             href={config.iosIpaUrl}
             download={`QismatDraw-v${config.iosAppVersion || config.androidApkVersion}.ipa`}
-            className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
+            className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
           >
             <Download className="w-4 h-4 shrink-0" />
             <span>
@@ -1050,7 +1050,7 @@ export function AppDownloadOptions({
                   type="button"
                   disabled={iosDownloading || openingPlatform !== null}
                   onClick={() => void handleOpenInstalledApp('ios')}
-                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                  className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-75 text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
                 >
                   {openingPlatform === 'ios' ? (
                     <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
@@ -1063,7 +1063,7 @@ export function AppDownloadOptions({
                   type="button"
                   disabled={iosDownloading || openingPlatform !== null}
                   onClick={() => void handleDownloadIosProfile()}
-                  className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                  className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-75 text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
                 >
                   {iosDownloading ? (
                     <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
@@ -1080,7 +1080,7 @@ export function AppDownloadOptions({
                 type="button"
                 disabled={iosDownloading}
                 onClick={() => void handleDownloadIosProfile()}
-                className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-75 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-75 text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
               >
                 {iosDownloading ? (
                   <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
@@ -1099,20 +1099,20 @@ export function AppDownloadOptions({
               <div
                 className={`text-[11px] leading-relaxed rounded-xl p-3 border space-y-2 ${
                   iosStatus.kind === 'ok'
-                    ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                    ? 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-zinc-900'
                     : 'bg-amber-50 border-amber-200 text-amber-900'
                 }`}
               >
                 <p className="font-semibold">{iosStatus.message}</p>
                 {iosStatus.kind === 'ok' && device.platform === 'ios' && (
-                  <div className="bg-white border border-indigo-200 rounded-lg p-2.5 space-y-1.5 text-[11px] text-zinc-700">
+                  <div className="bg-white border border-[var(--qd-accent-border)] rounded-lg p-2.5 space-y-1.5 text-[11px] text-zinc-700">
                     <div>
                       <strong>1.</strong> Tap <strong>Allow</strong> on the popup, then tap <strong>Close</strong> when it says <em>Profile Downloaded</em>.
                     </div>
                     <div>
                       <strong>2.</strong> Open iPhone <strong>Settings</strong> → tap <strong>Profile Downloaded</strong> at the top → tap <strong>Install</strong>.
                     </div>
-                    <div className="pt-1 border-t border-zinc-100 text-indigo-900 font-semibold flex items-start gap-1">
+                    <div className="pt-1 border-t border-zinc-100 text-[var(--qd-accent)] font-semibold flex items-start gap-1">
                       <Share className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       <span>No Settings needed? Tap Safari <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</span>
                     </div>
@@ -1124,7 +1124,7 @@ export function AppDownloadOptions({
                         type="button"
                         disabled={iosDownloading}
                         onClick={() => void handleDownloadIosProfile()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] font-bold cursor-pointer disabled:opacity-60"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] font-bold cursor-pointer disabled:opacity-60"
                       >
                         <Download className="w-3 h-3" />
                         Download Profile Again
@@ -1136,7 +1136,7 @@ export function AppDownloadOptions({
                   <a
                     href={iosReadyBlobUrl || iosReadyDirectUrl}
                     download="QismatDraw-iOS.mobileconfig"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Save QismatDraw-iOS.mobileconfig Now
@@ -1197,7 +1197,7 @@ export function AppDownloadOptions({
           </div>
           <ol className="space-y-2 text-xs text-zinc-700">
             <li className="flex items-start gap-2">
-              <span className="w-4 h-4 rounded-full bg-[#312ECB] text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-4 h-4 rounded-full bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
                 1
               </span>
               <span>
@@ -1205,16 +1205,16 @@ export function AppDownloadOptions({
               </span>
             </li>
             <li className="flex items-start gap-2">
-              <span className="w-4 h-4 rounded-full bg-[#312ECB] text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-4 h-4 rounded-full bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
                 2
               </span>
               <span className="inline-flex flex-wrap items-center gap-1">
                 Tap the <strong>Share</strong> icon{' '}
-                <Share className="w-3.5 h-3.5 inline text-[#312ECB]" /> at the bottom of Safari.
+                <Share className="w-3.5 h-3.5 inline text-[var(--qd-accent)]" /> at the bottom of Safari.
               </span>
             </li>
             <li className="flex items-start gap-2">
-              <span className="w-4 h-4 rounded-full bg-[#312ECB] text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-4 h-4 rounded-full bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
                 3
               </span>
               <span className="inline-flex flex-wrap items-center gap-1">
@@ -1236,7 +1236,7 @@ export function AppDownloadOptions({
 
   return (
     <div className={compact ? 'space-y-4' : 'space-y-6'}>
-      <div className="bg-[#04145E] text-white rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-[var(--qd-brand-deep)] text-white rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
             {device.platform === 'desktop' ? (
@@ -1246,7 +1246,7 @@ export function AppDownloadOptions({
             )}
           </div>
           <div className="min-w-0">
-            <div className="text-[11px] uppercase tracking-wider font-bold text-indigo-200">
+            <div className="text-[11px] uppercase tracking-wider font-bold text-white/75">
               Automatic Device Detection · {device.deviceLabel}
             </div>
             <div className="text-sm font-bold text-white truncate">
@@ -1262,7 +1262,7 @@ export function AppDownloadOptions({
         <button
           type="button"
           onClick={handleCopyDownloadLink}
-          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-zinc-950 hover:bg-indigo-50 text-xs font-bold transition-colors shrink-0 cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-zinc-950 hover:bg-zinc-100 text-xs font-bold transition-colors shrink-0 cursor-pointer"
         >
           {copiedLink ? (
             <>
@@ -1326,7 +1326,7 @@ export function AppDownloadOptions({
                     onClick={() => {
                       openNativeAppNotificationSettings();
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
                   >
                     Open Notification Settings
                   </button>
@@ -1355,7 +1355,7 @@ export function AppDownloadOptions({
             type="button"
             disabled={pushBusy}
             onClick={handleEnablePush}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold shrink-0 cursor-pointer"
           >
             <Bell className="w-3.5 h-3.5" />
             {pushBusy

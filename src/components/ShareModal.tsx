@@ -66,7 +66,7 @@ export function ShareModal({
 
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 text-xs font-bold text-[#312ECB]">
+            <div className="inline-flex items-center gap-2 text-xs font-bold text-[var(--qd-accent)]">
               <Share2 className="w-4 h-4 shrink-0" />
               <span>Share Campaign Link</span>
             </div>

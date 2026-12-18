@@ -136,7 +136,7 @@ export function TopNav({
                 onClick={() => handleNavClick(item.id)}
                 className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                   active
-                    ? 'text-zinc-900 border-[#312ECB] font-semibold'
+                    ? 'text-zinc-900 border-[var(--qd-accent)] font-semibold'
                     : 'border-transparent hover:text-zinc-900 hover:border-zinc-300'
                 }`}
               >
@@ -148,7 +148,7 @@ export function TopNav({
             onClick={() => handleNavClick('cart')}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
               currentView === 'cart'
-                ? 'text-zinc-900 border-[#312ECB] font-semibold'
+                ? 'text-zinc-900 border-[var(--qd-accent)] font-semibold'
                 : 'border-transparent hover:text-zinc-900 hover:border-zinc-300'
             }`}
           >
@@ -168,7 +168,7 @@ export function TopNav({
               aria-label="Switch Language (English / Urdu)"
               className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-700 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Languages className="w-3.5 h-3.5 text-[#312ECB] shrink-0" />
+              <Languages className="w-3.5 h-3.5 text-[var(--qd-accent)] shrink-0" />
               <span>{lang === 'ur' ? 'اردو' : 'EN'}</span>
             </button>
             {user && onOpenWallet && (
@@ -179,7 +179,7 @@ export function TopNav({
                   onOpenWallet();
                 }}
                 title="Open QismatDraw Wallet"
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Wallet className="w-3.5 h-3.5 shrink-0" />
                 <span className="font-mono-tabular">{walletBalanceLabel || t('nav.wallet')}</span>
@@ -202,7 +202,7 @@ export function TopNav({
                 </button>
                 <button
                   onClick={() => onOpenAuth('register')}
-                  className="inline-flex items-center justify-center px-5 py-2 text-xs font-bold text-white bg-[#312ECB] rounded-full hover:bg-[#2522B4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center px-5 py-2 text-xs font-bold text-[var(--qd-buy-btn-text)] bg-[var(--qd-buy-btn)] rounded-full hover:bg-[var(--qd-buy-btn-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {t('nav.register')}
                 </button>
@@ -221,7 +221,7 @@ export function TopNav({
                 }}
                 aria-label={`Open My Wallet (${walletBalanceLabel || 'Wallet'})`}
                 title="Open My Wallet"
-                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 max-w-[126px] cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] active:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] rounded-full transition-colors whitespace-nowrap shrink-0 max-w-[126px] cursor-pointer"
               >
                 <Wallet className="w-3.5 h-3.5 shrink-0" />
                 <span className="font-mono-tabular truncate">
@@ -237,7 +237,7 @@ export function TopNav({
                 }}
                 aria-label="Sign in to open Wallet"
                 title="Wallet"
-                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Wallet className="w-3.5 h-3.5 shrink-0" />
                 <span>{t('nav.wallet')}</span>
@@ -266,7 +266,7 @@ export function TopNav({
               onClick={() => handleNavClick(item.id)}
               className={`block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${
                 currentView === item.id
-                  ? 'bg-indigo-50 text-[#312ECB] font-semibold'
+                  ? 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] font-semibold'
                   : 'text-zinc-700 hover:bg-zinc-50'
               }`}
             >
@@ -280,7 +280,7 @@ export function TopNav({
                 setMobileMenuOpen(false);
                 onOpenWallet();
               }}
-              className="flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#312ECB] bg-indigo-50/70 hover:bg-indigo-100/70 cursor-pointer"
+              className="flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] cursor-pointer"
             >
               <span className="inline-flex items-center gap-2">
                 <Wallet className="w-4 h-4" />
@@ -328,7 +328,7 @@ export function TopNav({
                 onClick={() => setLang('en')}
                 className={`px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                   lang === 'en'
-                    ? 'bg-[#312ECB] text-white shadow-xs'
+                    ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] shadow-xs'
                     : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
@@ -339,7 +339,7 @@ export function TopNav({
                 onClick={() => setLang('ur')}
                 className={`px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                   lang === 'ur'
-                    ? 'bg-[#312ECB] text-white shadow-xs'
+                    ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] shadow-xs'
                     : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
@@ -352,7 +352,7 @@ export function TopNav({
             onClick={() => handleNavClick('rules')}
             className={`block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${
               currentView === 'rules'
-                ? 'bg-indigo-50 text-[#312ECB] font-semibold'
+                ? 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] font-semibold'
                 : 'text-zinc-700 hover:bg-zinc-50'
             }`}
           >
@@ -362,7 +362,7 @@ export function TopNav({
             onClick={() => handleNavClick('faq')}
             className={`block w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${
               currentView === 'faq'
-                ? 'bg-indigo-50 text-[#312ECB] font-semibold'
+                ? 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] font-semibold'
                 : 'text-zinc-700 hover:bg-zinc-50'
             }`}
           >
@@ -425,7 +425,7 @@ export function TopNav({
                     setMobileMenuOpen(false);
                     onOpenAuth('register');
                   }}
-                  className="py-2.5 text-sm font-bold text-white bg-[#312ECB] rounded-full"
+                  className="py-2.5 text-sm font-bold text-[var(--qd-buy-btn-text)] bg-[var(--qd-buy-btn)] rounded-full"
                 >
                   {t('nav.register')}
                 </button>

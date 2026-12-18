@@ -9,6 +9,8 @@
 		"iosScheme": "capacitor",
 		"allowNavigation": [
 			"localhost",
+			"*.ai.studio",
+			"qismatdraw.ai.studio",
 			"*.qismatdraw.app",
 			"*.run.app",
 			"*.firebaseapp.com",
@@ -23,14 +25,12 @@
 	"android": {
 		"allowMixedContent": false,
 		"captureInput": true,
-		"webContentsDebuggingEnabled": false,
-		"backgroundColor": "#04145E"
+		"webContentsDebuggingEnabled": false
 	},
 	"ios": {
 		"contentInset": "automatic",
 		"allowsLinkPreview": false,
 		"scrollEnabled": true,
-		"backgroundColor": "#04145E",
 		"limitsNavigationsToAppBoundDomains": false
 	},
 	"plugins": {
@@ -38,7 +38,6 @@
 			"launchShowDuration": 900,
 			"launchAutoHide": true,
 			"launchFadeOutDuration": 300,
-			"backgroundColor": "#04145E",
 			"androidSplashResourceName": "splash",
 			"androidScaleType": "CENTER_CROP",
 			"showSpinner": false,
@@ -46,8 +45,6 @@
 			"splashImmersive": true
 		},
 		"StatusBar": {
-			"style": "LIGHT",
-			"backgroundColor": "#0B227A",
 			"overlaysWebView": false
 		},
 		"PushNotifications": {

@@ -22,7 +22,7 @@ export function CurrencySelector({
 
   return (
     <div className="inline-flex items-center gap-1.5 bg-white border border-zinc-200 rounded-full px-3 py-1.5 shadow-2xs">
-      <Globe className="w-3.5 h-3.5 text-[#312ECB] shrink-0" />
+      <Globe className="w-3.5 h-3.5 text-[var(--qd-accent)] shrink-0" />
       {!compact && (
         <span className="text-[11px] font-semibold text-zinc-500 whitespace-nowrap hidden sm:inline">
           Currency:
@@ -45,7 +45,7 @@ export function CurrencySelector({
           type="button"
           onClick={onResetToDefault}
           title={`Reset to default (${adminDefaultCode})`}
-          className="text-[10px] font-bold text-[#312ECB] hover:underline pl-1 border-l border-zinc-200 whitespace-nowrap cursor-pointer"
+          className="text-[10px] font-bold text-[var(--qd-accent)] hover:underline pl-1 border-l border-zinc-200 whitespace-nowrap cursor-pointer"
         >
           Reset
         </button>

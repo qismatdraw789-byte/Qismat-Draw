@@ -146,8 +146,8 @@ export function WinnerVideoCard({
                 onClick={() => setShareOpen((prev) => !prev)}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                   shareOpen
-                    ? 'bg-[#312ECB] text-white'
-                    : 'bg-indigo-50 hover:bg-indigo-100 text-[#312ECB] border border-indigo-200'
+                    ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)]'
+                    : 'bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] border border-[var(--qd-accent-border)]'
                 }`}
               >
                 <Share2 className="w-3 h-3" />

@@ -15,6 +15,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
+import android.content.res.TypedValue;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -22,6 +23,8 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -32,16 +35,20 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Locale;
@@ -55,9 +62,14 @@ public class MainActivity extends BridgeActivity {
 
     private static final int REQ_CODE_POST_NOTIFICATIONS = 7092;
     private static final String PUSH_CHANNEL_ID = "qismatdraw_alerts";
+    private static final String THEME_PREFS_NAME = "qismatdraw_native_theme";
+    private static final String THEME_PREFS_KEY_JSON = "theme_json";
+    private static final String THEME_PREFS_KEY_API_URL = "appearance_api_url";
+    private static final String THEME_PREFS_KEY_FIRESTORE_URL = "firestore_rest_url";
 
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean updateInProgress = new AtomicBoolean(false);
+    private final AtomicBoolean themeSyncInProgress = new AtomicBoolean(false);
     private volatile File pendingInstallApk = null;
     private volatile boolean waitingForInstallPermission = false;
 
@@ -70,10 +82,10 @@ public class MainActivity extends BridgeActivity {
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
-            webView.setBackgroundColor(Color.parseColor("#04145E"));
 
             QismatNativeUpdaterBridge updaterBridge = new QismatNativeUpdaterBridge();
             webView.addJavascriptInterface(updaterBridge, "QismatNativeUpdater");
+            applyCachedNativeTheme();
 
             boolean cacheClearedForUpgrade = clearStaleWebViewCacheIfApkUpdated(webView);
 
@@ -118,6 +130,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        applyCachedNativeTheme();
+        dispatchNativeResumeToWebView();
+        fetchLatestThemeFromServerAsync();
         if (waitingForInstallPermission && pendingInstallApk != null && pendingInstallApk.exists()) {
             waitingForInstallPermission = false;
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
@@ -192,6 +207,265 @@ public class MainActivity extends BridgeActivity {
         final String js = "window.__onQismatNativePushPermissionResult && window.__onQismatNativePushPermissionResult("
             + JSONObject.quote(safeState) + ");";
         webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private int resolveAndroidAttrColor(int attrResId) {
+        try {
+            TypedValue tv = new TypedValue();
+            if (getTheme().resolveAttribute(attrResId, tv, true)) {
+                if (tv.resourceId != 0) {
+                    return ContextCompat.getColor(this, tv.resourceId);
+                }
+                return tv.data;
+            }
+        } catch (Throwable ignored) {
+            // Fall through to transparent
+        }
+        return Color.TRANSPARENT;
+    }
+
+    private static Integer parseOptionalHexColor(String rawHex) {
+        if (rawHex == null) return null;
+        String trimmed = rawHex.trim();
+        if (!trimmed.matches("^#[0-9A-Fa-f]{6}$")) return null;
+        try {
+            return Color.parseColor(trimmed.toUpperCase(Locale.US));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isLightColorInt(int color) {
+        double luminance = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255.0;
+        return luminance > 0.68;
+    }
+
+    private static String darkenHexColorString(String hex, double amount) {
+        Integer parsed = parseOptionalHexColor(hex);
+        if (parsed == null) return "";
+        double factor = Math.max(0.0, Math.min(1.0, 1.0 - amount));
+        int r = Math.max(0, Math.min(255, (int) Math.round(Color.red(parsed) * factor)));
+        int g = Math.max(0, Math.min(255, (int) Math.round(Color.green(parsed) * factor)));
+        int b = Math.max(0, Math.min(255, (int) Math.round(Color.blue(parsed) * factor)));
+        return String.format(Locale.US, "#%02X%02X%02X", r, g, b);
+    }
+
+    private void applyCachedNativeTheme() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE);
+            String cachedJson = prefs.getString(THEME_PREFS_KEY_JSON, "");
+            if (cachedJson != null && !cachedJson.trim().isEmpty()) {
+                applyNativeThemeFromJson(cachedJson);
+                return;
+            }
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                int fallbackBg = resolveAndroidAttrColor(android.R.attr.colorBackground);
+                this.bridge.getWebView().setBackgroundColor(fallbackBg);
+            }
+        } catch (Throwable ignored) {
+            // Non-blocking theme application
+        }
+    }
+
+    private void applyNativeThemeFromJson(String themeJson) {
+        if (themeJson == null || themeJson.trim().isEmpty()) return;
+        try {
+            JSONObject json = new JSONObject(themeJson);
+            final Integer surfaceColor = parseOptionalHexColor(json.optString("surfaceColor", ""));
+            final Integer brandDeepColor = parseOptionalHexColor(json.optString("brandDeepBg", ""));
+            Integer statusBarCandidate = parseOptionalHexColor(json.optString("statusBarColor", ""));
+            if (statusBarCandidate == null) {
+                statusBarCandidate = parseOptionalHexColor(json.optString("buyButtonColor", ""));
+            }
+            final Integer statusBarColor = statusBarCandidate;
+            final boolean statusBarIsLight = json.has("statusBarIsLight")
+                ? json.optBoolean("statusBarIsLight", false)
+                : (statusBarColor != null && isLightColorInt(statusBarColor));
+
+            runOnUiThread(() -> {
+                try {
+                    if (this.bridge != null && this.bridge.getWebView() != null) {
+                        int bgColor = surfaceColor != null
+                            ? surfaceColor
+                            : (brandDeepColor != null ? brandDeepColor : resolveAndroidAttrColor(android.R.attr.colorBackground));
+                        this.bridge.getWebView().setBackgroundColor(bgColor);
+                    }
+                    Window window = getWindow();
+                    if (window != null) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                        if (statusBarColor != null) {
+                            window.setStatusBarColor(statusBarColor);
+                        }
+                        if (surfaceColor != null) {
+                            window.setNavigationBarColor(surfaceColor);
+                        }
+                        WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(
+                            window,
+                            window.getDecorView()
+                        );
+                        controller.setAppearanceLightStatusBars(statusBarIsLight);
+                        if (surfaceColor != null) {
+                            controller.setAppearanceLightNavigationBars(isLightColorInt(surfaceColor));
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Non-blocking UI thread theme sync
+                }
+            });
+        } catch (Throwable ignored) {
+            // Ignore malformed theme JSON
+        }
+    }
+
+    private void dispatchNativeResumeToWebView() {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js = "window.__onQismatNativeAppResume && window.__onQismatNativeAppResume();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private void dispatchNativeThemeSyncedToWebView(String themeJson) {
+        if (this.bridge == null || this.bridge.getWebView() == null || themeJson == null || themeJson.isEmpty()) return;
+        final WebView webView = this.bridge.getWebView();
+        final String js = "window.__onQismatNativeThemeSynced && window.__onQismatNativeThemeSynced("
+            + JSONObject.quote(themeJson) + ");";
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private String fetchJsonStringSync(String urlStr) {
+        if (urlStr == null || !urlStr.startsWith("https://")) return null;
+        HttpURLConnection conn = null;
+        try {
+            URL url = URI.create(urlStr).toURL();
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(8_000);
+            conn.setReadTimeout(8_000);
+            conn.setUseCaches(false);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Cache-Control", "no-store");
+            int code = conn.getResponseCode();
+            if (code != HttpURLConnection.HTTP_OK) return null;
+            String contentType = conn.getContentType() != null ? conn.getContentType().toLowerCase(Locale.US) : "";
+            if (contentType.contains("text/html")) return null;
+            try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+            )) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+                return sb.toString();
+            }
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String readFirestoreStringField(JSONObject fields, String key) {
+        if (fields == null) return "";
+        JSONObject field = fields.optJSONObject(key);
+        return field == null ? "" : field.optString("stringValue", "");
+    }
+
+    private void fetchLatestThemeFromServerAsync() {
+        if (!themeSyncInProgress.compareAndSet(false, true)) return;
+        updateExecutor.execute(() -> {
+            try {
+                SharedPreferences prefs = getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE);
+                String apiUrl = prefs.getString(THEME_PREFS_KEY_API_URL, "");
+                String firestoreUrl = prefs.getString(THEME_PREFS_KEY_FIRESTORE_URL, "");
+                String cachedJson = prefs.getString(THEME_PREFS_KEY_JSON, "");
+                JSONObject existing = (cachedJson != null && !cachedJson.isEmpty())
+                    ? new JSONObject(cachedJson)
+                    : new JSONObject();
+
+                JSONObject remote = null;
+                if (apiUrl != null && !apiUrl.isEmpty()) {
+                    String body = fetchJsonStringSync(apiUrl);
+                    if (body != null && !body.isEmpty()) {
+                        JSONObject payload = new JSONObject(body);
+                        JSONObject appearanceObj = payload.optJSONObject("appearance");
+                        if (appearanceObj != null) {
+                            remote = appearanceObj;
+                            if (!remote.has("updatedAtMs") && payload.has("updatedAtMs")) {
+                                remote.put("updatedAtMs", payload.optLong("updatedAtMs", 0L));
+                            }
+                        }
+                    }
+                }
+                if (remote == null && firestoreUrl != null && !firestoreUrl.isEmpty()) {
+                    String body = fetchJsonStringSync(firestoreUrl);
+                    if (body != null && !body.isEmpty()) {
+                        JSONObject doc = new JSONObject(body);
+                        JSONObject fields = doc.optJSONObject("fields");
+                        if (fields != null) {
+                            JSONObject parsed = new JSONObject();
+                            String pColor = readFirestoreStringField(fields, "ticketPriceColor");
+                            String bColor = readFirestoreStringField(fields, "buyButtonColor");
+                            String pFam = readFirestoreStringField(fields, "ticketPriceFontFamily");
+                            String pWgt = readFirestoreStringField(fields, "ticketPriceFontWeight");
+                            String pSize = readFirestoreStringField(fields, "ticketPriceSize");
+                            String fStyle = readFirestoreStringField(fields, "appFontStyle");
+                            if (!pColor.isEmpty()) parsed.put("ticketPriceColor", pColor);
+                            if (!bColor.isEmpty()) parsed.put("buyButtonColor", bColor);
+                            if (!pFam.isEmpty()) parsed.put("ticketPriceFontFamily", pFam);
+                            if (!pWgt.isEmpty()) parsed.put("ticketPriceFontWeight", pWgt);
+                            if (!pSize.isEmpty()) parsed.put("ticketPriceSize", pSize);
+                            if (!fStyle.isEmpty()) parsed.put("appFontStyle", fStyle);
+                            JSONObject italicField = fields.optJSONObject("ticketPriceItalic");
+                            if (italicField != null && italicField.has("booleanValue")) {
+                                parsed.put("ticketPriceItalic", italicField.optBoolean("booleanValue", false));
+                            }
+                            remote = parsed;
+                        }
+                    }
+                }
+
+                if (remote != null) {
+                    String[] keys = new String[] {
+                        "ticketPriceColor",
+                        "buyButtonColor",
+                        "ticketPriceFontFamily",
+                        "ticketPriceFontWeight",
+                        "ticketPriceSize",
+                        "appFontStyle",
+                    };
+                    for (String k : keys) {
+                        String val = remote.optString(k, "");
+                        if (!val.isEmpty()) existing.put(k, val);
+                    }
+                    if (remote.has("ticketPriceItalic")) {
+                        existing.put("ticketPriceItalic", remote.optBoolean("ticketPriceItalic", false));
+                    }
+                    if (remote.has("updatedAtMs") && remote.optLong("updatedAtMs", 0L) > 0L) {
+                        existing.put("updatedAtMs", remote.optLong("updatedAtMs", 0L));
+                    }
+                    String btnHex = existing.optString("buyButtonColor", "");
+                    if (parseOptionalHexColor(btnHex) != null) {
+                        existing.put("statusBarColor", btnHex.toUpperCase(Locale.US));
+                        Integer parsedBtn = parseOptionalHexColor(btnHex);
+                        if (parsedBtn != null) {
+                            existing.put("statusBarIsLight", isLightColorInt(parsedBtn));
+                        }
+                        String deep = darkenHexColorString(btnHex, 0.56);
+                        if (!deep.isEmpty()) existing.put("brandDeepBg", deep);
+                    }
+                    String mergedJson = existing.toString();
+                    prefs.edit().putString(THEME_PREFS_KEY_JSON, mergedJson).apply();
+                    applyNativeThemeFromJson(mergedJson);
+                    dispatchNativeThemeSyncedToWebView(mergedJson);
+                }
+            } catch (Throwable ignored) {
+                // Non-blocking background sync
+            } finally {
+                themeSyncInProgress.set(false);
+            }
+        });
     }
 
     @Override
@@ -476,6 +750,40 @@ public class MainActivity extends BridgeActivity {
             waitingForInstallPermission = false;
             cleanupOldUpdateApksAsync();
             return true;
+        }
+
+        @JavascriptInterface
+        public boolean syncThemeConfig(String themeJson) {
+            if (themeJson == null || themeJson.trim().isEmpty()) return false;
+            try {
+                JSONObject json = new JSONObject(themeJson);
+                SharedPreferences prefs = getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences.Editor editor = prefs.edit().putString(THEME_PREFS_KEY_JSON, json.toString());
+                String apiUrl = json.optString("appearanceApiUrl", "").trim();
+                String firestoreUrl = json.optString("firestoreRestUrl", "").trim();
+                if (apiUrl.startsWith("https://")) {
+                    editor.putString(THEME_PREFS_KEY_API_URL, apiUrl);
+                }
+                if (firestoreUrl.startsWith("https://")) {
+                    editor.putString(THEME_PREFS_KEY_FIRESTORE_URL, firestoreUrl);
+                }
+                editor.apply();
+                applyNativeThemeFromJson(json.toString());
+                return true;
+            } catch (Throwable err) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String getCachedThemeConfig() {
+            try {
+                SharedPreferences prefs = getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE);
+                String cached = prefs.getString(THEME_PREFS_KEY_JSON, "");
+                return cached == null ? "" : cached;
+            } catch (Throwable err) {
+                return "";
+            }
         }
 
         @JavascriptInterface

@@ -26,7 +26,7 @@ export function CallingNumberInput({
   required = true,
   disabled = false,
   id,
-  focusBorderClass = 'focus:border-[#312ECB]',
+  focusBorderClass = 'focus:border-[var(--qd-accent)]',
 }: CallingNumberInputProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -101,7 +101,7 @@ export function CallingNumberInput({
           aria-label={`Country calling code ${selected.name} +${selected.dialCode}`}
           className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-zinc-50 hover:bg-zinc-100 disabled:opacity-60 border border-zinc-300 rounded-lg text-xs font-bold text-zinc-900 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
         >
-          <Globe className="w-3.5 h-3.5 text-[#312ECB] shrink-0" />
+          <Globe className="w-3.5 h-3.5 text-[var(--qd-accent)] shrink-0" />
           <span className="font-mono-tabular">
             {selected.iso} +{selected.dialCode}
           </span>
@@ -174,7 +174,7 @@ export function CallingNumberInput({
                     }}
                     className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-indigo-50 text-[#312ECB] font-bold'
+                        ? 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] font-bold'
                         : 'text-zinc-800 hover:bg-zinc-50'
                     }`}
                   >

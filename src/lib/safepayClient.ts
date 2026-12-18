@@ -1,4 +1,5 @@
 import { auth } from './firebase';
+import { getDynamicStatusBarColor } from './appearanceTheme';
 import {
   isRunningInsideNativeWrapper,
   resolveMobileBackendOrigin,
@@ -783,10 +784,11 @@ export function redirectToSafepayCheckout(checkoutUrl: string): boolean {
         }
       ).Capacitor;
       if (cap?.Plugins?.Browser?.open) {
+        const dynamicToolbarColor = getDynamicStatusBarColor();
         void cap.Plugins.Browser.open({
           url: checkoutUrl,
           presentationStyle: 'popover',
-          toolbarColor: '#04145E',
+          ...(dynamicToolbarColor ? { toolbarColor: dynamicToolbarColor } : {}),
         });
         return true;
       }

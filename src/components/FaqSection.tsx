@@ -136,7 +136,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
   return (
     <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
       <div>
-        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#312ECB] mb-1">
+        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--qd-accent)] mb-1">
           <HelpCircle className="w-4 h-4" />
           Help Center &amp; Customer Support
         </div>
@@ -163,7 +163,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
           {/* Email Support */}
           <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 flex flex-col justify-between gap-3">
             <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-xl bg-indigo-50 text-[#312ECB] shrink-0">
+              <div className="p-2.5 rounded-xl bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] shrink-0">
                 <Mail className="w-4 h-4" />
               </div>
               <div className="min-w-0">
@@ -172,7 +172,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
                 </div>
                 <a
                   href={SUPPORT_EMAIL_HREF}
-                  className="text-sm font-bold text-zinc-900 hover:text-[#312ECB] transition-colors break-all"
+                  className="text-sm font-bold text-zinc-900 hover:text-[var(--qd-accent)] transition-colors break-all"
                 >
                   {SUPPORT_EMAIL}
                 </a>
@@ -181,7 +181,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
             <div className="flex flex-wrap items-center gap-2">
               <a
                 href={SUPPORT_EMAIL_HREF}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold rounded-full transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-full transition-colors"
               >
                 <Mail className="w-3.5 h-3.5" />
                 Send Email
@@ -278,7 +278,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
             }}
             className={`px-3.5 py-1.5 text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               category === cat
-                ? 'bg-[#312ECB] text-white'
+                ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)]'
                 : 'text-zinc-600 hover:text-zinc-900'
             }`}
           >
@@ -301,7 +301,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
                 className="w-full px-6 py-5 text-left flex items-start justify-between gap-4 hover:bg-zinc-50/70 transition-colors cursor-pointer"
               >
                 <div className="space-y-1">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#312ECB]">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--qd-accent)]">
                     <Icon className="w-3.5 h-3.5" />
                     <span>{item.category}</span>
                   </div>
@@ -311,7 +311,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
                 </div>
                 <ChevronDown
                   className={`w-5 h-5 text-zinc-400 shrink-0 mt-1 transition-transform duration-200 ${
-                    isOpen ? 'rotate-180 text-[#312ECB]' : ''
+                    isOpen ? 'rotate-180 text-[var(--qd-accent)]' : ''
                   }`}
                 />
               </button>
@@ -351,7 +351,7 @@ export function FaqSection({ onNavigate }: FaqSectionProps) {
             </button>
             <button
               onClick={() => onNavigate('home')}
-              className="px-4 py-2 bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold rounded-full cursor-pointer"
+              className="px-4 py-2 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-full cursor-pointer"
             >
               Browse Prizes
             </button>

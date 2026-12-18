@@ -329,7 +329,7 @@ export function WinnerVideoShareBar({
       id: 'email',
       label: 'Email',
       href: `mailto:?subject=${encodedSubject}&body=${encodedCaption}`,
-      badgeClass: 'bg-indigo-600 text-white',
+      badgeClass: 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)]',
       icon: Mail,
     },
   ];
@@ -377,13 +377,13 @@ export function WinnerVideoShareBar({
     <div className={containerCls}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-extrabold">
-          <Sparkles className={isDark ? 'w-3.5 h-3.5 text-amber-300' : 'w-3.5 h-3.5 text-[#312ECB]'} />
+          <Sparkles className={isDark ? 'w-3.5 h-3.5 text-amber-300' : 'w-3.5 h-3.5 text-[var(--qd-accent)]'} />
           <span>Share Your Winner Announcement Video</span>
         </div>
         {preparingAction && (
           <span
             className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
-              isDark ? 'text-amber-200' : 'text-[#312ECB]'
+              isDark ? 'text-amber-200' : 'text-[var(--qd-accent)]'
             }`}
           >
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -401,7 +401,7 @@ export function WinnerVideoShareBar({
           className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 ${
             isDark
               ? 'bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-zinc-950'
-              : 'bg-[#312ECB] hover:bg-[#2522B4] text-white'
+              : 'bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)]'
           }`}
         >
           {preparingAction === 'native' ? (
@@ -469,7 +469,7 @@ export function WinnerVideoShareBar({
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
               isDark
                 ? 'bg-white/15 hover:bg-white/25 text-white border border-white/15'
-                : 'bg-[#312ECB] hover:bg-[#2522B4] text-white'
+                : 'bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)]'
             }`}
           >
             {copiedLink ? <Check className="w-3 h-3" /> : <Link2 className="w-3 h-3" />}

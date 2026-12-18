@@ -25,7 +25,7 @@ export function BrandLogo({
   return (
     <span className={`inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 ${className}`}>
       <span
-        className={`${dims.box} relative inline-flex items-center justify-center overflow-hidden bg-[#04114E] border border-indigo-400/30 shadow-xs shrink-0`}
+        className={`${dims.box} relative inline-flex items-center justify-center overflow-hidden bg-[var(--qd-brand-deep)] border border-[var(--qd-accent-border)] shadow-xs shrink-0`}
       >
         {!imgError ? (
           <img
@@ -45,7 +45,7 @@ export function BrandLogo({
         <span
           className={`${dims.text} font-extrabold tracking-tight text-zinc-900 font-display leading-none`}
         >
-          Qismat<span className="text-[#312ECB]">Draw</span>
+          Qismat<span className="text-[var(--qd-accent)]">Draw</span>
         </span>
       )}
     </span>

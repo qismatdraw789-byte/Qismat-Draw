@@ -23,7 +23,17 @@ import {
   type ApplicationVerifier,
   type ConfirmationResult,
 } from 'firebase/auth';
-import { collection, doc, getDoc, getDocFromServer, getDocs, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  getDocsFromServer,
+  onSnapshot,
+  query,
+  where,
+} from 'firebase/firestore';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -42,6 +52,7 @@ import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import type { AuthPromoContext } from './components/AuthModal';
 import { BrandLogo } from './components/BrandLogo';
 import type { CartItem } from './components/CartView';
+import { CountdownTimer } from './components/CountdownTimer';
 import { CurrencySelector } from './components/CurrencySelector';
 import { FooterWebShare } from './components/FooterWebShare';
 import { HomeAppDownloadBanner } from './components/HomeAppDownloadBanner';
@@ -119,9 +130,9 @@ import {
   type MobileAppConfig,
 } from './lib/mobileAppConfig';
 import {
+  applyAppearanceToDocument,
   loadCachedAppearanceSettings,
   parseFirestoreAppearanceDoc,
-  resolveAppearanceSettings,
   saveCachedAppearanceSettings,
 } from './lib/appearanceTheme';
 import {
@@ -165,9 +176,15 @@ import {
   isOfficialAnnouncementClip,
 } from './lib/winnerClipGenerator';
 import {
+  getSyncedNowMs,
   subscribeLiveDrawBroadcast,
   type LiveDrawBroadcastPayload,
 } from './lib/liveBroadcastClient';
+import {
+  evaluateCountdownZeroAutoOpen,
+  getEligibleScheduledDraws,
+  getUserConfirmedTicketCountByPrize,
+} from './lib/liveDrawAnnouncement';
 import {
   linkSafepayPaymentIds,
   prewarmSafepayConfig,
@@ -186,6 +203,7 @@ import { detectDeviceInfo } from './lib/deviceDetection';
 import { authenticateGoogleViaNativeBrowser } from './lib/mobileGoogleAuth';
 import {
   isRunningInsideNativeWrapper,
+  resolveMobileBackendOrigin,
   subscribeNativeBrowserReturn,
 } from './lib/mobileSessionBridge';
 import { fetchEmailPasswordProviderStatus } from './lib/authOtpClient';
@@ -208,6 +226,7 @@ import {
 import {
   extractDeepLinkParams,
   extractPasswordResetCode,
+  formatPktDateTime,
   getSavedPublicShareOrigin,
   isSyntheticPhoneAuthEmail,
   normalizeCallingNumberDigits,
@@ -364,10 +383,17 @@ export default function App() {
   const [draws, setDraws] = useState<DrawResult[]>([]);
   const [winnerMedia, setWinnerMedia] = useState<WinnerMediaItem[]>([]);
   const [publicConfirmedTickets, setPublicConfirmedTickets] = useState<Ticket[]>([]);
-  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(() => ({
-    ...DEFAULT_PAYMENT_SETTINGS,
-    ...(loadCachedAppearanceSettings() || {}),
-  }));
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(() => {
+    const initial: PaymentSettings = {
+      ...DEFAULT_PAYMENT_SETTINGS,
+      ...(loadCachedAppearanceSettings() || {}),
+    };
+    applyAppearanceToDocument(initial);
+    return initial;
+  });
+  const latestThemeUpdatedAtMsRef = useRef<number>(0);
+  const refreshLiveAppearanceRef = useRef<((force?: boolean) => void) | null>(null);
+  const refreshLiveCatalogRef = useRef<((force?: boolean) => void) | null>(null);
   const [rawFirestoreAndroidVersion, setRawFirestoreAndroidVersion] = useState<string | null>(null);
   const [navServerApkVersion, setNavServerApkVersion] = useState<string>('');
   const [navMobileAppConfig, setNavMobileAppConfig] = useState<MobileAppConfig | null>(null);
@@ -413,6 +439,40 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const autoLaunchedPrizeIdsRef = useRef<Set<string>>(new Set());
+  const [syncedAppNowMs, setSyncedAppNowMs] = useState<number>(() => getSyncedNowMs());
+  const [liveNowAlert, setLiveNowAlert] = useState<{
+    key: string;
+    prizeId: string;
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const autoOpenedDrawKeysRef = useRef<Set<string>>(
+    (() => {
+      if (typeof window === 'undefined') return new Set<string>();
+      try {
+        const raw = window.sessionStorage.getItem('qismatdraw_auto_opened_draw_keys');
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed)
+          ? new Set<string>(parsed.filter((item): item is string => typeof item === 'string'))
+          : new Set<string>();
+      } catch {
+        return new Set<string>();
+      }
+    })()
+  );
+  const liveNowNotifiedKeysRef = useRef<Set<string>>(new Set());
+
+  const markDrawKeyHandled = (key: string) => {
+    if (!key) return;
+    autoOpenedDrawKeysRef.current.add(key);
+    if (typeof window === 'undefined') return;
+    try {
+      const recent = Array.from(autoOpenedDrawKeysRef.current).slice(-50);
+      window.sessionStorage.setItem('qismatdraw_auto_opened_draw_keys', JSON.stringify(recent));
+    } catch {
+      // Ignore storage quota / privacy restrictions
+    }
+  };
 
   // User-scoped collections
   const [myTickets, setMyTickets] = useState<Ticket[]>([]);
@@ -667,10 +727,17 @@ export default function App() {
 
   // Capture ?prize= campaign deep-link, ?mode=resetPassword&oobCode=, and Safepay return params from URL
   useEffect(() => {
-    const unsubscribeLive = subscribeLiveDrawBroadcast(({ broadcast, viewerCount }) => {
-      setLiveBroadcast(broadcast);
-      setLiveViewerCount(viewerCount);
-    });
+    const unsubscribeLive = subscribeLiveDrawBroadcast(
+      ({ broadcast, viewerCount }) => {
+        setLiveBroadcast(broadcast);
+        setLiveViewerCount(viewerCount);
+      },
+      {
+        onScheduleRevisionChange: () => {
+          refreshLiveCatalogRef.current?.(true);
+        },
+      }
+    );
     return () => {
       unsubscribeLive();
     };
@@ -1911,13 +1978,13 @@ export default function App() {
     );
   };
 
-  // Automatically launch Live Draw Theater & Winner Announcement when a prize countdown finishes
+  // Automatically launch Live Draw Theater & Winner Announcement when a prize countdown finishes (Admin host)
   useEffect(() => {
     if (!authReady || !isAdmin || !userProfile?.uid || !autoLaunchDueDraws) return;
     if (isHostingLiveDraw || liveBroadcast?.active || autoLaunchDrawRequest) return;
 
     const checkDueDraws = () => {
-      const now = Date.now();
+      const now = getSyncedNowMs();
       const drawByPrizeId = new Set(draws.map((d) => d.prizeId));
       const confirmedByPrizeId = new Set(
         publicConfirmedTickets
@@ -1944,8 +2011,15 @@ export default function App() {
       if (!duePrize) return;
 
       autoLaunchedPrizeIdsRef.current.add(duePrize.id);
+      markDrawKeyHandled(`zero:${duePrize.id}:${duePrize.drawScheduledAt}`);
       setLiveDrawPrizeId(duePrize.id);
       setAutoLaunchDrawRequest({ prizeId: duePrize.id, nonce: Date.now() });
+      setLiveNowAlert({
+        key: `zero:${duePrize.id}:${duePrize.drawScheduledAt}`,
+        prizeId: duePrize.id,
+        title: duePrize.title,
+        subtitle: 'Live Now · Countdown Complete — Launching Draw',
+      });
       setView('live-draws');
       showToast(
         `Countdown finished for "${duePrize.title}" — Automatically launching Live Draw & Winner Announcement!`
@@ -2135,9 +2209,104 @@ export default function App() {
       }
     }, 8000);
 
+    const applyApiPrizesUpdate = (apiList: Prize[]) => {
+      if (!active || apiList.length === 0) return;
+      setPrizes((prev) => {
+        if (prev.length === 0) return apiList;
+        const apiMap = new Map(apiList.map((item) => [item.id, item]));
+        let changed = prev.length !== apiList.length;
+        const merged = apiList.map((apiPrize) => {
+          const existing = prev.find((p) => p.id === apiPrize.id);
+          if (!existing) {
+            changed = true;
+            return apiPrize;
+          }
+          if (
+            existing.drawScheduledAt !== apiPrize.drawScheduledAt ||
+            existing.drawStatus !== apiPrize.drawStatus ||
+            existing.status !== apiPrize.status ||
+            existing.soldTickets !== apiPrize.soldTickets ||
+            existing.isDisabled !== apiPrize.isDisabled
+          ) {
+            changed = true;
+            return {
+              ...existing,
+              ...apiPrize,
+              createdAt: existing.createdAt || apiPrize.createdAt,
+              updatedAt: existing.updatedAt || apiPrize.updatedAt,
+            };
+          }
+          return existing;
+        });
+        for (const oldItem of prev) {
+          if (!apiMap.has(oldItem.id)) {
+            changed = true;
+          }
+        }
+        return changed ? merged : prev;
+      });
+      setPrizesLoaded(true);
+      setCatalogSlow(false);
+      window.clearTimeout(slowTimer);
+    };
+
+    let lastCatalogSyncAt = 0;
+    const refreshLiveCatalogOnSync = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCatalogSyncAt < 1500) {
+        return;
+      }
+      lastCatalogSyncAt = now;
+
+      const prizesApiUrl = isRunningInsideNativeWrapper()
+        ? `${resolveMobileBackendOrigin()}/api/public/prizes?t=${now}`
+        : `/api/public/prizes?t=${now}`;
+      void fetch(prizesApiUrl, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      })
+        .then((resp) => (resp.ok ? resp.json() : null))
+        .then((payload: { prizes?: Prize[] } | null) => {
+          const apiList = Array.isArray(payload?.prizes) ? payload.prizes : [];
+          applyApiPrizesUpdate(apiList);
+        })
+        .catch(() => {
+          // Non-blocking HTTPS fallback
+        });
+
+      void getDocsFromServer(collection(db, 'prizes'))
+        .then((snap) => {
+          if (!active) return;
+          const list = sortPrizesList(snap.docs.map((d) => d.data() as Prize));
+          if (list.length > 0 || !snap.metadata.fromCache) {
+            setPrizes(list);
+            setPrizesLoaded(true);
+            setPrizesSyncedFromServer(true);
+            setCatalogSlow(false);
+            window.clearTimeout(slowTimer);
+          }
+        })
+        .catch(() => {
+          // Non-blocking server pull
+        });
+
+      void getDocsFromServer(collection(db, 'draws'))
+        .then((snap) => {
+          if (!active) return;
+          const list = snap.docs.map((d) => d.data() as DrawResult);
+          list.sort((a, b) => new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime());
+          setDraws(list);
+        })
+        .catch(() => {
+          // Non-blocking server pull
+        });
+    };
+
+    refreshLiveCatalogRef.current = refreshLiveCatalogOnSync;
+
     // Fast plain-HTTPS fallback so Android WhatsApp/Facebook in-app WebViews preview campaigns instantly
     // even if Firestore WebChannel streams are delayed on mobile networks.
-    void fetch('/api/public/prizes', {
+    void fetch(`/api/public/prizes?t=${Date.now()}`, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
     })
@@ -2146,10 +2315,7 @@ export default function App() {
         if (!active || resolvedViaSnapshot) return;
         const apiList = Array.isArray(payload?.prizes) ? payload.prizes : [];
         if (apiList.length > 0) {
-          setPrizes((prev) => (prev.length > 0 ? prev : apiList));
-          setPrizesLoaded(true);
-          setCatalogSlow(false);
-          window.clearTimeout(slowTimer);
+          applyApiPrizesUpdate(apiList);
         }
       })
       .catch(() => {
@@ -2237,17 +2403,16 @@ export default function App() {
       (err) => reportSnapshotError(err, OperationType.LIST, 'tickets', false)
     );
 
-    let latestSettingsUpdatedAtMs = 0;
     const applyIncomingPaymentSettings = (rawData: PaymentSettings, updatedMsHint = 0) => {
       const docUpdatedMs =
         typeof (rawData as { updatedAt?: { toMillis?: () => number } })?.updatedAt?.toMillis === 'function'
           ? (rawData as { updatedAt: { toMillis: () => number } }).updatedAt.toMillis()
           : updatedMsHint;
       if (docUpdatedMs > 0) {
-        if (docUpdatedMs < latestSettingsUpdatedAtMs) {
+        if (docUpdatedMs < latestThemeUpdatedAtMsRef.current) {
           return;
         }
-        latestSettingsUpdatedAtMs = docUpdatedMs;
+        latestThemeUpdatedAtMsRef.current = docUpdatedMs;
       }
       setRawFirestoreAndroidVersion(
         typeof rawData.androidLatestVersion === 'string' ? rawData.androidLatestVersion : ''
@@ -2277,11 +2442,11 @@ export default function App() {
     ) => {
       if (!active || !appearanceData) return;
       const { updatedAtMs = 0, ...partial } = appearanceData;
-      if (updatedAtMs > 0 && updatedAtMs < latestSettingsUpdatedAtMs) {
+      if (updatedAtMs > 0 && updatedAtMs < latestThemeUpdatedAtMsRef.current) {
         return;
       }
-      if (updatedAtMs > latestSettingsUpdatedAtMs) {
-        latestSettingsUpdatedAtMs = updatedAtMs;
+      if (updatedAtMs > latestThemeUpdatedAtMsRef.current) {
+        latestThemeUpdatedAtMsRef.current = updatedAtMs;
       }
       setPaymentSettings((prev) => {
         const next: PaymentSettings = {
@@ -2316,7 +2481,7 @@ export default function App() {
     let lastAppearanceSyncAt = 0;
     const refreshLiveAppearanceSettings = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastAppearanceSyncAt < 4000) {
+      if (!force && now - lastAppearanceSyncAt < 3000) {
         return;
       }
       lastAppearanceSyncAt = now;
@@ -2334,7 +2499,10 @@ export default function App() {
           // Fallback to plain HTTPS endpoints when mobile WebChannel/Firestore SDK check stalls
         });
 
-      void fetch('/api/public/appearance', {
+      const primaryApiUrl = isRunningInsideNativeWrapper()
+        ? `${resolveMobileBackendOrigin()}/api/public/appearance`
+        : '/api/public/appearance';
+      void fetch(primaryApiUrl, {
         cache: 'no-store',
         headers: { Accept: 'application/json' },
       })
@@ -2343,7 +2511,16 @@ export default function App() {
           applyPartialAppearance(payload?.appearance);
         })
         .catch(() => {
-          // Non-blocking fallback
+          if (!isRunningInsideNativeWrapper()) return;
+          void fetch('https://qismatdraw.ai.studio/api/public/appearance', {
+            cache: 'no-store',
+            headers: { Accept: 'application/json' },
+          })
+            .then((resp) => (resp.ok ? resp.json() : null))
+            .then((payload: { appearance?: Partial<PaymentSettings> & { updatedAtMs?: number } } | null) => {
+              applyPartialAppearance(payload?.appearance);
+            })
+            .catch(() => {});
         });
 
       void getDocFromServer(doc(db, 'settings', 'appRelease'))
@@ -2389,9 +2566,37 @@ export default function App() {
       }
     };
 
+    refreshLiveAppearanceRef.current = refreshLiveAppearanceSettings;
     refreshLiveAppearanceSettings(true);
+
+    const onOnlineRefreshTheme = () => {
+      refreshLiveAppearanceSettings(true);
+      refreshLiveCatalogOnSync(true);
+    };
+    window.addEventListener('online', onOnlineRefreshTheme);
+
+    const winBridge = window as unknown as {
+      __onQismatNativeThemeSynced?: (themeJson: string) => void;
+    };
+    const prevNativeThemeSynced = winBridge.__onQismatNativeThemeSynced;
+    winBridge.__onQismatNativeThemeSynced = (themeJson: string) => {
+      try {
+        prevNativeThemeSynced?.(themeJson);
+      } catch {
+        // Non-blocking
+      }
+      if (!active || !themeJson) return;
+      try {
+        const parsed = JSON.parse(themeJson) as Partial<PaymentSettings> & { updatedAtMs?: number };
+        applyPartialAppearance(parsed);
+      } catch {
+        // Ignore malformed native theme sync payload
+      }
+    };
+
     const unsubForegroundAppearance = subscribeNativeBrowserReturn(() => {
-      refreshLiveAppearanceSettings(false);
+      refreshLiveAppearanceSettings(true);
+      refreshLiveCatalogOnSync(true);
     });
     const appearancePollInterval = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -2445,6 +2650,16 @@ export default function App() {
 
     return () => {
       active = false;
+      if (refreshLiveAppearanceRef.current === refreshLiveAppearanceSettings) {
+        refreshLiveAppearanceRef.current = null;
+      }
+      if (refreshLiveCatalogRef.current === refreshLiveCatalogOnSync) {
+        refreshLiveCatalogRef.current = null;
+      }
+      window.removeEventListener('online', onOnlineRefreshTheme);
+      if (winBridge.__onQismatNativeThemeSynced) {
+        winBridge.__onQismatNativeThemeSynced = prevNativeThemeSynced;
+      }
       window.clearTimeout(slowTimer);
       window.clearInterval(appearancePollInterval);
       unsubForegroundAppearance();
@@ -2459,14 +2674,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const { appFontStyle } = resolveAppearanceSettings(paymentSettings);
-    if (appFontStyle === 'default') {
-      delete document.documentElement.dataset.appFont;
-    } else {
-      document.documentElement.dataset.appFont = appFontStyle;
-    }
-  }, [paymentSettings.appFontStyle]);
+    const firestoreRestUrl =
+      firebasePublicClientConfig.projectId && firebasePublicClientConfig.apiKey
+        ? `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            firebasePublicClientConfig.projectId
+          )}/databases/${encodeURIComponent(
+            firebasePublicClientConfig.databaseId || '(default)'
+          )}/documents/settings/paymentConfig?key=${encodeURIComponent(
+            firebasePublicClientConfig.apiKey
+          )}`
+        : undefined;
+    const appearanceApiUrl = isRunningInsideNativeWrapper()
+      ? `${resolveMobileBackendOrigin()}/api/public/appearance`
+      : typeof window !== 'undefined' && window.location?.origin?.startsWith('https://')
+        ? `${window.location.origin}/api/public/appearance`
+        : undefined;
+    applyAppearanceToDocument(paymentSettings, {
+      updatedAtMs: latestThemeUpdatedAtMsRef.current,
+      firestoreRestUrl,
+      appearanceApiUrl,
+    });
+  }, [
+    paymentSettings.ticketPriceColor,
+    paymentSettings.buyButtonColor,
+    paymentSettings.ticketPriceFontFamily,
+    paymentSettings.ticketPriceFontWeight,
+    paymentSettings.ticketPriceItalic,
+    paymentSettings.ticketPriceSize,
+    paymentSettings.appFontStyle,
+    publicShareOrigin,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -2648,6 +2885,7 @@ export default function App() {
       return;
     }
     const uid = userProfile.uid;
+    refreshLiveAppearanceRef.current?.(false);
 
     const unsubUserDoc = onSnapshot(
       doc(db, 'users', uid),
@@ -4380,6 +4618,157 @@ export default function App() {
     return map;
   }, [myPrizeLimits]);
 
+  const userTicketsForEligibility = useMemo(() => {
+    if (myTickets.length > 0) return myTickets;
+    if (!userProfile?.uid) return [];
+    return publicConfirmedTickets.filter((t) => t.userId === userProfile.uid);
+  }, [myTickets, publicConfirmedTickets, userProfile?.uid]);
+
+  const userConfirmedPrizeIds = useMemo(() => {
+    const counts = getUserConfirmedTicketCountByPrize(userTicketsForEligibility, userProfile?.uid);
+    return new Set(counts.keys());
+  }, [userTicketsForEligibility, userProfile?.uid]);
+
+  const hasActiveScheduledPrize = useMemo(
+    () =>
+      prizes.some(
+        (p) =>
+          !p.isDisabled &&
+          p.status !== 'completed' &&
+          p.status !== 'cancelled' &&
+          p.drawStatus !== 'completed' &&
+          (Boolean(p.drawScheduledAt) || p.drawStatus === 'live')
+      ),
+    [prizes]
+  );
+
+  useEffect(() => {
+    setSyncedAppNowMs(getSyncedNowMs());
+    if (!hasActiveScheduledPrize) return;
+    const timer = window.setInterval(() => {
+      setSyncedAppNowMs(getSyncedNowMs());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveScheduledPrize, prizes, liveBroadcast?.active, liveBroadcast?.updatedAtMs]);
+
+  const eligibleScheduledDraws = useMemo(
+    () =>
+      getEligibleScheduledDraws({
+        prizes,
+        userTickets: userTicketsForEligibility,
+        draws,
+        recentlyCompletedPrizeIds,
+        nowMs: syncedAppNowMs,
+        userId: userProfile?.uid,
+        includeAllSoldForAdmin: isAdmin,
+      }),
+    [
+      prizes,
+      userTicketsForEligibility,
+      draws,
+      recentlyCompletedPrizeIds,
+      syncedAppNowMs,
+      userProfile?.uid,
+      isAdmin,
+    ]
+  );
+
+  const dueLiveNowDraws = useMemo(
+    () => eligibleScheduledDraws.filter((entry) => entry.isLiveNow),
+    [eligibleScheduledDraws]
+  );
+
+  // Automatically open Live Draw screen + display Live Now alert when countdown reaches zero
+  // or when Admin starts a live broadcast for an eligible user.
+  useEffect(() => {
+    if (!authReady || !prizesLoaded) return;
+
+    const decision = evaluateCountdownZeroAutoOpen({
+      eligibleDraws: eligibleScheduledDraws,
+      liveBroadcast,
+      openedOrDismissedKeys: autoOpenedDrawKeysRef.current,
+      isAdmin,
+      isHostingLiveDraw,
+      hasPendingAutoLaunch: Boolean(autoLaunchDrawRequest),
+    });
+
+    if (!decision.shouldOpen || !decision.prizeId) return;
+
+    markDrawKeyHandled(decision.key);
+
+    const matchedPrize =
+      prizes.find((p) => p.id === decision.prizeId) ||
+      eligibleScheduledDraws.find((d) => d.prize.id === decision.prizeId)?.prize;
+    const resolvedTitle =
+      matchedPrize?.title || liveBroadcast?.prizeTitle || 'Official Lucky Draw';
+    const isRevealed = Boolean(liveBroadcast?.active && liveBroadcast.phase === 'revealed');
+
+    if (isRevealed && view === 'winners') {
+      return;
+    }
+
+    const subtitle =
+      decision.reason === 'broadcast_live'
+        ? isRevealed
+          ? `Winner Revealed: ${liveBroadcast?.winnerDraw?.winningTicketNumber || 'See Result'}`
+          : liveBroadcast?.phase === 'spinning'
+            ? 'Live Now · Draw Drum Spinning!'
+            : liveBroadcast?.phase === 'slowing'
+              ? 'Live Now · Winner Locking In...'
+              : 'Live Now · Draw Stage Open'
+        : 'Live Now · Countdown Complete!';
+
+    if (!liveNowNotifiedKeysRef.current.has(decision.key)) {
+      liveNowNotifiedKeysRef.current.add(decision.key);
+      setLiveNowAlert({
+        key: decision.key,
+        prizeId: decision.prizeId,
+        title: resolvedTitle,
+        subtitle,
+      });
+
+      if (isPushOptedIn() && getPushPermissionState() === 'granted') {
+        void dispatchLocalAppNotification({
+          title: `LIVE NOW: ${resolvedTitle}`,
+          body: `${subtitle} Open QismatDraw to watch the live draw.`,
+          tag: `qd-live-${decision.prizeId}`,
+          url: '/?section=live-draws',
+        });
+      }
+    }
+
+    setLiveDrawPrizeId(decision.prizeId);
+    setDismissedLiveStageKey('');
+    setAutoWatchLive(true);
+    setView('live-draws');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [
+    authReady,
+    prizesLoaded,
+    eligibleScheduledDraws,
+    liveBroadcast,
+    isAdmin,
+    isHostingLiveDraw,
+    autoLaunchDrawRequest,
+    prizes,
+    view,
+  ]);
+
+  // Clear Live Now alert automatically once the target prize completes
+  useEffect(() => {
+    if (!liveNowAlert) return;
+    const targetPrize = prizes.find((p) => p.id === liveNowAlert.prizeId);
+    const hasCompletedDraw = draws.some((d) => d.prizeId === liveNowAlert.prizeId);
+    const isCompleted =
+      hasCompletedDraw ||
+      recentlyCompletedPrizeIds.includes(liveNowAlert.prizeId) ||
+      targetPrize?.status === 'completed' ||
+      targetPrize?.drawStatus === 'completed';
+    if (isCompleted && !(liveBroadcast?.active && liveBroadcast.prizeId === liveNowAlert.prizeId)) {
+      setLiveNowAlert(null);
+    }
+  }, [liveNowAlert, prizes, draws, recentlyCompletedPrizeIds, liveBroadcast]);
+
   // Sync cart items with live Firestore prize inventory and status
   useEffect(() => {
     if (!prizesLoaded) return;
@@ -4627,6 +5016,7 @@ export default function App() {
       // Ignore history restrictions in sandboxed frames
     }
     setView(next);
+    refreshLiveAppearanceRef.current?.(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -4885,8 +5275,59 @@ export default function App() {
       )}
 
       {toastMsg && (
-        <div className="fixed top-20 right-4 z-50 bg-zinc-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg">
+        <div
+          className={`fixed right-4 z-50 bg-zinc-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg ${
+            liveNowAlert ? 'top-40 sm:top-36' : 'top-20'
+          }`}
+        >
           {toastMsg}
+        </div>
+      )}
+
+      {liveNowAlert && (
+        <div
+          role="status"
+          aria-live="assertive"
+          className="fixed top-20 right-4 left-4 sm:left-auto sm:max-w-md z-50 bg-zinc-950 border border-rose-500/40 text-white rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                LIVE NOW
+              </span>
+              <span className="text-xs font-extrabold text-white truncate">
+                {liveNowAlert.title}
+              </span>
+            </div>
+            <p className="text-[11px] text-amber-300 font-medium mt-1 truncate">
+              {liveNowAlert.subtitle}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setLiveDrawPrizeId(liveNowAlert.prizeId);
+                setDismissedLiveStageKey('');
+                setAutoWatchLive(true);
+                setView('live-draws');
+                setLiveNowAlert(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="px-3 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+            >
+              Watch Live
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveNowAlert(null)}
+              aria-label="Dismiss live now notification"
+              className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -4951,7 +5392,7 @@ export default function App() {
           </section>
         )}
 
-        {/* Global LIVE ONLINE Draw Broadcast Banner (Visible to all connected online users) */}
+        {/* Global LIVE ONLINE / Ticket-Holder Countdown Draw Broadcast Banner */}
         {(() => {
           const completedPrizeIdSet = new Set<string>([
             ...draws.map((d) => d.prizeId),
@@ -4972,13 +5413,63 @@ export default function App() {
           // An active server broadcast is always valid throughout standby -> countdown -> spinning -> slowing -> revealed
           // even after Firestore records the draw result mid-countdown.
           const activeBroadcastIsValid = Boolean(liveBroadcast?.active);
+          const dueCountdownEntry = dueLiveNowDraws[0] || null;
+          const upcomingScheduledEntry = eligibleScheduledDraws.find((d) => !d.isLiveNow) || null;
 
-          const isLiveNow = Boolean(activeBroadcastIsValid || firestoreLivePrize);
-          if (!isLiveNow) return null;
+          const isLiveNow = Boolean(
+            activeBroadcastIsValid || firestoreLivePrize || dueCountdownEntry
+          );
+          if (!isLiveNow && !upcomingScheduledEntry) return null;
 
-          const livePrizeId = liveBroadcast?.prizeId || firestoreLivePrize?.id || '';
+          if (!isLiveNow && upcomingScheduledEntry) {
+            const scheduledPrize = upcomingScheduledEntry.prize;
+            return (
+              <div className="bg-gradient-to-r from-zinc-950 via-rose-950 to-zinc-950 border-b border-rose-500/30 text-white">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                      {upcomingScheduledEntry.userTicketCount > 0
+                        ? 'YOUR DRAW COUNTDOWN'
+                        : 'SCHEDULED DRAW'}
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-white truncate">
+                      {scheduledPrize.title}
+                    </span>
+                    <span className="text-xs font-mono-tabular text-amber-300 font-semibold">
+                      · <CountdownTimer targetIso={scheduledPrize.drawScheduledAt} compact />
+                    </span>
+                    <span className="hidden sm:inline text-[11px] text-zinc-300">
+                      · {formatPktDateTime(scheduledPrize.drawScheduledAt)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLiveDrawPrizeId(scheduledPrize.id);
+                      setView('live-draws');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                  >
+                    <Radio className="w-3.5 h-3.5 text-rose-700" />
+                    <span>View Draw</span>
+                  </button>
+                </div>
+              </div>
+            );
+          }
+
+          const livePrizeId =
+            liveBroadcast?.prizeId ||
+            firestoreLivePrize?.id ||
+            dueCountdownEntry?.prize.id ||
+            '';
           const liveTitle =
-            liveBroadcast?.prizeTitle || firestoreLivePrize?.title || 'Official Lucky Draw';
+            liveBroadcast?.prizeTitle ||
+            firestoreLivePrize?.title ||
+            dueCountdownEntry?.prize.title ||
+            'Official Lucky Draw';
           const livePhaseLabel = liveBroadcast?.active
             ? liveBroadcast.phase === 'countdown'
               ? `Countdown ${liveBroadcast.countdownValue}...`
@@ -4989,7 +5480,9 @@ export default function App() {
                   : liveBroadcast.phase === 'revealed'
                     ? `Winner: ${liveBroadcast.winnerDraw?.winningTicketNumber || 'Revealed!'}`
                     : 'Live Stage Open · Starting Soon'
-            : 'Live Draw On Air';
+            : dueCountdownEntry && !firestoreLivePrize
+              ? 'Countdown Complete · Live Now'
+              : 'Live Draw On Air';
 
           return (
             <div className="bg-gradient-to-r from-zinc-950 via-rose-950 to-zinc-950 border-b border-rose-500/30 text-white">
@@ -5001,7 +5494,7 @@ export default function App() {
                     }`}
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                    {isRevealedBroadcast ? 'WINNER ANNOUNCED' : 'LIVE ONLINE'}
+                    {isRevealedBroadcast ? 'WINNER ANNOUNCED' : 'LIVE NOW'}
                   </span>
                   <span className="text-xs sm:text-sm font-bold text-white truncate">
                     {liveTitle}
@@ -5089,7 +5582,7 @@ export default function App() {
                         onClick={() => setCategoryFilter(cat)}
                         className={`px-3.5 py-1.5 text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           categoryFilter === cat
-                            ? 'bg-[#312ECB] text-white'
+                            ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)]'
                             : 'text-zinc-600 hover:text-zinc-900'
                         }`}
                       >
@@ -5141,7 +5634,7 @@ export default function App() {
                         userProfile &&
                         seedStarterCatalogIfEmpty(userProfile.uid, userProfile.email)
                       }
-                      className="px-6 py-3 bg-[#312ECB] hover:bg-[#2522B4] text-white text-sm font-bold rounded-full cursor-pointer"
+                      className="px-6 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-full cursor-pointer"
                     >
                       Publish Starter Campaigns
                     </button>
@@ -5151,7 +5644,7 @@ export default function App() {
                         setAuthModalMode('login');
                         setAuthModalOpen(true);
                       }}
-                      className="px-6 py-3 bg-[#312ECB] hover:bg-[#2522B4] text-white text-sm font-bold rounded-full cursor-pointer"
+                      className="px-6 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-full cursor-pointer"
                     >
                       Sign In to Continue
                     </button>
@@ -5166,6 +5659,7 @@ export default function App() {
                           key={prize.id}
                           prize={prize}
                           winnerDraw={drawByPrizeId.get(prize.id)}
+                          hasPurchasedTicket={userConfirmedPrizeIds.has(prize.id)}
                           paymentSettings={paymentSettings}
                           formatMoney={formatMoney}
                           onBuyTicket={handleRequestBuyTicket}
@@ -5236,6 +5730,7 @@ export default function App() {
                                 key={prize.id}
                                 prize={prize}
                                 winnerDraw={drawByPrizeId.get(prize.id)}
+                                hasPurchasedTicket={userConfirmedPrizeIds.has(prize.id)}
                                 paymentSettings={paymentSettings}
                                 formatMoney={formatMoney}
                                 onBuyTicket={handleRequestBuyTicket}
@@ -5324,7 +5819,7 @@ export default function App() {
                   </h2>
                   <button
                     onClick={() => setView('winners')}
-                    className="text-xs font-bold text-[#312ECB] hover:underline cursor-pointer"
+                    className="text-xs font-bold text-[var(--qd-accent)] hover:underline cursor-pointer"
                   >
                     All Winners & Proofs
                   </button>
@@ -5383,7 +5878,7 @@ export default function App() {
                                 <strong className="text-zinc-900">{d.winnerDisplayName}</strong>
                               </div>
                               <div className="inline-flex items-center gap-1.5 shrink-0">
-                                <span className="font-mono-tabular text-xs font-extrabold text-[#312ECB]">
+                                <span className="font-mono-tabular text-xs font-extrabold text-[var(--qd-accent)]">
                                   {d.winningTicketNumber}
                                 </span>
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
@@ -5402,7 +5897,7 @@ export default function App() {
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-10">
               <div className="bg-white border border-zinc-200 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#312ECB]">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--qd-accent)]">
                     <ShieldCheck className="w-4 h-4" />
                     Worldwide Cards · Zero Overselling · Immutable Draw Proofs
                   </div>
@@ -5457,6 +5952,9 @@ export default function App() {
               onDismissLiveStage={(sessionId, phase) => {
                 const key = phase === 'standby' ? `${sessionId}:standby` : `${sessionId}:active`;
                 setDismissedLiveStageKey(key);
+                if (liveBroadcast?.sessionId && liveBroadcast.sessionId === sessionId) {
+                  markDrawKeyHandled(`broadcast:${sessionId}:${liveBroadcast.phase || 'active'}`);
+                }
               }}
               onHostingLiveChange={setIsHostingLiveDraw}
               recentlyCompletedPrizeIds={recentlyCompletedPrizeIds}
@@ -5677,7 +6175,7 @@ export default function App() {
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold font-mono-tabular cursor-pointer transition-colors ${
                     navAppUpdateState.hasUpdate
                       ? 'bg-[#FF2A6D]/10 text-[#C9184A] border border-[#FF2A6D]/30 hover:bg-[#FF2A6D]/20'
-                      : 'bg-indigo-50 text-[#312ECB] border border-indigo-200/80 hover:bg-indigo-100'
+                      : 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] border border-[var(--qd-accent-border)] hover:bg-[var(--qd-accent-soft-hover)]'
                   }`}
                 >
                   <span>v{navAppUpdateState.installedVersion}</span>
@@ -5711,7 +6209,7 @@ export default function App() {
               <button onClick={() => handleNavigate('rules')} className="hover:text-zinc-900 cursor-pointer">
                 {t('footer.rulesRefund')}
               </button>
-              <button onClick={() => handleNavigate('download')} className="hover:text-[#312ECB] font-semibold cursor-pointer">
+              <button onClick={() => handleNavigate('download')} className="hover:text-[var(--qd-accent)] font-semibold cursor-pointer">
                 {t('footer.mobileAppDownload')}
               </button>
               <button onClick={() => setAboutModalOpen(true)} className="hover:text-zinc-900 cursor-pointer">
@@ -5726,9 +6224,9 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <a
                 href={SUPPORT_EMAIL_HREF}
-                className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-[#312ECB] transition-colors"
+                className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-[var(--qd-accent)] transition-colors"
               >
-                <Mail className="w-3.5 h-3.5 text-[#312ECB]" />
+                <Mail className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                 {SUPPORT_EMAIL}
               </a>
               <a

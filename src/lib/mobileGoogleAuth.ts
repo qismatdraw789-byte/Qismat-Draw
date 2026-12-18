@@ -1,4 +1,5 @@
 import { GoogleAuthProvider, type AuthCredential } from 'firebase/auth';
+import { getDynamicStatusBarColor } from './appearanceTheme';
 import {
   isRunningInsideNativeWrapper,
   resolveMobileBackendOrigin,
@@ -250,10 +251,11 @@ export async function authenticateGoogleViaNativeBrowser(
           });
         }
 
+        const dynamicToolbarColor = getDynamicStatusBarColor();
         await browserPlugin.open!({
           url: bridgeUrl,
           presentationStyle: 'popover',
-          toolbarColor: '#04145E',
+          ...(dynamicToolbarColor ? { toolbarColor: dynamicToolbarColor } : {}),
         });
       } catch (openErr) {
         finishWithError(

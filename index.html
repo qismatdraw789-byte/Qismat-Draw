@@ -144,12 +144,89 @@
             );
           };
         }
+        (function hydratePreBootTheme() {
+          try {
+            var raw = null;
+            try {
+              raw = window.localStorage && window.localStorage.getItem('qismatdraw_cached_appearance_v1');
+            } catch (e) {}
+            if (!raw && window.QismatNativeUpdater && typeof window.QismatNativeUpdater.getCachedThemeConfig === 'function') {
+              try {
+                raw = window.QismatNativeUpdater.getCachedThemeConfig();
+              } catch (e2) {}
+            }
+            if (!raw) return;
+            var cfg = JSON.parse(raw);
+            if (!cfg || typeof cfg !== 'object') return;
+            var hexRe = /^#[0-9A-Fa-f]{6}$/;
+            var buyColor = hexRe.test(String(cfg.buyButtonColor || '').trim())
+              ? String(cfg.buyButtonColor).trim().toUpperCase()
+              : '#312ECB';
+            var priceColor = hexRe.test(String(cfg.ticketPriceColor || '').trim())
+              ? String(cfg.ticketPriceColor).trim().toUpperCase()
+              : '#FF4D4D';
+            var parseRgb = function (hex) {
+              return [
+                parseInt(hex.slice(1, 3), 16),
+                parseInt(hex.slice(3, 5), 16),
+                parseInt(hex.slice(5, 7), 16)
+              ];
+            };
+            var darken = function (hex, amount) {
+              var rgb = parseRgb(hex);
+              var f = Math.max(0, Math.min(1, 1 - amount));
+              var ch = function (n) {
+                return Math.max(0, Math.min(255, Math.round(n * f)))
+                  .toString(16)
+                  .padStart(2, '0')
+                  .toUpperCase();
+              };
+              return '#' + ch(rgb[0]) + ch(rgb[1]) + ch(rgb[2]);
+            };
+            var isLight = function (hex) {
+              var rgb = parseRgb(hex);
+              return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 > 0.68;
+            };
+            var isDef = buyColor === '#312ECB';
+            var statusBar = hexRe.test(String(cfg.statusBarColor || '').trim())
+              ? String(cfg.statusBarColor).trim().toUpperCase()
+              : isDef ? '#0B227A' : buyColor;
+            var brandDeep = hexRe.test(String(cfg.brandDeepBg || '').trim())
+              ? String(cfg.brandDeepBg).trim().toUpperCase()
+              : isDef ? '#04145E' : darken(buyColor, 0.56);
+            var brandDeepEnd = isDef ? '#0B227A' : darken(buyColor, 0.34);
+            var buyHover = isDef ? '#2522B4' : darken(buyColor, 0.16);
+            var buyIsLight = isLight(buyColor);
+            var rgbBuy = parseRgb(buyColor);
+            var rootEl = document.documentElement;
+            if (cfg.appFontStyle && cfg.appFontStyle !== 'default') {
+              rootEl.dataset.appFont = String(cfg.appFontStyle);
+            } else {
+              delete rootEl.dataset.appFont;
+            }
+            rootEl.style.setProperty('--qd-buy-btn', buyColor);
+            rootEl.style.setProperty('--qd-buy-btn-hover', buyHover);
+            rootEl.style.setProperty('--qd-buy-btn-text', buyIsLight ? '#18181B' : '#FFFFFF');
+            rootEl.style.setProperty('--qd-accent', buyIsLight ? '#18181B' : buyColor);
+            rootEl.style.setProperty('--qd-accent-soft', 'rgba(' + rgbBuy[0] + ',' + rgbBuy[1] + ',' + rgbBuy[2] + ',0.09)');
+            rootEl.style.setProperty('--qd-accent-soft-hover', 'rgba(' + rgbBuy[0] + ',' + rgbBuy[1] + ',' + rgbBuy[2] + ',0.16)');
+            rootEl.style.setProperty('--qd-accent-border', 'rgba(' + rgbBuy[0] + ',' + rgbBuy[1] + ',' + rgbBuy[2] + ',0.28)');
+            rootEl.style.setProperty('--qd-accent-shadow', 'rgba(' + rgbBuy[0] + ',' + rgbBuy[1] + ',' + rgbBuy[2] + ',0.22)');
+            rootEl.style.setProperty('--qd-brand-deep', brandDeep);
+            rootEl.style.setProperty('--qd-brand-deep-end', brandDeepEnd);
+            rootEl.style.setProperty('--qd-status-bar', statusBar);
+            rootEl.style.setProperty('--qd-price-color', priceColor);
+            rootEl.style.setProperty('--qd-price-on-light', isLight(priceColor) ? (buyIsLight ? '#18181B' : buyColor) : priceColor);
+            var metaTheme = document.querySelector('meta[name="theme-color"]');
+            if (metaTheme) metaTheme.setAttribute('content', statusBar);
+          } catch (e3) {}
+        })();
         function showBootFallback(msg) {
           if (window.__QISMAT_MOUNTED__) return;
           var root = document.getElementById('root');
           if (!root) return;
           root.innerHTML =
-            '<div style="min-height:100vh;background:#04145E;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">' +
+            '<div style="min-height:100vh;background:var(--qd-brand-deep,#04145E);color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;font-family:var(--font-body,system-ui,-apple-system,sans-serif);text-align:center;">' +
             '<div style="max-width:420px;width:100%;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);border-radius:20px;padding:24px;">' +
             '<div style="font-size:20px;font-weight:800;margin-bottom:8px;">Qismat<span style="color:#FCD34D;">Draw</span></div>' +
             '<p style="font-size:13px;color:#CBD5E1;line-height:1.5;margin:0 0 14px;">Unable to start the app on this device view. Please tap Reload below.</p>' +
@@ -175,7 +252,7 @@
   </head>
   <body class="bg-[#FAFAF9] text-zinc-900 antialiased selection:bg-emerald-900 selection:text-white">
     <div id="root">
-      <div style="min-height:100vh;background:#04145E;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
+      <div style="min-height:100vh;background:var(--qd-brand-deep,#04145E);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:var(--font-body,system-ui,-apple-system,sans-serif);text-align:center;">
         <img src="/pwa-192x192.png?v=2" alt="QismatDraw" style="width:84px;height:84px;border-radius:22px;object-fit:cover;box-shadow:0 16px 40px rgba(0,0,0,0.35);margin-bottom:16px;" />
         <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;">Qismat<span style="color:#FCD34D;">Draw</span></div>
         <div style="font-size:12px;color:#C7D2FE;margin-top:6px;">Loading Verified PKR Draws...</div>

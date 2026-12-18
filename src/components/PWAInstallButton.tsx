@@ -114,7 +114,7 @@ export function PWAInstallButton({
           type="button"
           onClick={handleClick}
           title="Download QismatDraw App (Android APK & iPhone iOS)"
-          className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-[#312ECB] bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span>{label}</span>
@@ -126,7 +126,7 @@ export function PWAInstallButton({
           type="button"
           onClick={handleClick}
           title="Download QismatDraw App"
-          className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-[#312ECB] bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span>App</span>
@@ -137,7 +137,7 @@ export function PWAInstallButton({
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold text-[#312ECB] bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 cursor-pointer"
+          className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold text-[var(--qd-accent)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] cursor-pointer"
         >
           <span className="inline-flex items-center gap-2">
             <Smartphone className="w-4 h-4 shrink-0" />
@@ -151,7 +151,7 @@ export function PWAInstallButton({
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[#312ECB] text-xs font-semibold transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] text-[var(--qd-accent)] text-xs font-semibold transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span>
@@ -169,7 +169,7 @@ export function PWAInstallButton({
           type="button"
           onClick={handleClick}
           title="Download Qismat Draw App on Android or iPhone"
-          className="w-full min-h-[46px] py-2.5 px-4 bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-[#312ECB] text-sm font-semibold rounded-full transition-colors flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full min-h-[46px] py-2.5 px-4 bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] border border-[var(--qd-accent-border)] text-[var(--qd-accent)] text-sm font-semibold rounded-full transition-colors flex items-center justify-center gap-2 cursor-pointer"
         >
           <Download className="w-4 h-4 shrink-0" />
           <span>{isAndroid ? 'Get Android App' : isIOS ? 'Get iPhone App' : 'Get QismatDraw App'}</span>

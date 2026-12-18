@@ -42,6 +42,7 @@ import {
   phoneToAuthEmail,
 } from './formatters';
 import { isRunningInsideNativeWrapper } from './mobileSessionBridge';
+import { notifyLiveDrawScheduleSync } from './liveBroadcastClient';
 import { notifyGharKaDastarkhwanPaymentConfirmed } from './gharKaDastarkhwanClient';
 import { SUPPORT_EMAIL, SUPPORT_PHONE_DISPLAY } from './supportConfig';
 import { dispatchWinnerNotificationsServer } from './winnerNotificationHelper';
@@ -3056,6 +3057,59 @@ export async function deleteWinnerAnnouncement(
   }
 }
 
+async function notifyTicketHoldersOfDrawSchedule(
+  prizeId: string,
+  prizeTitle: string,
+  scheduledIso: string
+): Promise<void> {
+  void notifyLiveDrawScheduleSync(prizeId);
+  if (!prizeId || !scheduledIso) return;
+  try {
+    const parsed = new Date(scheduledIso);
+    if (Number.isNaN(parsed.getTime())) return;
+    const formattedSchedule = parsed.toLocaleString('en-PK', {
+      timeZone: 'Asia/Karachi',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+    const ticketsSnap = await getDocs(
+      query(
+        collection(db, 'tickets'),
+        where('prizeId', '==', prizeId),
+        where('status', '==', 'confirmed')
+      )
+    );
+    const holderIds = new Set<string>();
+    ticketsSnap.forEach((docSnap) => {
+      const t = docSnap.data() as Ticket;
+      if (t?.userId) holderIds.add(t.userId);
+    });
+    if (holderIds.size === 0) return;
+
+    await commitBatchedWrites(
+      Array.from(holderIds).map((holderId) => (batch) => {
+        const notifId = generateId('ntf');
+        batch.set(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: holderId,
+          title: 'Live Draw Countdown Started',
+          message: `The live draw for ${prizeTitle} is scheduled for ${formattedSchedule} PKT. Your countdown is live — the Live Draw screen will open automatically at zero.`.slice(
+            0,
+            500
+          ),
+          type: 'draw_scheduled' as NotificationType,
+          prizeId,
+          read: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      })
+    );
+  } catch {
+    // Non-blocking notification dispatch
+  }
+}
+
 export async function setPrizeLiveDrawStatus(
   prizeId: string,
   nextDrawStatus: 'live' | 'scheduled'
@@ -3075,6 +3129,7 @@ export async function setPrizeLiveDrawStatus(
         updatedAt: serverTimestamp(),
       });
     });
+    void notifyLiveDrawScheduleSync(prizeId);
   } catch {
     // Non-blocking Firestore live flag update
   }
@@ -3098,6 +3153,7 @@ export async function updatePrizeDrawSchedule(
   const prizeRef = doc(db, 'prizes', prize.id);
   const logId = generateId('audit');
   const safeEmail = (adminEmail || 'qismatdraw@gmail.com').trim().slice(0, 160);
+  let prizeTitleForNotif = prize.title;
 
   try {
     await runTransaction(db, async (tx) => {
@@ -3106,6 +3162,7 @@ export async function updatePrizeDrawSchedule(
         throw new Error('Prize record not found.');
       }
       const livePrize = snap.data() as Prize;
+      prizeTitleForNotif = livePrize.title || prize.title;
       if (livePrize.status === 'completed' || livePrize.drawStatus === 'completed') {
         throw new Error('This draw has already completed and its date can no longer be changed.');
       }
@@ -3135,6 +3192,7 @@ export async function updatePrizeDrawSchedule(
         createdAt: serverTimestamp(),
       });
     });
+    void notifyTicketHoldersOfDrawSchedule(prize.id, prizeTitleForNotif, normalizedIso);
     return normalizedIso;
   } catch (err) {
     if (err instanceof Error && !err.message.includes('Missing or insufficient permissions')) {
@@ -3412,8 +3470,10 @@ export async function createOrUpdatePrize(
       let nextStatus = input.status || 'active';
       let nextDrawStatus = input.drawStatus || (input.drawScheduledAt ? 'scheduled' : 'pending');
       let nextIsDisabled = Boolean(input.isDisabled);
+      let previousSchedule = '';
       if (existingSnap.exists()) {
         const existingData = existingSnap.data() as Prize;
+        previousSchedule = existingData.drawScheduledAt || '';
         const reservedCount = (existingData.soldTickets || 0) + (existingData.pendingTickets || 0);
         if (totalTickets < reservedCount) {
           throw new Error(
@@ -3449,6 +3509,15 @@ export async function createOrUpdatePrize(
         isDisabled: nextIsDisabled,
         updatedAt: serverTimestamp(),
       });
+      if (input.drawScheduledAt && input.drawScheduledAt !== previousSchedule) {
+        void notifyTicketHoldersOfDrawSchedule(prizeId, cleanTitle, input.drawScheduledAt);
+      } else {
+        void notifyLiveDrawScheduleSync(prizeId);
+      }
+    }
+
+    if (!isEdit) {
+      void notifyLiveDrawScheduleSync(prizeId);
     }
 
     const logId = generateId('log');

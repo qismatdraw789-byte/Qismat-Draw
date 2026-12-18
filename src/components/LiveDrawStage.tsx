@@ -39,6 +39,7 @@ import {
 } from '../lib/drawService';
 import {
   endLiveDrawBroadcast,
+  getSyncedNowMs,
   publishLiveDrawBroadcast,
   type LiveBroadcastPhase,
   type LiveBroadcastWinnerSummary,
@@ -97,6 +98,7 @@ function isSoldAwaitingDrawPrize(p: Prize, completedPrizeIds: Set<string>): bool
     p.status === 'draw_scheduled' ||
     p.drawStatus === 'scheduled' ||
     p.drawStatus === 'live' ||
+    Boolean(p.drawScheduledAt && p.soldTickets > 0) ||
     (p.totalTickets > 0 && p.soldTickets >= p.totalTickets)
   );
 }
@@ -407,6 +409,9 @@ export function LiveDrawStage({
     if (!autoWatchLive) return;
     const livePrizeId =
       (liveBroadcast?.active ? liveBroadcast.prizeId : '') ||
+      (initialPrizeId && drawCandidates.some((p) => p.id === initialPrizeId)
+        ? initialPrizeId
+        : '') ||
       drawCandidates.find((p) => p.drawStatus === 'live')?.id ||
       '';
     if (livePrizeId && drawCandidates.some((p) => p.id === livePrizeId)) {
@@ -421,7 +426,15 @@ export function LiveDrawStage({
     } else if (!liveBroadcast?.active) {
       onConsumeAutoWatch?.();
     }
-  }, [autoWatchLive, liveBroadcast?.active, liveBroadcast?.prizeId, drawCandidates, isMuted, onConsumeAutoWatch]);
+  }, [
+    autoWatchLive,
+    initialPrizeId,
+    liveBroadcast?.active,
+    liveBroadcast?.prizeId,
+    drawCandidates,
+    isMuted,
+    onConsumeAutoWatch,
+  ]);
 
   // Automatically open the Full-Screen Live Draw Theater for connected viewers the instant
   // the admin starts the live draw ("countdown" / "spinning" / "slowing" / "revealed") or opens the stage.
@@ -628,6 +641,23 @@ export function LiveDrawStage({
     theaterPhase === 'slowing' ||
     isViewerAnimatingSuspense;
   const completedDraw = isAnimatingSuspense ? undefined : rawCompletedDraw;
+
+  const [syncedNowTick, setSyncedNowTick] = useState<number>(() => getSyncedNowMs());
+  useEffect(() => {
+    if (!activePrize?.drawScheduledAt) return;
+    const targetMs = Date.parse(activePrize.drawScheduledAt);
+    if (!Number.isFinite(targetMs)) return;
+    setSyncedNowTick(getSyncedNowMs());
+    if (targetMs <= getSyncedNowMs()) return;
+    const id = window.setInterval(() => {
+      const now = getSyncedNowMs();
+      setSyncedNowTick(now);
+      if (now >= targetMs) {
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activePrize?.id, activePrize?.drawScheduledAt]);
 
   const eligiblePool = useMemo(() => {
     if (!activePrize) return [];
@@ -1644,12 +1674,20 @@ export function LiveDrawStage({
       ? 0
       : Math.max(0, activePrize.totalTickets - activePrize.soldTickets);
   const effectiveCountdownIso = activePrize.drawScheduledAt || fallbackDrawIso;
+  const isCountdownDueNow = Boolean(
+    !completedDraw &&
+      activePrize.soldTickets > 0 &&
+      activePrize.drawScheduledAt &&
+      Number.isFinite(Date.parse(activePrize.drawScheduledAt)) &&
+      Date.parse(activePrize.drawScheduledAt) <= syncedNowTick
+  );
   const modalDraw = revealedDrawOverride || rawCompletedDraw || null;
   const hasCustomMusic = Boolean(musicConfig.suspenseTrackUrl || musicConfig.winnerTrackUrl);
   const isLiveOnlineBanner = Boolean(
     isHostingLiveRef.current ||
       (liveBroadcast?.active && liveBroadcast.prizeId === activePrize.id) ||
-      activePrize.drawStatus === 'live'
+      activePrize.drawStatus === 'live' ||
+      isCountdownDueNow
   );
   const activeCandidateIndex = Math.max(
     0,
@@ -1848,7 +1886,7 @@ export function LiveDrawStage({
                       <button
                         type="button"
                         onClick={() => onRelaunchPrize(activePrize)}
-                        className="min-h-[38px] py-1.5 px-2.5 bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-semibold rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                        className="min-h-[38px] py-1.5 px-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-semibold rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Relaunch</span>
@@ -1905,7 +1943,7 @@ export function LiveDrawStage({
                     <button
                       type="button"
                       onClick={() => handleOpenScheduleEditor(effectiveCountdownIso)}
-                      className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 border border-rose-200 hover:border-[#312ECB] hover:text-[#312ECB] text-[11px] font-semibold text-zinc-800 transition-colors cursor-pointer shrink-0"
+                      className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 border border-rose-200 hover:border-[var(--qd-buy-btn)] hover:text-[var(--qd-accent)] text-[11px] font-semibold text-zinc-800 transition-colors cursor-pointer shrink-0"
                     >
                       <Pencil className="w-3 h-3" />
                       <span>Modify Date</span>
@@ -1931,7 +1969,7 @@ export function LiveDrawStage({
                           type="date"
                           value={scheduleDate}
                           onChange={(e) => setScheduleDate(e.target.value)}
-                          className="w-full min-h-[38px] px-2 py-1.5 text-base sm:text-xs font-mono-tabular bg-white border border-zinc-300 rounded-lg text-zinc-900 focus:outline-none focus:border-[#312ECB]"
+                          className="w-full min-h-[38px] px-2 py-1.5 text-base sm:text-xs font-mono-tabular bg-white border border-zinc-300 rounded-lg text-zinc-900 focus:outline-none focus:border-[var(--qd-buy-btn)]"
                         />
                       </label>
                       <label className="block space-y-1">
@@ -1942,7 +1980,7 @@ export function LiveDrawStage({
                           type="time"
                           value={scheduleTime}
                           onChange={(e) => setScheduleTime(e.target.value)}
-                          className="w-full min-h-[38px] px-2 py-1.5 text-base sm:text-xs font-mono-tabular bg-white border border-zinc-300 rounded-lg text-zinc-900 focus:outline-none focus:border-[#312ECB]"
+                          className="w-full min-h-[38px] px-2 py-1.5 text-base sm:text-xs font-mono-tabular bg-white border border-zinc-300 rounded-lg text-zinc-900 focus:outline-none focus:border-[var(--qd-buy-btn)]"
                         />
                       </label>
                     </div>
@@ -1951,7 +1989,7 @@ export function LiveDrawStage({
                         type="button"
                         disabled={savingSchedule}
                         onClick={() => void handleSaveSchedule(activePrize)}
-                        className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-xs font-bold transition-colors cursor-pointer"
+                        className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold transition-colors cursor-pointer"
                       >
                         <Save className="w-3.5 h-3.5" />
                         <span>{savingSchedule ? 'Saving...' : 'Save Date & Time'}</span>
@@ -2082,7 +2120,7 @@ export function LiveDrawStage({
                         disabled={isDrawing}
                         className="min-h-[36px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 disabled:opacity-50 text-zinc-800 text-[11px] font-semibold transition-colors cursor-pointer"
                       >
-                        <Music className="w-3.5 h-3.5 text-[#312ECB]" />
+                        <Music className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                         <span>{hasCustomMusic ? 'Music' : 'Add Music'}</span>
                       </button>
                       <button
@@ -2318,6 +2356,7 @@ export function LiveDrawStage({
             initialMusicPanelOpen={initialMusicPanelOpen}
             auditVerified={effectiveModalDraw ? (auditVerification[effectiveModalDraw.id] ?? null) : null}
             isLiveOnline={isLiveOnlineNow}
+            isCountdownDue={isCountdownDueNow}
             liveViewerCount={liveViewerCount}
             isLiveViewerMode={syncedViewerActive}
             liveEligibleCount={

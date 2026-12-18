@@ -11,12 +11,15 @@ import {
   GharKaDastarkhwanWebhookManager,
   fetchAuthoritativePaymentSnapshotFromFirestore,
   getGharKaDastarkhwanConfig,
+  getGharKaDastarkhwanInboundAuthConfig,
+  verifyGharKaDastarkhwanApiKey,
   verifyGharKaDastarkhwanWebhookSignature,
   type GharKaDastarkhwanTriggerSource,
 } from './server/gharKaDastarkhwanWebhook.ts';
 import {
   buildCashmaalCheckoutFields,
   processCashmaalIpn,
+  processForwardedCashmaalConfirmation,
   renderCashmaalCheckoutRedirectHtml,
   resolveCashmaalConfig,
   verifyCashmaalByCmTid,
@@ -2284,7 +2287,7 @@ async function startServer() {
               : parsed.imageUrl,
         });
       }
-      publicPrizesListCache = { prizes: list, expiresAt: Date.now() + 30_000 };
+      publicPrizesListCache = { prizes: list, expiresAt: Date.now() + 3_000 };
       return list;
     } catch {
       return [];
@@ -3619,6 +3622,123 @@ async function startServer() {
     }
   );
 
+  // Ghar Ka Dastarkhwan shared CashMaal IPN forwarder MUST be registered BEFORE express.json()
+  // so HMAC-SHA256 verification uses the exact raw request body bytes.
+  app.post(
+    '/api/integrations/gharkadastarkhwan/cashmaal-confirmed',
+    express.raw({ type: '*/*', limit: '1mb' }),
+    (req: Request, res: Response) => {
+      try {
+        const authCfg = getGharKaDastarkhwanInboundAuthConfig(process.env);
+        if (!authCfg.configured) {
+          res.status(503).json({
+            ok: false,
+            code: 'GKD_INBOUND_AUTH_UNCONFIGURED',
+            error:
+              authCfg.configError ||
+              'Ghar Ka Dastarkhwan inbound credentials are not configured.',
+          });
+          return;
+        }
+
+        const headerStr = (val: string | string[] | undefined): string =>
+          Array.isArray(val) ? String(val[0] || '') : String(val || '');
+
+        const apiKeyCheck = verifyGharKaDastarkhwanApiKey({
+          apiKeyHeader: headerStr(req.headers['x-api-key']),
+          authorizationHeader: headerStr(req.headers.authorization),
+          expectedApiKey: authCfg.apiKey,
+        });
+        if (!apiKeyCheck.valid) {
+          res.status(401).json({
+            ok: false,
+            code: 'INVALID_API_KEY',
+            error: apiKeyCheck.reason || 'Invalid API key.',
+          });
+          return;
+        }
+
+        const rawBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+        const rawBody = rawBuffer.toString('utf8');
+        if (!rawBody) {
+          res.status(400).json({
+            ok: false,
+            code: 'EMPTY_PAYLOAD',
+            error: 'Empty CashMaal confirmation payload.',
+          });
+          return;
+        }
+
+        const timestampHeader = headerStr(req.headers['x-webhook-timestamp']);
+        const signatureHeader =
+          headerStr(req.headers['x-webhook-signature']) ||
+          headerStr(req.headers['x-qismatdraw-signature']);
+        const sigCheck = verifyGharKaDastarkhwanWebhookSignature({
+          rawBody,
+          timestampHeader,
+          signatureHeader,
+          secret: authCfg.webhookSecret,
+          maxAgeSeconds: 300,
+        });
+        if (!sigCheck.valid) {
+          res.status(401).json({
+            ok: false,
+            code: 'INVALID_SIGNATURE',
+            error: sigCheck.reason || 'Invalid webhook signature.',
+          });
+          return;
+        }
+
+        let payload: unknown;
+        try {
+          payload = JSON.parse(rawBody);
+        } catch {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_JSON',
+            error: 'Malformed JSON payload.',
+          });
+          return;
+        }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_PAYLOAD',
+            error: 'Confirmation payload must be a JSON object.',
+          });
+          return;
+        }
+
+        const eventIdHeader = (
+          headerStr(req.headers['x-webhook-event-id']) ||
+          headerStr(req.headers['x-webhook-idempotency-key'])
+        ).trim();
+        const cmCfg = resolveCashmaalConfig(process.env);
+        const outcome = processForwardedCashmaalConfirmation({
+          payload: payload as Record<string, unknown>,
+          eventId: eventIdHeader || undefined,
+          config: cmCfg,
+          orders: safepayState.orders,
+          processedWebhookEvents: safepayState.processedWebhookEvents,
+          releaseHolds: releaseHoldsForOrder,
+          defaultFailureReason: defaultFailureReasonForStatus,
+        });
+
+        if (outcome.changed) {
+          saveSafepayStore(safepayStoreFile, safepayState);
+        }
+
+        res.status(outcome.httpStatus).json(outcome.body);
+      } catch (error) {
+        res.status(500).json({
+          ok: false,
+          code: 'INTERNAL_ERROR',
+          error: error instanceof Error ? error.message : 'Unable to process CashMaal confirmation.',
+        });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -4802,9 +4922,9 @@ async function startServer() {
   });
 
   app.get('/api/public/prizes', async (_req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     const prizes = await fetchPublicPrizesList(3500);
-    res.json({ prizes });
+    res.json({ prizes, serverNowMs: Date.now(), scheduleRevision: liveScheduleRevision });
   });
 
   app.get('/api/public/appearance', async (_req: Request, res: Response) => {
@@ -6462,6 +6582,8 @@ async function startServer() {
           cmTid: knownCmTid,
           config: cmCfg,
           order,
+          orders: safepayState.orders,
+          processedWebhookEvents: safepayState.processedWebhookEvents,
           releaseHolds: releaseHoldsForOrder,
           defaultFailureReason: defaultFailureReasonForStatus,
         });
@@ -8424,8 +8546,8 @@ async function startServer() {
       const orderPrefix =
         gwId === 'cashmaal'
           ? purpose === 'wallet_topup'
-            ? 'QDWC'
-            : 'QDC'
+            ? 'QD-WCM'
+            : 'QD-CM'
           : purpose === 'wallet_topup'
             ? 'QDWV'
             : 'QDV';
@@ -9361,6 +9483,7 @@ async function startServer() {
 
   let currentLiveBroadcast: ServerLiveBroadcastState | null = null;
   let revealedBroadcastExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+  let liveScheduleRevision = 1;
   const liveDrawSseClients = new Set<Response>();
 
   const clearRevealedExpiryTimer = () => {
@@ -9388,11 +9511,15 @@ async function startServer() {
     return currentLiveBroadcast;
   };
 
+  const getLiveDrawEnvelope = () => ({
+    broadcast: getActiveLiveBroadcast(),
+    viewerCount: liveDrawSseClients.size,
+    serverNowMs: Date.now(),
+    scheduleRevision: liveScheduleRevision,
+  });
+
   const pushLiveBroadcastToAll = () => {
-    const payload = JSON.stringify({
-      broadcast: getActiveLiveBroadcast(),
-      viewerCount: liveDrawSseClients.size,
-    });
+    const payload = JSON.stringify(getLiveDrawEnvelope());
     const frame = `event: state\ndata: ${payload}\n\n`;
     for (const client of Array.from(liveDrawSseClients)) {
       try {
@@ -10926,10 +11053,7 @@ async function startServer() {
 
   app.get('/api/live-draw/state', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.json({
-      broadcast: getActiveLiveBroadcast(),
-      viewerCount: liveDrawSseClients.size,
-    });
+    res.json(getLiveDrawEnvelope());
   });
 
   app.get('/api/live-draw/stream', (req: Request, res: Response) => {
@@ -10946,17 +11070,43 @@ async function startServer() {
 
     const heartbeat = setInterval(() => {
       try {
-        res.write(': ping\n\n');
+        const pingPayload = JSON.stringify({
+          serverNowMs: Date.now(),
+          scheduleRevision: liveScheduleRevision,
+        });
+        res.write(`event: ping\ndata: ${pingPayload}\n\n`);
       } catch {
         clearInterval(heartbeat);
         liveDrawSseClients.delete(res);
       }
-    }, 20000);
+    }, 15000);
 
     req.on('close', () => {
       clearInterval(heartbeat);
       liveDrawSseClients.delete(res);
       pushLiveBroadcastToAll();
+    });
+  });
+
+  app.post('/api/live-draw/schedule-sync', async (req: Request, res: Response) => {
+    const authResult = await verifyBootstrappedAdminRequest(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prizeId = String(body.prizeId || '').trim().slice(0, 128);
+    publicPrizesListCache = null;
+    if (prizeId) {
+      publicPrizeCache.delete(prizeId);
+    } else {
+      publicPrizeCache.clear();
+    }
+    liveScheduleRevision += 1;
+    pushLiveBroadcastToAll();
+    res.json({
+      ok: true,
+      ...getLiveDrawEnvelope(),
     });
   });
 
@@ -10980,11 +11130,12 @@ async function startServer() {
         currentLiveBroadcast = null;
         clearRevealedExpiryTimer();
       }
+      publicPrizesListCache = null;
+      liveScheduleRevision += 1;
       pushLiveBroadcastToAll();
       res.json({
         ok: true,
-        broadcast: getActiveLiveBroadcast(),
-        viewerCount: liveDrawSseClients.size,
+        ...getLiveDrawEnvelope(),
       });
       return;
     }
@@ -11029,6 +11180,11 @@ async function startServer() {
         ? (body.winnerDraw as Record<string, unknown>)
         : null;
 
+    const isPhaseTransition =
+      !currentLiveBroadcast ||
+      currentLiveBroadcast.sessionId !== sessionId ||
+      currentLiveBroadcast.phase !== phase;
+
     currentLiveBroadcast = {
       active: true,
       sessionId,
@@ -11047,12 +11203,20 @@ async function startServer() {
       winnerDraw: rawWinner,
     };
 
+    if (isPhaseTransition) {
+      publicPrizesListCache = null;
+      publicPrizeCache.delete(prizeId);
+      liveScheduleRevision += 1;
+    }
+
     clearRevealedExpiryTimer();
     if (phase === 'revealed') {
       const revealedSessionId = sessionId;
       revealedBroadcastExpiryTimer = setTimeout(() => {
         if (currentLiveBroadcast && currentLiveBroadcast.sessionId === revealedSessionId) {
           currentLiveBroadcast = null;
+          publicPrizesListCache = null;
+          liveScheduleRevision += 1;
           pushLiveBroadcastToAll();
         }
         revealedBroadcastExpiryTimer = null;
@@ -11062,8 +11226,7 @@ async function startServer() {
     pushLiveBroadcastToAll();
     res.json({
       ok: true,
-      broadcast: currentLiveBroadcast,
-      viewerCount: liveDrawSseClients.size,
+      ...getLiveDrawEnvelope(),
     });
   });
 

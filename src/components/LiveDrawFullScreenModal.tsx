@@ -55,6 +55,7 @@ interface LiveDrawFullScreenModalProps {
   initialMusicPanelOpen?: boolean;
   auditVerified?: boolean | null;
   isLiveOnline?: boolean;
+  isCountdownDue?: boolean;
   liveViewerCount?: number;
   isLiveViewerMode?: boolean;
   liveEligibleCount?: number;
@@ -117,6 +118,7 @@ export function LiveDrawFullScreenModal({
   initialMusicPanelOpen = false,
   auditVerified = null,
   isLiveOnline = false,
+  isCountdownDue = false,
   liveViewerCount = 0,
   isLiveViewerMode = false,
   liveEligibleCount,
@@ -251,7 +253,7 @@ export function LiveDrawFullScreenModal({
               ? 'bg-amber-400'
               : phase === 'slowing'
                 ? 'bg-rose-500'
-                : 'bg-[#312ECB]'
+                : 'bg-[var(--qd-buy-btn)]'
           }`}
         />
 
@@ -263,12 +265,12 @@ export function LiveDrawFullScreenModal({
         <motion.div
           animate={{ rotate: [14, -10, 14], opacity: phase === 'revealed' ? 0.16 : 0.08 }}
           transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -top-20 right-1/4 w-72 h-[120vh] origin-top bg-gradient-to-b from-indigo-300/60 via-indigo-400/10 to-transparent blur-2xl"
+          className="absolute -top-20 right-1/4 w-72 h-[120vh] origin-top bg-gradient-to-b from-[var(--qd-buy-btn)]/50 via-[var(--qd-buy-btn)]/10 to-transparent blur-2xl"
         />
 
         <div
           className={`absolute bottom-0 left-1/2 -translate-x-1/2 w-[840px] h-[360px] rounded-full blur-3xl transition-colors duration-1000 ${
-            phase === 'revealed' ? 'bg-emerald-500/18' : 'bg-indigo-950/30'
+            phase === 'revealed' ? 'bg-emerald-500/18' : 'bg-[var(--qd-accent-soft)]'
           }`}
         />
 
@@ -307,10 +309,10 @@ export function LiveDrawFullScreenModal({
                 <div className="text-sm font-bold text-white font-display truncate">
                   {prize.title}
                 </div>
-                {isLiveOnline && (
+                {(isLiveOnline || isCountdownDue) && (
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shrink-0">
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                    LIVE ONLINE
+                    {isLiveOnline ? 'LIVE NOW' : 'LIVE NOW · OPENING'}
                   </span>
                 )}
                 {isLiveOnline && (
@@ -479,7 +481,7 @@ export function LiveDrawFullScreenModal({
                     type="button"
                     disabled={musicBusySlot === 'suspense'}
                     onClick={() => suspenseFileRef.current?.click()}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-50 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-50 text-xs font-semibold text-[var(--qd-buy-btn-text)] cursor-pointer whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>
@@ -815,14 +817,18 @@ export function LiveDrawFullScreenModal({
                         <Radio className="w-4 h-4 text-rose-400 animate-pulse" />
                         <span>
                           {isLiveOnline
-                            ? 'LIVE ONLINE STREAM CONNECTED'
-                            : 'LIVE DRAW STANDBY'}
+                            ? 'LIVE NOW · STREAM CONNECTED'
+                            : isCountdownDue
+                              ? 'LIVE NOW · DRAW WINDOW OPEN'
+                              : 'LIVE DRAW STANDBY'}
                         </span>
                       </div>
                       <p className="text-xs text-zinc-300 leading-relaxed">
                         {isLiveOnline
                           ? 'Stay on this screen — the 10-to-1 countdown, spinning ticket drum, and verified winner reveal will play automatically in real time as soon as the host starts the draw.'
-                          : 'Waiting for the authorized administrator to launch the live online cryptographically verified draw.'}
+                          : isCountdownDue
+                            ? 'The scheduled countdown has reached zero — this Live Draw screen opened automatically. Stay here for the live reveal.'
+                            : 'Waiting for the authorized administrator to launch the live online cryptographically verified draw.'}
                       </p>
                     </div>
                   )}
@@ -865,7 +871,7 @@ export function LiveDrawFullScreenModal({
                     initial={{ scale: 0.9, opacity: 0.6 }}
                     animate={{ scale: 1.12, opacity: 0 }}
                     transition={{ duration: 0.65, ease: 'easeOut', delay: 0.08 }}
-                    className="absolute inset-4 rounded-full border border-indigo-400/70"
+                    className="absolute inset-4 rounded-full border border-[var(--qd-buy-btn)]/70"
                   />
                   <div className="w-44 h-44 sm:w-52 sm:h-52 rounded-full bg-gradient-to-b from-amber-500/15 to-white/[0.03] border border-amber-400/50 flex items-center justify-center shadow-2xl">
                     <motion.span
@@ -925,14 +931,14 @@ export function LiveDrawFullScreenModal({
                   <div className="relative flex items-center gap-1.5 sm:gap-3 w-full min-w-0">
                     <ChevronRight
                       className={`w-4 h-4 sm:w-6 sm:h-6 shrink-0 transition-colors ${
-                        phase === 'slowing' ? 'text-amber-400' : 'text-indigo-400'
+                        phase === 'slowing' ? 'text-amber-400' : 'text-[var(--qd-buy-btn)]'
                       }`}
                     />
                     <div
                       className={`flex-1 min-w-0 py-4 sm:py-8 px-2.5 sm:px-6 rounded-xl sm:rounded-2xl border-2 transition-all duration-300 overflow-hidden ${
                         phase === 'slowing'
                           ? 'bg-gradient-to-r from-amber-500/25 via-amber-300/15 to-amber-500/25 border-amber-400 shadow-xl shadow-amber-500/20'
-                          : 'bg-gradient-to-r from-[#312ECB]/28 via-indigo-500/20 to-[#312ECB]/28 border-indigo-400/80'
+                          : 'bg-[var(--qd-accent-soft)] border-[var(--qd-buy-btn)]/80'
                       }`}
                     >
                       <div className="flex items-center justify-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] font-bold text-amber-300 mb-1.5 sm:mb-2">
@@ -950,7 +956,7 @@ export function LiveDrawFullScreenModal({
                     </div>
                     <ChevronLeft
                       className={`w-4 h-4 sm:w-6 sm:h-6 shrink-0 transition-colors ${
-                        phase === 'slowing' ? 'text-amber-400' : 'text-indigo-400'
+                        phase === 'slowing' ? 'text-amber-400' : 'text-[var(--qd-buy-btn)]'
                       }`}
                     />
                   </div>
@@ -972,7 +978,7 @@ export function LiveDrawFullScreenModal({
                       className={`h-full rounded-full transition-all duration-150 ${
                         phase === 'slowing'
                           ? 'bg-gradient-to-r from-amber-500 to-amber-300'
-                          : 'bg-gradient-to-r from-indigo-500 to-indigo-300'
+                          : 'bg-[var(--qd-buy-btn)]'
                       }`}
                       style={{ width: `${Math.max(8, Math.min(100, spinProgress))}%` }}
                     />
@@ -1088,7 +1094,7 @@ export function LiveDrawFullScreenModal({
                               clipPostStatus === 'posted'
                                 ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
                                 : clipPostStatus === 'recording'
-                                  ? 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200'
+                                  ? 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-white'
                                   : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
                             }`}
                           >
@@ -1199,7 +1205,7 @@ export function LiveDrawFullScreenModal({
                               onClose(true);
                               onRelaunchPrize(prize);
                             }}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <RotateCcw className="w-4 h-4" />
                             <span>Edit & Relaunch New Prize</span>

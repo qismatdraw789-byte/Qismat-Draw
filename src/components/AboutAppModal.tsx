@@ -691,7 +691,7 @@ export function AboutAppModal({
     >
       <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-zinc-200 max-h-[90vh] flex flex-col">
         {/* Top Header */}
-        <div className="bg-gradient-to-br from-[#04145E] via-[#0B227A] to-[#312ECB] px-5 pt-5 pb-5 text-white relative shrink-0">
+        <div className="bg-gradient-to-br from-[var(--qd-brand-deep)] via-[var(--qd-brand-deep-end)] to-[var(--qd-buy-btn)] px-5 pt-5 pb-5 text-white relative shrink-0">
           <button
             type="button"
             disabled={isBusyDownloading}
@@ -707,7 +707,7 @@ export function AboutAppModal({
               <BrandLogo size="sm" showWordmark={false} />
             </div>
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-200">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/75">
                 <Info className="w-3.5 h-3.5" />
                 <span>{t('about.badge')}</span>
               </div>
@@ -735,14 +735,14 @@ export function AboutAppModal({
                   ? `Tap to download v${updateInfo.installedVersion} directly to mobile Downloads`
                   : `Check live release status for v${updateInfo.installedVersion}`
               }
-              className="w-full flex items-center justify-between gap-2 text-left rounded-xl px-2 py-1.5 -mx-2 hover:bg-indigo-50/90 active:bg-indigo-100/80 transition-colors cursor-pointer disabled:opacity-65 group"
+              className="w-full flex items-center justify-between gap-2 text-left rounded-xl px-2 py-1.5 -mx-2 hover:bg-[var(--qd-accent-soft)] active:bg-[var(--qd-accent-soft-hover)] transition-colors cursor-pointer disabled:opacity-65 group"
             >
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700 group-hover:text-[#0B227A]">
-                  <Smartphone className="w-4 h-4 text-[#312ECB] shrink-0" />
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700 group-hover:text-[var(--qd-accent)]">
+                  <Smartphone className="w-4 h-4 text-[var(--qd-accent)] shrink-0" />
                   <span>{t('about.installedVersion')}</span>
                 </div>
-                <div className="text-[10px] text-[#312ECB] font-semibold pl-6">
+                <div className="text-[10px] text-[var(--qd-accent)] font-semibold pl-6">
                   {downloadingCurrent
                     ? t('about.downloadingCurrent')
                     : !isIOSDevice && updateInfo.destination !== 'web_sw_refresh'
@@ -750,7 +750,7 @@ export function AboutAppModal({
                       : 'Verified active build · Tap to check updates'}
                 </div>
               </div>
-              <span className="font-mono-tabular text-xs font-extrabold text-white bg-[#312ECB] group-hover:bg-[#2522B4] px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 shrink-0 shadow-xs">
+              <span className="font-mono-tabular text-xs font-extrabold text-[var(--qd-buy-btn-text)] bg-[var(--qd-buy-btn)] group-hover:bg-[var(--qd-buy-btn-hover)] px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 shrink-0 shadow-xs">
                 {downloadingCurrent || checking ? (
                   <RefreshCw className="w-3 h-3 animate-spin" />
                 ) : !isIOSDevice && updateInfo.destination !== 'web_sw_refresh' ? (
@@ -791,7 +791,7 @@ export function AboutAppModal({
               <span className="font-mono-tabular text-xs font-bold text-zinc-800 inline-flex items-center gap-1.5">
                 {checking ? (
                   <>
-                    <RefreshCw className="w-3 h-3 animate-spin text-[#312ECB]" />
+                    <RefreshCw className="w-3 h-3 animate-spin text-[var(--qd-accent)]" />
                     <span>{t('about.checking')}</span>
                   </>
                 ) : (
@@ -838,9 +838,9 @@ export function AboutAppModal({
 
           {/* Update Card or Up-to-date State */}
           {updateInfo.hasUpdate ? (
-            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 space-y-3">
+            <div className="rounded-2xl border border-[var(--qd-accent-border)] bg-[var(--qd-accent-soft)] p-4 space-y-3">
               <div className="flex items-start gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#312ECB] text-white flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] flex items-center justify-center shrink-0">
                   <Sparkles className="w-4 h-4 text-amber-300" />
                 </div>
                 <div className="min-w-0">
@@ -857,7 +857,7 @@ export function AboutAppModal({
                 type="button"
                 disabled={isBusyDownloading}
                 onClick={() => void handleStartUpdateDownload()}
-                className="w-full py-3 px-4 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-65 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors shadow-md shadow-[#312ECB]/20 cursor-pointer"
+                className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-65 text-[var(--qd-buy-btn-text)] text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors shadow-md cursor-pointer"
               >
                 {updating ? (
                   <>
@@ -885,7 +885,7 @@ export function AboutAppModal({
                   type="button"
                   disabled={isBusyDownloading}
                   onClick={() => void handleDownloadCurrentVersion()}
-                  className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-50 border border-indigo-200 disabled:opacity-65 text-[#312ECB] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-50 border border-[var(--qd-accent-border)] disabled:opacity-65 text-[var(--qd-accent)] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   {downloadingCurrent ? (
                     <>
@@ -933,7 +933,7 @@ export function AboutAppModal({
                     type="button"
                     disabled={isBusyDownloading}
                     onClick={() => void handleDownloadCurrentVersion()}
-                    className="w-full py-2.5 px-3.5 rounded-xl bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer disabled:opacity-60"
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer disabled:opacity-60"
                   >
                     {downloadingCurrent ? (
                       <>
@@ -968,8 +968,8 @@ export function AboutAppModal({
           )}
 
           {isBusyDownloading && downloadProgress && (
-            <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-bold text-[#0B227A]">
+            <div className="rounded-xl bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-[var(--qd-accent)]">
                 <span>
                   {downloadProgress.percent === 100
                     ? downloadingCurrent
@@ -981,14 +981,14 @@ export function AboutAppModal({
                   {downloadProgress.percent !== null ? `${downloadProgress.percent}%` : '...'}
                 </span>
               </div>
-              <div className="w-full h-2.5 rounded-full bg-indigo-100 overflow-hidden">
+              <div className="w-full h-2.5 rounded-full bg-[var(--qd-accent-soft-hover)] overflow-hidden">
                 <div
-                  className="h-full bg-[#312ECB] transition-all duration-150"
+                  className="h-full bg-[var(--qd-buy-btn)] transition-all duration-150"
                   style={{ width: `${Math.max(5, downloadProgress.percent ?? 18)}%` }}
                 />
               </div>
               {downloadProgress.receivedBytes > 0 && (
-                <div className="text-[11px] font-mono-tabular text-indigo-800/80 text-right">
+                <div className="text-[11px] font-mono-tabular text-[var(--qd-accent)] text-right">
                   {formatMegabytes(downloadProgress.receivedBytes)}
                   {downloadProgress.totalBytes > 0
                     ? ` / ${formatMegabytes(downloadProgress.totalBytes)}`
@@ -1003,19 +1003,19 @@ export function AboutAppModal({
               className={`rounded-xl px-3.5 py-2.5 text-xs font-medium leading-relaxed space-y-2 border ${
                 checkFailed || cookieBlocked
                   ? 'bg-amber-50 border-amber-200 text-amber-950'
-                  : 'bg-indigo-50 border-indigo-200 text-[#0B227A]'
+                  : 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-zinc-900'
               }`}
             >
               <p>{statusMessage}</p>
               {iosProfilePromptOpened && (
-                <div className="rounded-lg bg-white border border-indigo-200 p-2.5 space-y-1.5 text-[11px] text-zinc-700">
+                <div className="rounded-lg bg-white border border-[var(--qd-accent-border)] p-2.5 space-y-1.5 text-[11px] text-zinc-700">
                   <div>
                     <strong>1.</strong> Tap <strong>Allow</strong> on the iPhone popup, then tap <strong>Close</strong> when it says <em>Profile Downloaded</em>.
                   </div>
                   <div>
                     <strong>2.</strong> Open iPhone <strong>Settings</strong> → tap <strong>Profile Downloaded</strong> near the top → tap <strong>Install</strong>.
                   </div>
-                  <div className="pt-1 border-t border-zinc-100 text-[#0B227A] font-semibold flex items-start gap-1">
+                  <div className="pt-1 border-t border-zinc-100 text-[var(--qd-accent)] font-semibold flex items-start gap-1">
                     <Share className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>Or without Settings: tap Safari <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</span>
                   </div>
@@ -1035,7 +1035,7 @@ export function AboutAppModal({
                 <button
                   type="button"
                   onClick={() => triggerPendingNativeApkInstall()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Allow &amp; Complete Install
@@ -1045,7 +1045,7 @@ export function AboutAppModal({
                 <a
                   href={readyBlobUrl || readyDirectUrl}
                   download={readyFilename}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-bold transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-bold transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Save {readyFilename} Now
@@ -1077,7 +1077,7 @@ export function AboutAppModal({
                     onClose();
                     onOpenRules();
                   }}
-                  className="font-semibold text-zinc-700 hover:text-[#312ECB] cursor-pointer"
+                  className="font-semibold text-zinc-700 hover:text-[var(--qd-accent)] cursor-pointer"
                 >
                   {t('nav.rules')}
                 </button>
@@ -1089,7 +1089,7 @@ export function AboutAppModal({
                     onClose();
                     onOpenFaq();
                   }}
-                  className="font-semibold text-zinc-700 hover:text-[#312ECB] cursor-pointer"
+                  className="font-semibold text-zinc-700 hover:text-[var(--qd-accent)] cursor-pointer"
                 >
                   {t('about.support')}
                 </button>

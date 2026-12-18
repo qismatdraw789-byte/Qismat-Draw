@@ -1252,7 +1252,7 @@ export function AuthModal({
             <button
               type="submit"
               disabled={busy}
-              className="w-full py-3 px-4 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold rounded-lg transition-colors cursor-pointer"
+              className="w-full py-3 px-4 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-lg transition-colors cursor-pointer"
             >
               {loadingMethod === 'phone' ? 'Saving Calling Number...' : 'Save Calling Number & Continue'}
             </button>
@@ -1280,7 +1280,7 @@ export function AuthModal({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="you@example.com"
-                        className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                        className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                     </div>
                     <p className="text-[11px] text-zinc-500 mt-1.5 leading-relaxed">
@@ -1308,7 +1308,7 @@ export function AuthModal({
                             setError('');
                             setNotice('');
                           }}
-                          className="px-2.5 py-1 rounded-md bg-[#312ECB] hover:bg-[#2522B4] text-white text-[11px] font-semibold cursor-pointer"
+                          className="px-2.5 py-1 rounded-md bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-semibold cursor-pointer"
                         >
                           {fbProviders.phoneAuthEnabled ? 'Reset via 6-Digit SMS OTP' : 'Reset via Mobile No.'}
                         </button>
@@ -1338,7 +1338,7 @@ export function AuthModal({
                         value={emailResetCodeInput}
                         onChange={(e) => setEmailResetCodeInput(e.target.value)}
                         placeholder="Paste oobCode or full https://...oobCode=... URL"
-                        className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                        className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono-tabular border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                     </div>
                   </div>
@@ -1355,7 +1355,7 @@ export function AuthModal({
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="Min 6 characters"
                         autoComplete="new-password"
-                        className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                        className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                     </div>
                     <div>
@@ -1370,7 +1370,7 @@ export function AuthModal({
                         onChange={(e) => setConfirmNewPassword(e.target.value)}
                         placeholder="Repeat new password"
                         autoComplete="new-password"
-                        className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                        className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                     </div>
                   </div>
@@ -1462,7 +1462,7 @@ export function AuthModal({
                                 setError('');
                                 setNotice('');
                               }}
-                              className="text-[11px] font-semibold text-[#312ECB] hover:underline cursor-pointer"
+                              className="text-[11px] font-semibold text-[var(--qd-accent)] hover:underline cursor-pointer"
                             >
                               Change number / Resend
                             </button>
@@ -1480,7 +1480,7 @@ export function AuthModal({
                                 setPhoneOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
                               }
                               placeholder="Enter 6-digit OTP"
-                              className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono-tabular tracking-widest border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                              className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono-tabular tracking-widest border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                             />
                           </div>
                         </div>
@@ -1498,7 +1498,7 @@ export function AuthModal({
                               onChange={(e) => setNewPassword(e.target.value)}
                               placeholder="Min 6 characters"
                               autoComplete="new-password"
-                              className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                              className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                             />
                           </div>
                           <div>
@@ -1513,7 +1513,7 @@ export function AuthModal({
                               onChange={(e) => setConfirmNewPassword(e.target.value)}
                               placeholder="Repeat new password"
                               autoComplete="new-password"
-                              className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                              className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                             />
                           </div>
                         </div>
@@ -1552,7 +1552,7 @@ export function AuthModal({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter current password"
                         autoComplete="current-password"
-                        className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                        className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1568,7 +1568,7 @@ export function AuthModal({
                           onChange={(e) => setNewPassword(e.target.value)}
                           placeholder="Min 6 characters"
                           autoComplete="new-password"
-                          className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                          className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                         />
                       </div>
                       <div>
@@ -1583,7 +1583,7 @@ export function AuthModal({
                           onChange={(e) => setConfirmNewPassword(e.target.value)}
                           placeholder="Repeat new password"
                           autoComplete="new-password"
-                          className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                          className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                         />
                       </div>
                     </div>
@@ -1605,7 +1605,7 @@ export function AuthModal({
                 busy ||
                 (authMethod === 'email' && emailResetStep === 'request' && resetEmailCooldown > 0)
               }
-              className="w-full py-3 px-4 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold rounded-lg transition-colors cursor-pointer"
+              className="w-full py-3 px-4 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-lg transition-colors cursor-pointer"
             >
               {loadingMethod === 'reset'
                 ? 'Processing...'
@@ -1634,7 +1634,7 @@ export function AuthModal({
                   setError('');
                   setNotice('');
                 }}
-                className="text-xs font-semibold text-[#312ECB] hover:underline cursor-pointer"
+                className="text-xs font-semibold text-[var(--qd-accent)] hover:underline cursor-pointer"
               >
                 Back to Sign In
               </button>
@@ -1695,8 +1695,8 @@ export function AuthModal({
           <>
             {mode === 'register' && registerStep === 'otp' ? (
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 px-3.5 py-3 flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#312ECB] shrink-0 mt-0.5" />
+                <div className="rounded-xl bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] px-3.5 py-3 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-[var(--qd-accent)] shrink-0 mt-0.5" />
                   <div className="text-xs text-zinc-700 leading-relaxed">
                     <div className="font-semibold text-zinc-900">
                       {registerVerifyChannel === 'email'
@@ -1721,7 +1721,7 @@ export function AuthModal({
                       type="button"
                       disabled={busy || regOtpCooldown > 0}
                       onClick={handleResendRegisterOtp}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#312ECB] hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--qd-accent)] hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
                       {loadingMethod === 'otp_resend'
@@ -1743,7 +1743,7 @@ export function AuthModal({
                       value={regOtpCode}
                       onChange={(e) => setRegOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="Enter 6-digit OTP"
-                      className="w-full pl-9 pr-3.5 py-3 text-base font-mono-tabular tracking-[0.3em] border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                      className="w-full pl-9 pr-3.5 py-3 text-base font-mono-tabular tracking-[0.3em] border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                     />
                   </div>
                   <p className="text-[11px] text-zinc-500 mt-1.5">
@@ -1756,7 +1756,7 @@ export function AuthModal({
                 <button
                   type="submit"
                   disabled={busy || regOtpCode.length !== 6}
-                  className="w-full py-3 px-4 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white text-sm font-bold rounded-lg transition-colors cursor-pointer"
+                  className="w-full py-3 px-4 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-lg transition-colors cursor-pointer"
                 >
                   {loadingMethod === 'submit'
                     ? 'Verifying & Creating Account...'
@@ -1795,7 +1795,7 @@ export function AuthModal({
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           placeholder="Ahmed Khan"
-                          className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                          className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                         />
                       </div>
                     </div>
@@ -1819,7 +1819,7 @@ export function AuthModal({
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder="you@example.com"
-                          className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                          className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                         />
                       </div>
                     </div>
@@ -1875,7 +1875,7 @@ export function AuthModal({
                               ? 'you@example.com (receives 6-digit OTP)'
                               : 'you@example.com (for receipts & alerts)'
                           }
-                          className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                          className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                         />
                       </div>
                     </div>
@@ -1905,7 +1905,7 @@ export function AuthModal({
                             setConfirmNewPassword('');
                           }}
                           disabled={busy}
-                          className="text-[11px] font-semibold text-[#312ECB] hover:underline cursor-pointer"
+                          className="text-[11px] font-semibold text-[var(--qd-accent)] hover:underline cursor-pointer"
                         >
                           Forgot / Reset password?
                         </button>
@@ -1921,7 +1921,7 @@ export function AuthModal({
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={mode === 'register' ? 'Minimum 6 characters' : 'Enter your password'}
-                        className="w-full pl-9 pr-10 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[#312ECB]"
+                        className="w-full pl-9 pr-10 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-[var(--qd-accent)]"
                       />
                       <button
                         type="button"
@@ -1940,7 +1940,7 @@ export function AuthModal({
                         <span className="text-[11px] font-bold text-zinc-800">
                           {authMethod === 'phone' ? 'Sign-Up Method' : 'Account Verification Method'}
                         </span>
-                        <span className="text-[10px] font-semibold text-[#312ECB]">
+                        <span className="text-[10px] font-semibold text-[var(--qd-accent)]">
                           {authMethod === 'phone' && registerVerifyChannel === 'direct' ? 'Instant' : 'Ready'}
                         </span>
                       </div>
@@ -1963,7 +1963,7 @@ export function AuthModal({
                             }}
                             className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                               registerVerifyChannel === 'direct'
-                                ? 'border-[#312ECB] bg-white text-[#312ECB] shadow-2xs'
+                                ? 'border-[var(--qd-accent)] bg-white text-[var(--qd-accent)] shadow-2xs'
                                 : 'border-zinc-200 bg-transparent text-zinc-600 hover:text-zinc-900'
                             }`}
                           >
@@ -1982,7 +1982,7 @@ export function AuthModal({
                           }}
                           className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                             registerVerifyChannel === 'email'
-                              ? 'border-[#312ECB] bg-white text-[#312ECB] shadow-2xs'
+                              ? 'border-[var(--qd-accent)] bg-white text-[var(--qd-accent)] shadow-2xs'
                               : 'border-zinc-200 bg-transparent text-zinc-600 hover:text-zinc-900'
                           }`}
                         >
@@ -2001,7 +2001,7 @@ export function AuthModal({
                             }}
                             className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                               registerVerifyChannel === 'mobile'
-                                ? 'border-[#312ECB] bg-white text-[#312ECB] shadow-2xs'
+                                ? 'border-[var(--qd-accent)] bg-white text-[var(--qd-accent)] shadow-2xs'
                                 : 'border-zinc-200 bg-transparent text-zinc-600 hover:text-zinc-900'
                             }`}
                           >
@@ -2059,7 +2059,7 @@ export function AuthModal({
                           type="button"
                           disabled={busy}
                           onClick={handleFallbackFirebaseEmailLinkRegister}
-                          className="py-2 px-3 bg-[#312ECB] hover:bg-[#2522B4] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                          className="py-2 px-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                         >
                           {loadingMethod === 'fallback_link'
                             ? 'Creating Account...'

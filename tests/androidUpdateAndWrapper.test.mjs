@@ -20,6 +20,12 @@ import {
   getPushPermissionState,
   requestAppPushPermission,
 } from '../src/lib/pushNotificationService.ts';
+import {
+  applyAppearanceToDocument,
+  loadCachedAppearanceSettings,
+  resolveAppearanceSettings,
+  resolveDerivedThemeTokens,
+} from '../src/lib/appearanceTheme.ts';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(testDir, '..');
@@ -797,5 +803,146 @@ test('Push alerts work across Native Android, Web browsers, and embedded iframes
   assert.equal(androidRegJson.ok, true);
   assert.equal(androidRegJson.platform, 'android');
 });
+
+test('Dynamic Admin theme applies CSS variables, PKR price tokens, fonts, and Android native SharedPreferences sync', () => {
+  const customAppearance = resolveAppearanceSettings({
+    ticketPriceColor: '#FCD34D',
+    buyButtonColor: '#065F46',
+    ticketPriceFontFamily: 'serif',
+    ticketPriceFontWeight: 'extrabold',
+    ticketPriceItalic: true,
+    ticketPriceSize: 'large',
+    appFontStyle: 'outfit',
+  });
+  const tokens = resolveDerivedThemeTokens(customAppearance);
+  assert.equal(tokens.buyButtonBg, '#065F46');
+  assert.equal(tokens.statusBarColor, '#065F46');
+  assert.equal(tokens.ticketPriceColor, '#FCD34D');
+  assert.equal(tokens.ticketPriceStyle, 'italic');
+  assert.equal(tokens.ticketPriceWeight, '800');
+
+  const cssProps = new Map();
+  const rootDataset = {};
+  let metaThemeColor = '';
+  const nativePayloads = [];
+  const statusBarCalls = [];
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    documentElement: {
+      dataset: rootDataset,
+      style: {
+        setProperty: (k, v) => cssProps.set(k, v),
+      },
+    },
+    querySelector: (sel) =>
+      sel === 'meta[name="theme-color"]'
+        ? { setAttribute: (_attr, val) => { metaThemeColor = val; } }
+        : null,
+  };
+
+  try {
+    withMockWindow(
+      {
+        Capacitor: {
+          isNativePlatform: () => true,
+          Plugins: {
+            StatusBar: {
+              setBackgroundColor: async (opts) => { statusBarCalls.push(opts); },
+              setStyle: async (opts) => { statusBarCalls.push(opts); },
+            },
+          },
+        },
+        QismatNativeUpdater: {
+          syncThemeConfig: (jsonStr) => {
+            nativePayloads.push(JSON.parse(jsonStr));
+            return true;
+          },
+          getCachedThemeConfig: () =>
+            JSON.stringify({
+              ticketPriceColor: '#34D399',
+              buyButtonColor: '#DC2626',
+              appFontStyle: 'editorial',
+            }),
+        },
+      },
+      () => {
+        applyAppearanceToDocument(customAppearance, {
+          updatedAtMs: 1734500000000,
+          firestoreRestUrl: 'https://firestore.googleapis.com/v1/projects/demo/databases/(default)/documents/settings/paymentConfig',
+          appearanceApiUrl: 'https://qismatdraw.ai.studio/api/public/appearance',
+        });
+
+        const nativeCached = loadCachedAppearanceSettings();
+        assert.equal(nativeCached?.buyButtonColor, '#DC2626');
+        assert.equal(nativeCached?.ticketPriceColor, '#34D399');
+        assert.equal(nativeCached?.appFontStyle, 'editorial');
+      }
+    );
+  } finally {
+    if (prevDoc === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDoc;
+    }
+  }
+
+  assert.equal(rootDataset.appFont, 'outfit');
+  assert.equal(cssProps.get('--qd-buy-btn'), '#065F46');
+  assert.equal(cssProps.get('--qd-price-color'), '#FCD34D');
+  assert.equal(cssProps.get('--qd-price-weight'), '800');
+  assert.equal(cssProps.get('--qd-price-style'), 'italic');
+  assert.equal(metaThemeColor, '#065F46');
+  assert.ok(statusBarCalls.some((c) => c.color === '#065F46'));
+  assert.equal(nativePayloads.length, 1);
+  assert.equal(nativePayloads[0].statusBarColor, '#065F46');
+  assert.equal(nativePayloads[0].ticketPriceColor, '#FCD34D');
+  assert.equal(nativePayloads[0].appearanceApiUrl, 'https://qismatdraw.ai.studio/api/public/appearance');
+});
+
+test('Android native shell contains zero hardcoded theme hexes and wires resume/theme sync hooks', () => {
+  const mainActivity = fs.readFileSync(
+    path.join(
+      rootDir,
+      'mobile-wrapper',
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'app',
+      'qismatdraw',
+      'mobile',
+      'MainActivity.java'
+    ),
+    'utf8'
+  );
+  const stylesXml = fs.readFileSync(
+    path.join(rootDir, 'mobile-wrapper', 'android', 'app', 'src', 'main', 'res', 'values', 'styles.xml'),
+    'utf8'
+  );
+  const capJson = fs.readFileSync(
+    path.join(rootDir, 'mobile-wrapper', 'android', 'app', 'src', 'main', 'assets', 'capacitor.config.json'),
+    'utf8'
+  );
+  const capJs = fs.readFileSync(
+    path.join(rootDir, 'mobile-wrapper', 'capacitor.config.js'),
+    'utf8'
+  );
+
+  for (const hex of ['#04145E', '#0B227A', '#312ECB', '#2522B4']) {
+    assert.ok(!mainActivity.includes(hex), `MainActivity.java must not hardcode ${hex}`);
+    assert.ok(!stylesXml.includes(hex), `styles.xml must not hardcode ${hex}`);
+    assert.ok(!capJson.includes(hex), `capacitor.config.json must not hardcode ${hex}`);
+    assert.ok(!capJs.includes(hex), `capacitor.config.js must not hardcode ${hex}`);
+  }
+
+  assert.ok(mainActivity.includes('public boolean syncThemeConfig(String themeJson)'));
+  assert.ok(mainActivity.includes('public String getCachedThemeConfig()'));
+  assert.ok(mainActivity.includes('fetchLatestThemeFromServerAsync()'));
+  assert.ok(mainActivity.includes('__onQismatNativeAppResume'));
+  assert.ok(mainActivity.includes('__onQismatNativeThemeSynced'));
+});
+
 
 

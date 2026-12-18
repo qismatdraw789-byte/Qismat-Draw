@@ -97,17 +97,17 @@ export function AdminWinnerDetailsPanel({
       className={`rounded-xl border p-4 space-y-3.5 text-left ${
         isDark
           ? 'bg-zinc-900/90 border-emerald-400/35 text-zinc-100'
-          : 'bg-indigo-50/45 border-indigo-200 text-zinc-900'
+          : 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-zinc-900'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldCheck
-            className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-[#312ECB]'}`}
+            className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-[var(--qd-accent)]'}`}
           />
           <span
             className={`text-xs font-extrabold uppercase tracking-wider ${
-              isDark ? 'text-emerald-300' : 'text-[#312ECB]'
+              isDark ? 'text-emerald-300' : 'text-[var(--qd-accent)]'
             }`}
           >
             Admin Only · Winner Full Details &amp; Auto Outreach
@@ -132,7 +132,7 @@ export function AdminWinnerDetailsPanel({
         className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs rounded-lg p-3 border ${
           isDark
             ? 'bg-zinc-950/75 border-white/10'
-            : 'bg-white border-indigo-100'
+            : 'bg-white border-[var(--qd-accent-border)]'
         }`}
       >
         <div className="min-w-0">
@@ -183,7 +183,7 @@ export function AdminWinnerDetailsPanel({
             <a
               href={payload.mailtoDirectUrl}
               className={`font-semibold inline-flex items-center gap-1.5 mt-0.5 break-all hover:underline ${
-                isDark ? 'text-indigo-300' : 'text-[#312ECB]'
+                isDark ? 'text-amber-300' : 'text-[var(--qd-accent)]'
               }`}
             >
               <Mail className="w-3.5 h-3.5 shrink-0" />
@@ -231,12 +231,12 @@ export function AdminWinnerDetailsPanel({
       <div
         className={`flex flex-wrap items-center justify-between gap-2 text-[11px] rounded-lg px-3 py-2 border ${
           isDark
-            ? 'bg-indigo-950/50 border-indigo-400/25 text-indigo-100'
-            : 'bg-white border-indigo-100 text-zinc-700'
+            ? 'bg-white/10 border-white/15 text-zinc-100'
+            : 'bg-white border-[var(--qd-accent-border)] text-zinc-700'
         }`}
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span className={`font-bold uppercase tracking-wide ${isDark ? 'text-indigo-300' : 'text-[#312ECB]'}`}>
+          <span className={`font-bold uppercase tracking-wide ${isDark ? 'text-amber-300' : 'text-[var(--qd-accent)]'}`}>
             Contact Us Included:
           </span>
           <span>
@@ -250,7 +250,7 @@ export function AdminWinnerDetailsPanel({
           type="button"
           onClick={() => setPreviewOpen((prev) => !prev)}
           className={`inline-flex items-center gap-1 font-semibold cursor-pointer ${
-            isDark ? 'text-amber-300 hover:text-amber-200' : 'text-[#312ECB] hover:underline'
+            isDark ? 'text-amber-300 hover:text-amber-200' : 'text-[var(--qd-accent)] hover:underline'
           }`}
         >
           {previewOpen ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -279,7 +279,7 @@ export function AdminWinnerDetailsPanel({
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
             isDark
               ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-              : 'bg-[#312ECB] hover:bg-[#2522B4] text-white'
+              : 'bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)]'
           }`}
         >
           {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}

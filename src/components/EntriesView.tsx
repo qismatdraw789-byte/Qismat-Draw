@@ -371,7 +371,7 @@ export function EntriesView({
               <button
                 type="button"
                 onClick={() => onBuyMorePrize(group.prize!)}
-                className="min-h-[44px] px-7 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] text-white font-black text-xs sm:text-[13px] uppercase tracking-wide rounded-full shadow-[0_4px_14px_rgba(49,46,203,0.28)] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-7 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] font-black text-xs sm:text-[13px] uppercase tracking-wide rounded-full shadow-[0_4px_14px_var(--qd-accent-shadow)] transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 BUY MORE
               </button>
@@ -418,7 +418,7 @@ export function EntriesView({
                   <button
                     type="button"
                     onClick={onBrowsePrizes}
-                    className="min-h-[44px] px-7 py-2.5 bg-[#312ECB] hover:bg-[#2522B4] text-white font-black text-xs sm:text-[13px] uppercase tracking-wide rounded-full shadow-[0_4px_14px_rgba(49,46,203,0.28)] transition-transform active:scale-[0.98] cursor-pointer"
+                    className="min-h-[44px] px-7 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] font-black text-xs sm:text-[13px] uppercase tracking-wide rounded-full shadow-[0_4px_14px_var(--qd-accent-shadow)] transition-transform active:scale-[0.98] cursor-pointer"
                   >
                     BUY ENTRIES
                   </button>

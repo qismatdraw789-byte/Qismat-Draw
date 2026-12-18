@@ -212,7 +212,7 @@ export function SocialShareBar({
   };
 
   const logoButtonClass =
-    'w-11 h-11 rounded-full bg-white border border-zinc-200/90 hover:border-zinc-300 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#312ECB]';
+    'w-11 h-11 rounded-full bg-white border border-zinc-200/90 hover:border-zinc-300 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qd-buy-btn)]';
 
   const socialLogoRow = (
     <div className="flex flex-wrap items-center gap-2.5">
@@ -282,12 +282,12 @@ export function SocialShareBar({
         onClick={handleCopyLink}
         aria-label={`Copy share link for ${prize.title}`}
         title={copiedState === 'copied' ? 'Link Copied' : 'Copy Campaign Link'}
-        className={`${logoButtonClass} hover:bg-indigo-50 hover:border-indigo-300`}
+        className={`${logoButtonClass} hover:bg-[var(--qd-accent-soft)] hover:border-[var(--qd-accent-border)]`}
       >
         {copiedState === 'copied' ? (
           <Check className="w-4 h-4 text-emerald-600" />
         ) : (
-          <Link2 className="w-4 h-4 text-[#312ECB]" />
+          <Link2 className="w-4 h-4 text-[var(--qd-accent)]" />
         )}
       </button>
 
@@ -297,7 +297,7 @@ export function SocialShareBar({
         onClick={handleCopyMessage}
         aria-label={`Copy share message for ${prize.title}`}
         title={copiedMsg ? 'Message Copied' : 'Copy Message + Link'}
-        className={`${logoButtonClass} hover:bg-indigo-50 hover:border-indigo-300`}
+        className={`${logoButtonClass} hover:bg-[var(--qd-accent-soft)] hover:border-[var(--qd-accent-border)]`}
       >
         {copiedMsg ? (
           <Check className="w-4 h-4 text-emerald-600" />
@@ -313,9 +313,9 @@ export function SocialShareBar({
           onClick={handleNativeShare}
           aria-label={`More share options for ${prize.title}`}
           title="Share via device"
-          className={`${logoButtonClass} hover:bg-indigo-50 hover:border-indigo-300`}
+          className={`${logoButtonClass} hover:bg-[var(--qd-accent-soft)] hover:border-[var(--qd-accent-border)]`}
         >
-          <Share2 className="w-4 h-4 text-[#312ECB]" />
+          <Share2 className="w-4 h-4 text-[var(--qd-accent)]" />
         </button>
       )}
     </div>
@@ -328,7 +328,7 @@ export function SocialShareBar({
       title="Open this shared campaign directly inside the app"
       className="inline-flex items-center justify-center gap-1 px-3 py-2 bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-800 rounded-xl text-xs font-semibold transition-colors shrink-0 cursor-pointer"
     >
-      <ExternalLink className="w-3.5 h-3.5 text-[#312ECB] shrink-0" />
+      <ExternalLink className="w-3.5 h-3.5 text-[var(--qd-accent)] shrink-0" />
       <span className="hidden sm:inline">Open</span>
     </button>
   ) : (
@@ -339,7 +339,7 @@ export function SocialShareBar({
       title="Open campaign share link in new tab"
       className="inline-flex items-center justify-center gap-1 px-3 py-2 bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-800 rounded-xl text-xs font-semibold transition-colors shrink-0"
     >
-      <ExternalLink className="w-3.5 h-3.5 text-[#312ECB] shrink-0" />
+      <ExternalLink className="w-3.5 h-3.5 text-[var(--qd-accent)] shrink-0" />
       <span className="hidden sm:inline">Open</span>
     </a>
   );
@@ -368,7 +368,7 @@ export function SocialShareBar({
                   <button
                     type="button"
                     onClick={() => setUseSharedPreviewOrigin((prev) => !prev)}
-                    className="font-bold text-[#312ECB] hover:underline cursor-pointer shrink-0"
+                    className="font-bold text-[var(--qd-accent)] hover:underline cursor-pointer shrink-0"
                   >
                     {useSharedPreviewOrigin ? 'Use Dev URL' : 'Use Shared Preview URL'}
                   </button>
@@ -383,7 +383,7 @@ export function SocialShareBar({
                 value={shareUrl}
                 onClick={(e) => e.currentTarget.select()}
                 aria-label="Campaign share link"
-                className="flex-1 min-w-0 px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg font-mono-tabular text-[11px] text-zinc-700 focus:outline-none focus:border-[#312ECB]"
+                className="flex-1 min-w-0 px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg font-mono-tabular text-[11px] text-zinc-700 focus:outline-none focus:border-[var(--qd-buy-btn)]"
               />
               {openInCurrentApp ? (
                 <button
@@ -391,7 +391,7 @@ export function SocialShareBar({
                   onClick={handleOpenInApp}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-zinc-50 border border-zinc-200 rounded-lg text-[11px] font-semibold text-zinc-800 shrink-0 cursor-pointer"
                 >
-                  <ExternalLink className="w-3 h-3 text-[#312ECB]" />
+                  <ExternalLink className="w-3 h-3 text-[var(--qd-accent)]" />
                   Open
                 </button>
               ) : (
@@ -401,7 +401,7 @@ export function SocialShareBar({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-zinc-50 border border-zinc-200 rounded-lg text-[11px] font-semibold text-zinc-800 shrink-0"
                 >
-                  <ExternalLink className="w-3 h-3 text-[#312ECB]" />
+                  <ExternalLink className="w-3 h-3 text-[var(--qd-accent)]" />
                   Open
                 </a>
               )}
@@ -416,7 +416,7 @@ export function SocialShareBar({
     <div className="bg-[#F4F4F7] border border-zinc-200/90 rounded-2xl p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
-          <Share2 className="w-3.5 h-3.5 text-[#312ECB]" />
+          <Share2 className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
           <span>Share Active Campaign</span>
         </div>
         {isPreviewHost && effectiveCustomOrigin && (
@@ -455,7 +455,7 @@ export function SocialShareBar({
                       setOriginError('');
                       setEditingCustomOrigin(true);
                     }}
-                    className="font-bold text-[#312ECB] hover:underline cursor-pointer"
+                    className="font-bold text-[var(--qd-accent)] hover:underline cursor-pointer"
                   >
                     Change
                   </button>
@@ -498,7 +498,7 @@ export function SocialShareBar({
                       onClick={() => setUseSharedPreviewOrigin(false)}
                       className={`px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
                         !useSharedPreviewOrigin
-                          ? 'bg-[#312ECB] text-white shadow-2xs'
+                          ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] shadow-2xs'
                           : 'text-zinc-600 hover:text-zinc-900'
                       }`}
                     >
@@ -509,7 +509,7 @@ export function SocialShareBar({
                       onClick={() => setUseSharedPreviewOrigin(true)}
                       className={`px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
                         useSharedPreviewOrigin
-                          ? 'bg-[#312ECB] text-white shadow-2xs'
+                          ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] shadow-2xs'
                           : 'text-zinc-600 hover:text-zinc-900'
                       }`}
                     >
@@ -525,7 +525,7 @@ export function SocialShareBar({
                       setOriginError('');
                       setEditingCustomOrigin(true);
                     }}
-                    className="inline-flex items-center gap-1 font-bold text-[#312ECB] hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 font-bold text-[var(--qd-accent)] hover:underline cursor-pointer"
                   >
                     <Globe className="w-3 h-3" />
                     Set Deployed Public URL
@@ -545,13 +545,13 @@ export function SocialShareBar({
                       }}
                       placeholder="https://your-deployed-app.run.app"
                       aria-label="Deployed public app URL"
-                      className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-mono-tabular text-[11px] text-zinc-800 focus:outline-none focus:border-[#312ECB]"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-mono-tabular text-[11px] text-zinc-800 focus:outline-none focus:border-[var(--qd-buy-btn)]"
                     />
                     <button
                       type="button"
                       disabled={savingOrigin}
                       onClick={() => void handleSaveOrigin()}
-                      className="px-3 py-1.5 bg-[#312ECB] hover:bg-[#2522B4] disabled:opacity-60 text-white rounded-lg text-[11px] font-bold shrink-0 cursor-pointer"
+                      className="px-3 py-1.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] rounded-lg text-[11px] font-bold shrink-0 cursor-pointer"
                     >
                       {savingOrigin ? 'Saving...' : 'Save'}
                     </button>
@@ -590,12 +590,12 @@ export function SocialShareBar({
           value={shareUrl}
           onClick={(e) => e.currentTarget.select()}
           aria-label="Campaign share link"
-          className="flex-1 min-w-0 px-3 py-2 bg-white border border-zinc-200 rounded-xl font-mono-tabular text-[11px] text-zinc-700 focus:outline-none focus:border-[#312ECB]"
+          className="flex-1 min-w-0 px-3 py-2 bg-white border border-zinc-200 rounded-xl font-mono-tabular text-[11px] text-zinc-700 focus:outline-none focus:border-[var(--qd-buy-btn)]"
         />
         <button
           type="button"
           onClick={handleCopyLink}
-          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#312ECB] hover:bg-[#2522B4] text-white rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer"
         >
           {copiedState === 'copied' ? (
             <>
@@ -618,7 +618,7 @@ export function SocialShareBar({
       </div>
 
       {shareFeedback && (
-        <div className="px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] font-medium text-[#312ECB]">
+        <div className="px-3 py-1.5 rounded-lg bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] text-[11px] font-medium text-[var(--qd-accent)]">
           {shareFeedback}
         </div>
       )}

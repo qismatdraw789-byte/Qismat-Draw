@@ -1,4 +1,5 @@
 import { auth } from './firebase';
+import { subscribeNativeBrowserReturn } from './mobileSessionBridge';
 
 export type LiveBroadcastPhase = 'standby' | 'countdown' | 'spinning' | 'slowing' | 'revealed';
 
@@ -55,6 +56,32 @@ export interface LiveDrawBroadcastPayload {
 export interface LiveDrawBroadcastSnapshot {
   broadcast: LiveDrawBroadcastPayload | null;
   viewerCount: number;
+  serverNowMs?: number;
+  scheduleRevision?: number;
+}
+
+let serverClockOffsetMs = 0;
+let lastObservedScheduleRevision = 0;
+
+export function syncServerClockFromTimestamp(serverNowMs?: number): void {
+  if (typeof serverNowMs !== 'number' || !Number.isFinite(serverNowMs) || serverNowMs <= 0) {
+    return;
+  }
+  const sampleOffset = serverNowMs - Date.now();
+  // Smooth small jitter while adjusting immediately for larger clock skew (> 1.5s)
+  if (Math.abs(sampleOffset - serverClockOffsetMs) > 1500 || serverClockOffsetMs === 0) {
+    serverClockOffsetMs = sampleOffset;
+  } else {
+    serverClockOffsetMs = Math.round(serverClockOffsetMs * 0.65 + sampleOffset * 0.35);
+  }
+}
+
+export function getServerClockOffsetMs(): number {
+  return serverClockOffsetMs;
+}
+
+export function getSyncedNowMs(): number {
+  return Date.now() + serverClockOffsetMs;
 }
 
 async function getAdminBearerHeader(): Promise<Record<string, string>> {
@@ -80,9 +107,13 @@ export async function fetchLiveDrawBroadcastState(): Promise<LiveDrawBroadcastSn
       return { broadcast: null, viewerCount: 0 };
     }
     const data = (await resp.json().catch(() => ({}))) as Partial<LiveDrawBroadcastSnapshot>;
+    syncServerClockFromTimestamp(data.serverNowMs);
     return {
       broadcast: data.broadcast && data.broadcast.active ? data.broadcast : null,
       viewerCount: typeof data.viewerCount === 'number' ? Math.max(0, data.viewerCount) : 0,
+      serverNowMs: typeof data.serverNowMs === 'number' ? data.serverNowMs : undefined,
+      scheduleRevision:
+        typeof data.scheduleRevision === 'number' ? data.scheduleRevision : undefined,
     };
   } catch {
     return { broadcast: null, viewerCount: 0 };
@@ -90,26 +121,49 @@ export async function fetchLiveDrawBroadcastState(): Promise<LiveDrawBroadcastSn
 }
 
 export function subscribeLiveDrawBroadcast(
-  onSnapshot: (snapshot: LiveDrawBroadcastSnapshot) => void
+  onSnapshot: (snapshot: LiveDrawBroadcastSnapshot) => void,
+  options?: {
+    onScheduleRevisionChange?: (revision: number) => void;
+  }
 ): () => void {
   let closed = false;
   let eventSource: EventSource | null = null;
   let reconnectTimer: number | null = null;
   let fallbackPollTimer: number | null = null;
 
+  const processSnapshot = (raw: Partial<LiveDrawBroadcastSnapshot>) => {
+    if (closed) return;
+    syncServerClockFromTimestamp(raw.serverNowMs);
+    const rev = typeof raw.scheduleRevision === 'number' ? raw.scheduleRevision : 0;
+    if (rev > 0 && rev !== lastObservedScheduleRevision) {
+      const hadPrevious = lastObservedScheduleRevision > 0;
+      lastObservedScheduleRevision = rev;
+      if (hadPrevious) {
+        options?.onScheduleRevisionChange?.(rev);
+      }
+    }
+    onSnapshot({
+      broadcast: raw.broadcast && raw.broadcast.active ? raw.broadcast : null,
+      viewerCount: typeof raw.viewerCount === 'number' ? Math.max(0, raw.viewerCount) : 0,
+      serverNowMs: typeof raw.serverNowMs === 'number' ? raw.serverNowMs : undefined,
+      scheduleRevision: rev > 0 ? rev : undefined,
+    });
+  };
+
   const emitSnapshot = (raw: unknown) => {
     if (closed || !raw || typeof raw !== 'object') return;
-    const parsed = raw as Partial<LiveDrawBroadcastSnapshot>;
-    onSnapshot({
-      broadcast: parsed.broadcast && parsed.broadcast.active ? parsed.broadcast : null,
-      viewerCount: typeof parsed.viewerCount === 'number' ? Math.max(0, parsed.viewerCount) : 0,
+    processSnapshot(raw as Partial<LiveDrawBroadcastSnapshot>);
+  };
+
+  const refreshNow = () => {
+    if (closed) return;
+    void fetchLiveDrawBroadcastState().then((snap) => {
+      if (!closed) processSnapshot(snap);
     });
   };
 
   // Initial HTTP fetch for instant first-paint sync
-  void fetchLiveDrawBroadcastState().then((snap) => {
-    if (!closed) onSnapshot(snap);
-  });
+  refreshNow();
 
   const connect = () => {
     if (closed || typeof window === 'undefined' || typeof EventSource === 'undefined') {
@@ -128,6 +182,27 @@ export function subscribeLiveDrawBroadcast(
           emitSnapshot(parsed);
         } catch {
           // Ignore malformed SSE frames
+        }
+      });
+
+      es.addEventListener('ping', (evt) => {
+        try {
+          const parsed = JSON.parse((evt as MessageEvent).data) as {
+            serverNowMs?: number;
+            scheduleRevision?: number;
+          };
+          syncServerClockFromTimestamp(parsed.serverNowMs);
+          if (
+            typeof parsed.scheduleRevision === 'number' &&
+            parsed.scheduleRevision > 0 &&
+            parsed.scheduleRevision !== lastObservedScheduleRevision
+          ) {
+            lastObservedScheduleRevision = parsed.scheduleRevision;
+            options?.onScheduleRevisionChange?.(parsed.scheduleRevision);
+            refreshNow();
+          }
+        } catch {
+          // Ignore malformed ping frame
         }
       });
 
@@ -155,20 +230,34 @@ export function subscribeLiveDrawBroadcast(
   // Connect SSE immediately so viewers catch live draws with sub-second latency
   connect();
 
-  // Fast fallback poll (1.2s) whenever SSE is not currently OPEN (e.g. mobile/proxy buffering)
+  // Re-sync & reconnect SSE immediately on native Android/iOS resume or network return
+  const handleResumeOrOnline = () => {
+    if (closed) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    refreshNow();
+    if (!eventSource || eventSource.readyState !== EventSource.OPEN) {
+      connect();
+    }
+  };
+
+  const unsubNativeResume = subscribeNativeBrowserReturn(handleResumeOrOnline);
   if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleResumeOrOnline);
+    // Fast fallback poll (1.2s) whenever SSE is not currently OPEN (e.g. mobile/proxy buffering)
     fallbackPollTimer = window.setInterval(() => {
       const isSseOpen = Boolean(eventSource && eventSource.readyState === EventSource.OPEN);
       if (!closed && !isSseOpen) {
-        void fetchLiveDrawBroadcastState().then((snap) => {
-          if (!closed) onSnapshot(snap);
-        });
+        refreshNow();
       }
     }, 1200);
   }
 
   return () => {
     closed = true;
+    unsubNativeResume();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleResumeOrOnline);
+    }
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -186,6 +275,24 @@ export function subscribeLiveDrawBroadcast(
       eventSource = null;
     }
   };
+}
+
+export async function notifyLiveDrawScheduleSync(prizeId?: string): Promise<void> {
+  try {
+    const authHeaders = await getAdminBearerHeader();
+    await fetch('/api/live-draw/schedule-sync', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ prizeId: prizeId || '' }),
+    });
+  } catch {
+    // Non-blocking sync notification; Firestore real-time listener still updates clients
+  }
 }
 
 export async function publishLiveDrawBroadcast(

@@ -7,12 +7,20 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import {
   buildCashmaalCheckoutFields,
+  isQismatDrawCashmaalOrderId,
   mapCashmaalStatusCode,
   processCashmaalIpn,
+  processForwardedCashmaalConfirmation,
   renderCashmaalCheckoutRedirectHtml,
   resolveCashmaalConfig,
   verifyCashmaalByCmTid,
 } from '../server/cashmaal.ts';
+import {
+  getGharKaDastarkhwanInboundAuthConfig,
+  signGharKaDastarkhwanPayload,
+  verifyGharKaDastarkhwanApiKey,
+  verifyGharKaDastarkhwanWebhookSignature,
+} from '../server/gharKaDastarkhwanWebhook.ts';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(testDir, '..');
@@ -397,7 +405,426 @@ test('verifyCashmaalByCmTid rejects mismatched amount or currency even if CashMa
   }
 });
 
-test('Frontend source never exposes CASHMAAL_IPN_KEY or CASHMAAL_IPN_SECRET secrets', () => {
+test('getGharKaDastarkhwanInboundAuthConfig and verifyGharKaDastarkhwanApiKey enforce required API key and HMAC secret cleanly', () => {
+  const missingBoth = getGharKaDastarkhwanInboundAuthConfig({});
+  assert.equal(missingBoth.configured, false);
+  assert.equal(missingBoth.secretConfigured, false);
+  assert.equal(missingBoth.apiKeyConfigured, false);
+
+  const missingApiKey = getGharKaDastarkhwanInboundAuthConfig({
+    GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET: 'a_very_secure_secret_12345',
+  });
+  assert.equal(missingApiKey.secretConfigured, true);
+  assert.equal(missingApiKey.apiKeyConfigured, false);
+  assert.equal(missingApiKey.configured, false);
+
+  const placeholderKey = getGharKaDastarkhwanInboundAuthConfig({
+    GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET: 'a_very_secure_secret_12345',
+    GHAR_KA_DASTARKHWAN_API_KEY: 'MY_GKD_API_KEY',
+  });
+  assert.equal(placeholderKey.configured, false);
+
+  const validCfg = getGharKaDastarkhwanInboundAuthConfig({
+    GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET: 'a_very_secure_secret_12345',
+    GHAR_KA_DASTARKHWAN_API_KEY: 'gkd_live_key_987654321',
+  });
+  assert.equal(validCfg.configured, true);
+
+  assert.equal(
+    verifyGharKaDastarkhwanApiKey({
+      apiKeyHeader: 'gkd_live_key_987654321',
+      expectedApiKey: validCfg.apiKey,
+    }).valid,
+    true
+  );
+  assert.equal(
+    verifyGharKaDastarkhwanApiKey({
+      authorizationHeader: 'Bearer gkd_live_key_987654321',
+      expectedApiKey: validCfg.apiKey,
+    }).valid,
+    true
+  );
+  assert.equal(
+    verifyGharKaDastarkhwanApiKey({
+      apiKeyHeader: 'wrong_key',
+      expectedApiKey: validCfg.apiKey,
+    }).valid,
+    false
+  );
+  assert.equal(
+    verifyGharKaDastarkhwanApiKey({
+      expectedApiKey: validCfg.apiKey,
+    }).valid,
+    false
+  );
+});
+
+test('isQismatDrawCashmaalOrderId accepts QD- and legacy CashMaal order prefixes while rejecting restaurant IDs', () => {
+  assert.equal(isQismatDrawCashmaalOrderId('QD-CM-1760000000-ABC123'), true);
+  assert.equal(isQismatDrawCashmaalOrderId('QD-WCM-1760000000-XYZ999'), true);
+  assert.equal(isQismatDrawCashmaalOrderId('QD-1001'), true);
+  assert.equal(isQismatDrawCashmaalOrderId('QDC-1001'), true);
+  assert.equal(isQismatDrawCashmaalOrderId('QDWC-1001'), true);
+
+  assert.equal(isQismatDrawCashmaalOrderId('GKD-1001'), false);
+  assert.equal(isQismatDrawCashmaalOrderId('ORD-98765'), false);
+  assert.equal(isQismatDrawCashmaalOrderId('QD'), false);
+  assert.equal(isQismatDrawCashmaalOrderId('QD-'), false);
+  assert.equal(isQismatDrawCashmaalOrderId('QDV-1001'), false);
+});
+
+test('Forwarded Ghar Ka Dastarkhwan CashMaal confirmation endpoint enforces HMAC raw-body signature, API key, 300s window, QD- prefix, and shared CM_TID uniqueness', async () => {
+  const cmCfg = makeTestConfig();
+  const inboundSecret = 'gkd_hmac_shared_secret_0123456789';
+  const inboundApiKey = 'gkd_inbound_api_key_abcdef123456';
+  const authCfg = getGharKaDastarkhwanInboundAuthConfig({
+    GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET: inboundSecret,
+    GHAR_KA_DASTARKHWAN_API_KEY: inboundApiKey,
+  });
+
+  const ticketOrder = makeSampleOrder({
+    orderId: 'QD-CM-TICKET-101',
+    purpose: 'ticket',
+    amountPkr: 1500,
+    prizeTitle: 'iPhone 17 Pro Max Draw',
+  });
+  const walletOrder = makeSampleOrder({
+    orderId: 'QD-WCM-WALLET-202',
+    purpose: 'wallet_topup',
+    amountPkr: 2000,
+  });
+  const directOrder = makeSampleOrder({
+    orderId: 'QD-CM-DIRECT-303',
+    purpose: 'ticket',
+    amountPkr: 1000,
+  });
+  const otherOrder = makeSampleOrder({
+    orderId: 'QD-CM-OTHER-404',
+    purpose: 'ticket',
+    amountPkr: 1500,
+  });
+  const orders = [ticketOrder, walletOrder, directOrder, otherOrder];
+  const processedWebhookEvents = [];
+  let paidTransitions = 0;
+
+  const app = express();
+  app.post(
+    '/api/integrations/gharkadastarkhwan/cashmaal-confirmed',
+    express.raw({ type: '*/*', limit: '1mb' }),
+    (req, res) => {
+      if (!authCfg.configured) {
+        res.status(503).json({ ok: false, code: 'GKD_INBOUND_AUTH_UNCONFIGURED' });
+        return;
+      }
+      const apiKeyCheck = verifyGharKaDastarkhwanApiKey({
+        apiKeyHeader: String(req.headers['x-api-key'] || ''),
+        authorizationHeader: String(req.headers.authorization || ''),
+        expectedApiKey: authCfg.apiKey,
+      });
+      if (!apiKeyCheck.valid) {
+        res.status(401).json({ ok: false, code: 'INVALID_API_KEY', error: apiKeyCheck.reason });
+        return;
+      }
+      const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+      const sigCheck = verifyGharKaDastarkhwanWebhookSignature({
+        rawBody,
+        timestampHeader: String(req.headers['x-webhook-timestamp'] || ''),
+        signatureHeader: String(
+          req.headers['x-webhook-signature'] || req.headers['x-qismatdraw-signature'] || ''
+        ),
+        secret: authCfg.webhookSecret,
+        maxAgeSeconds: 300,
+      });
+      if (!sigCheck.valid) {
+        res.status(401).json({ ok: false, code: 'INVALID_SIGNATURE', error: sigCheck.reason });
+        return;
+      }
+      const payload = JSON.parse(rawBody);
+      const outcome = processForwardedCashmaalConfirmation({
+        payload,
+        eventId: String(req.headers['x-webhook-event-id'] || '').trim() || undefined,
+        config: cmCfg,
+        orders,
+        processedWebhookEvents,
+        releaseHolds: () => {},
+        defaultFailureReason: (status) => `CashMaal ${status}`,
+      });
+      if (outcome.didTransitionToPaid) {
+        paidTransitions += 1;
+      }
+      res.status(outcome.httpStatus).json(outcome.body);
+    }
+  );
+  app.use(express.json());
+  app.post('/api/payments/cashmaal/ipn', express.urlencoded({ extended: false }), (req, res) => {
+    const outcome = processCashmaalIpn({
+      payload: req.body || {},
+      config: cmCfg,
+      orders,
+      processedWebhookEvents,
+      releaseHolds: () => {},
+      defaultFailureReason: (status) => `CashMaal ${status}`,
+    });
+    if (outcome.didTransitionToPaid) {
+      paidTransitions += 1;
+    }
+    res.status(outcome.httpStatus).type('text/plain; charset=utf-8').send(outcome.body);
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const postForwarded = async (bodyObj, opts = {}) => {
+    const rawBody = opts.rawBody ?? JSON.stringify(bodyObj);
+    const ts = opts.timestampSec ?? String(Math.floor(Date.now() / 1000));
+    const sig =
+      opts.signature ??
+      signGharKaDastarkhwanPayload({
+        rawBody,
+        timestampSec: ts,
+        secret: inboundSecret,
+      });
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Webhook-Timestamp': ts,
+      'X-Webhook-Signature': sig,
+      ...(opts.eventId ? { 'X-Webhook-Event-Id': opts.eventId } : {}),
+      ...(opts.omitApiKey ? {} : { 'X-API-Key': opts.apiKey ?? inboundApiKey }),
+    };
+    const resp = await fetch(`${baseUrl}/api/integrations/gharkadastarkhwan/cashmaal-confirmed`, {
+      method: 'POST',
+      headers,
+      body: rawBody,
+    });
+    return { status: resp.status, json: await resp.json() };
+  };
+
+  try {
+    // 1. Missing or wrong API key -> 401
+    const noKey = await postForwarded({ order_id: ticketOrder.orderId }, { omitApiKey: true });
+    assert.equal(noKey.status, 401);
+    assert.equal(noKey.json.code, 'INVALID_API_KEY');
+
+    const badKey = await postForwarded({ order_id: ticketOrder.orderId }, { apiKey: 'wrong_key' });
+    assert.equal(badKey.status, 401);
+
+    // 2. Expired timestamp (>300s) -> 401
+    const expiredTs = String(Math.floor(Date.now() / 1000) - 305);
+    const expiredRes = await postForwarded(
+      {
+        order_id: ticketOrder.orderId,
+        status: '1',
+        currency: 'PKR',
+        Amount: 1500,
+        CM_TID: 'CM-EXP-1',
+      },
+      { timestampSec: expiredTs }
+    );
+    assert.equal(expiredRes.status, 401);
+    assert.equal(expiredRes.json.code, 'INVALID_SIGNATURE');
+
+    // 3. Raw-body tampering after signing (even extra whitespace) -> 401
+    const signedRaw = JSON.stringify({
+      order_id: ticketOrder.orderId,
+      status: '1',
+      currency: 'PKR',
+      Amount: 1500,
+      CM_TID: 'CM-TAMP-1',
+    });
+    const tsNow = String(Math.floor(Date.now() / 1000));
+    const validSig = signGharKaDastarkhwanPayload({
+      rawBody: signedRaw,
+      timestampSec: tsNow,
+      secret: inboundSecret,
+    });
+    const tamperedRes = await postForwarded(null, {
+      rawBody: `${signedRaw} `,
+      timestampSec: tsNow,
+      signature: validSig,
+    });
+    assert.equal(tamperedRes.status, 401);
+
+    // 4. Non-QD restaurant order ID -> 400
+    const nonQdRes = await postForwarded({
+      order_id: 'GKD-REST-7788',
+      status: '1',
+      currency: 'PKR',
+      Amount: 1500,
+      CM_TID: 'CM-REST-1',
+    });
+    assert.equal(nonQdRes.status, 400);
+    assert.equal(nonQdRes.json.code, 'NON_QISMATDRAW_ORDER_ID');
+
+    // 5. Unknown QD- order -> 404
+    const unknownRes = await postForwarded({
+      order_id: 'QD-CM-UNKNOWN-999',
+      status: '1',
+      currency: 'PKR',
+      Amount: 1500,
+      CM_TID: 'CM-UNK-1',
+    });
+    assert.equal(unknownRes.status, 404);
+
+    // 6. Amount & currency mismatch -> 400
+    const badAmtRes = await postForwarded({
+      order_id: ticketOrder.orderId,
+      status: '1',
+      currency: 'PKR',
+      Amount: 999,
+      CM_TID: 'CM-AMT-1',
+    });
+    assert.equal(badAmtRes.status, 400);
+    assert.equal(badAmtRes.json.code, 'AMOUNT_MISMATCH');
+
+    const badCurrRes = await postForwarded({
+      order_id: ticketOrder.orderId,
+      status: '1',
+      currency: 'USD',
+      Amount: 1500,
+      CM_TID: 'CM-CUR-1',
+    });
+    assert.equal(badCurrRes.status, 400);
+    assert.equal(badCurrRes.json.code, 'CURRENCY_MISMATCH');
+
+    // 7. Valid signed ticket confirmation -> 200 & marks paid once
+    const paidTicket = await postForwarded(
+      {
+        order_id: ticketOrder.orderId,
+        custom: ticketOrder.tracker,
+        web_id: cmCfg.webId,
+        status: '1',
+        currency: 'PKR',
+        Amount: '1500',
+        CM_TID: 'CM-GKD-111',
+      },
+      { eventId: 'evt_gkd_111' }
+    );
+    assert.equal(paidTicket.status, 200);
+    assert.equal(paidTicket.json.ok, true);
+    assert.equal(paidTicket.json.alreadyProcessed, false);
+    assert.equal(paidTicket.json.didTransitionToPaid, true);
+    assert.equal(ticketOrder.status, 'paid');
+    assert.equal(ticketOrder.gatewayTransactionId, 'CM-GKD-111');
+    assert.equal(paidTransitions, 1);
+
+    // 8. Duplicate event / CM_TID retry -> 200 alreadyProcessed without double crediting
+    const dupRetry = await postForwarded(
+      {
+        order_id: ticketOrder.orderId,
+        custom: ticketOrder.tracker,
+        status: '1',
+        currency: 'PKR',
+        Amount: '1500',
+        CM_TID: 'CM-GKD-111',
+      },
+      { eventId: 'evt_gkd_111' }
+    );
+    assert.equal(dupRetry.status, 200);
+    assert.equal(dupRetry.json.alreadyProcessed, true);
+    assert.equal(dupRetry.json.didTransitionToPaid, false);
+    assert.equal(paidTransitions, 1);
+
+    // 9. Valid signed wallet top-up confirmation -> 200 & marks paid once
+    const paidWallet = await postForwarded(
+      {
+        order_id: walletOrder.orderId,
+        custom: walletOrder.tracker,
+        status: '1',
+        currency: 'PKR',
+        Amount: '1970',
+        fee: '30',
+        CM_TID: 'CM-GKD-222',
+      },
+      { eventId: 'evt_gkd_222' }
+    );
+    assert.equal(paidWallet.status, 200);
+    assert.equal(paidWallet.json.didTransitionToPaid, true);
+    assert.equal(walletOrder.status, 'paid');
+    assert.equal(paidTransitions, 2);
+
+    // 10. Cross-order CM_TID replay from forwarded endpoint to direct IPN -> 409
+    const directReplayResp = await fetch(`${baseUrl}/api/payments/cashmaal/ipn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        ipn_key: cmCfg.ipnKey,
+        web_id: cmCfg.webId,
+        status: '1',
+        CM_TID: 'CM-GKD-111',
+        Amount: '1500',
+        currency: 'PKR',
+        order_id: otherOrder.orderId,
+      }).toString(),
+    });
+    assert.equal(directReplayResp.status, 409);
+    assert.equal(otherOrder.status, 'pending');
+
+    // 11. Direct CashMaal IPN confirmation followed by cross-order forwarded replay -> 409
+    const directPaidResp = await fetch(`${baseUrl}/api/payments/cashmaal/ipn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        ipn_key: cmCfg.ipnKey,
+        web_id: cmCfg.webId,
+        status: '1',
+        CM_TID: 'CM-DIRECT-333',
+        Amount: '1000',
+        currency: 'PKR',
+        order_id: directOrder.orderId,
+      }).toString(),
+    });
+    assert.equal(directPaidResp.status, 200);
+    assert.equal(directOrder.status, 'paid');
+    assert.equal(paidTransitions, 3);
+
+    const forwardedCrossReplay = await postForwarded(
+      {
+        order_id: otherOrder.orderId,
+        status: '1',
+        currency: 'PKR',
+        Amount: '1500',
+        CM_TID: 'CM-DIRECT-333',
+      },
+      { eventId: 'evt_gkd_cross_333' }
+    );
+    assert.equal(forwardedCrossReplay.status, 409);
+    assert.equal(forwardedCrossReplay.json.code, 'DUPLICATE_CM_TID');
+    assert.equal(otherOrder.status, 'pending');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('verifyCashmaalByCmTid rejects CM_TID already applied to another order', async () => {
+  const cfg = makeTestConfig();
+  const existingPaid = makeSampleOrder({
+    orderId: 'QD-CM-FIRST-1',
+    status: 'paid',
+    gatewayTransactionId: 'CM-SHARED-777',
+    webhookEventId: 'CM-SHARED-777',
+  });
+  const secondOrder = makeSampleOrder({
+    orderId: 'QD-CM-SECOND-2',
+    amountPkr: 1000,
+    status: 'pending',
+  });
+  const out = await verifyCashmaalByCmTid({
+    cmTid: 'CM-SHARED-777',
+    config: cfg,
+    order: secondOrder,
+    orders: [existingPaid, secondOrder],
+    processedWebhookEvents: ['cashmaal_tid_bound:CM-SHARED-777:QD-CM-FIRST-1'],
+    releaseHolds: () => {},
+    defaultFailureReason: () => 'Failed',
+  });
+  assert.equal(out.changed, false);
+  assert.equal(secondOrder.status, 'pending');
+  assert.ok(String(out.error || '').includes('Duplicate CashMaal CM_TID'));
+});
+
+test('Frontend source never exposes CASHMAAL secrets or reads GHAR_KA_DASTARKHWAN credentials', () => {
   const srcRoot = path.join(rootDir, 'src');
   const stack = [srcRoot];
   const violations = [];
@@ -409,11 +836,20 @@ test('Frontend source never exposes CASHMAAL_IPN_KEY or CASHMAAL_IPN_SECRET secr
         stack.push(fullPath);
       } else if (/\.(ts|tsx|js|jsx)$/i.test(entry.name)) {
         const content = fs.readFileSync(fullPath, 'utf8');
-        if (/CASHMAAL_IPN_KEY|CASHMAAL_IPN_SECRET|CASHMAAL_SECRET_KEY/i.test(content)) {
+        if (
+          /CASHMAAL_IPN_KEY|CASHMAAL_IPN_SECRET|CASHMAAL_SECRET_KEY/i.test(content) ||
+          /(?:process\.env|import\.meta\.env)[^;\n]*(?:GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET|GHAR_KA_DASTARKHWAN_API_KEY)/i.test(
+            content
+          )
+        ) {
           violations.push(path.relative(rootDir, fullPath));
         }
       }
     }
   }
-  assert.deepEqual(violations, [], 'Frontend code must never reference CashMaal secret or IPN keys');
+  assert.deepEqual(
+    violations,
+    [],
+    'Frontend code must never reference CashMaal secrets or read Ghar Ka Dastarkhwan credentials'
+  );
 });

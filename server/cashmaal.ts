@@ -59,6 +59,32 @@ export interface ProcessCashmaalIpnResult {
   order?: CashmaalOrderRecordLike;
 }
 
+export interface ProcessForwardedCashmaalConfirmationResult {
+  httpStatus: number;
+  body: {
+    ok: boolean;
+    code?: string;
+    error?: string;
+    alreadyProcessed?: boolean;
+    orderId?: string;
+    status?: CashmaalOrderStatus;
+    cmTid?: string;
+    eventId?: string;
+    didTransitionToPaid?: boolean;
+  };
+  changed: boolean;
+  didTransitionToPaid: boolean;
+  duplicateReplay: boolean;
+  mappedStatus?: CashmaalMappedIpnStatus;
+  cmTid?: string;
+  order?: CashmaalOrderRecordLike;
+}
+
+export function isQismatDrawCashmaalOrderId(orderId: string): boolean {
+  const clean = String(orderId || '').trim();
+  return /^(QD|QDC|QDWC)-[A-Za-z0-9._-]{1,80}$/i.test(clean);
+}
+
 function isRealConfiguredEnvValue(val: string | undefined): val is string {
   return Boolean(val && val.trim() && !val.trim().startsWith('MY_'));
 }
@@ -251,6 +277,46 @@ function isAmountMatchingOrder(
   return false;
 }
 
+function hasConflictingCashmaalCmTid(params: {
+  cmTid: string;
+  orderId: string;
+  orders: CashmaalOrderRecordLike[];
+  processedWebhookEvents: string[];
+}): boolean {
+  const cleanTid = String(params.cmTid || '').trim();
+  if (!cleanTid) return false;
+  const conflictingOrder = params.orders.find(
+    (o) =>
+      o.orderId !== params.orderId &&
+      (o.gatewayTransactionId === cleanTid || o.webhookEventId === cleanTid)
+  );
+  const tidBoundPrefix = `cashmaal_tid_bound:${cleanTid}:`;
+  const boundElsewhere = params.processedWebhookEvents.some(
+    (evt) => evt.startsWith(tidBoundPrefix) && evt !== `${tidBoundPrefix}${params.orderId}`
+  );
+  return Boolean(conflictingOrder || boundElsewhere);
+}
+
+function recordCashmaalCmTidBinding(params: {
+  cmTid: string;
+  orderId: string;
+  processedWebhookEvents: string[];
+  markPaid: boolean;
+}): void {
+  const cleanTid = String(params.cmTid || '').trim();
+  if (!cleanTid) return;
+  const boundKey = `cashmaal_tid_bound:${cleanTid}:${params.orderId}`;
+  if (!params.processedWebhookEvents.includes(boundKey)) {
+    params.processedWebhookEvents.push(boundKey);
+  }
+  if (params.markPaid) {
+    const paidEventKey = `cashmaal_paid:${params.orderId}:${cleanTid}`;
+    if (!params.processedWebhookEvents.includes(paidEventKey)) {
+      params.processedWebhookEvents.push(paidEventKey);
+    }
+  }
+}
+
 /**
  * Verifies an incoming CashMaal IPN callback strictly against:
  *  - CASHMAAL_IPN_KEY
@@ -403,16 +469,14 @@ export function processCashmaalIpn(params: {
   }
 
   if (cmTid) {
-    const conflictingOrder = orders.find(
-      (o) =>
-        o.orderId !== matched.orderId &&
-        (o.gatewayTransactionId === cmTid || o.webhookEventId === cmTid)
-    );
-    const tidBoundPrefix = `cashmaal_tid_bound:${cmTid}:`;
-    const boundElsewhere = processedWebhookEvents.some(
-      (evt) => evt.startsWith(tidBoundPrefix) && evt !== `${tidBoundPrefix}${matched.orderId}`
-    );
-    if (conflictingOrder || boundElsewhere) {
+    if (
+      hasConflictingCashmaalCmTid({
+        cmTid,
+        orderId: matched.orderId,
+        orders,
+        processedWebhookEvents,
+      })
+    ) {
       return {
         httpStatus: 409,
         body: 'Duplicate CashMaal CM_TID already applied to another order',
@@ -469,10 +533,12 @@ export function processCashmaalIpn(params: {
   if (cmTid) {
     matched.gatewayTransactionId = cmTid;
     matched.webhookEventId = cmTid;
-    const boundKey = `cashmaal_tid_bound:${cmTid}:${matched.orderId}`;
-    if (!processedWebhookEvents.includes(boundKey)) {
-      processedWebhookEvents.push(boundKey);
-    }
+    recordCashmaalCmTidBinding({
+      cmTid,
+      orderId: matched.orderId,
+      processedWebhookEvents,
+      markPaid: false,
+    });
   }
 
   let didTransitionToPaid = false;
@@ -483,9 +549,12 @@ export function processCashmaalIpn(params: {
     matched.failureReason = '';
     matched.verifiedAt = matched.verifiedAt || nowIso;
     didTransitionToPaid = true;
-    if (paidEventKey && !processedWebhookEvents.includes(paidEventKey)) {
-      processedWebhookEvents.push(paidEventKey);
-    }
+    recordCashmaalCmTidBinding({
+      cmTid,
+      orderId: matched.orderId,
+      processedWebhookEvents,
+      markPaid: true,
+    });
   } else if (mappedStatus === 'pending') {
     matched.status = 'pending';
     matched.safepayState = 'CASHMAAL_IPN_PENDING';
@@ -515,6 +584,357 @@ export function processCashmaalIpn(params: {
 }
 
 /**
+ * Verifies and applies a server-to-server CashMaal payment confirmation
+ * forwarded by Ghar Ka Dastarkhwan after HMAC-SHA256 + API key authentication.
+ */
+export function processForwardedCashmaalConfirmation(params: {
+  payload: Record<string, unknown>;
+  eventId?: string;
+  config: CashmaalConfig;
+  orders: CashmaalOrderRecordLike[];
+  processedWebhookEvents: string[];
+  releaseHolds: (orderId: string, tracker: string, targetStatus: 'released' | 'expired') => void;
+  defaultFailureReason: (
+    status: 'failed' | 'cancelled',
+    purpose?: 'ticket' | 'wallet_topup'
+  ) => string;
+  nowIso?: string;
+}): ProcessForwardedCashmaalConfirmationResult {
+  const {
+    payload,
+    config,
+    orders,
+    processedWebhookEvents,
+    releaseHolds,
+    defaultFailureReason,
+  } = params;
+  const nowIso = params.nowIso || new Date().toISOString();
+  const cleanEventId = String(
+    params.eventId ?? payload.eventId ?? payload.event_id ?? ''
+  ).trim();
+
+  if (config.enabledFlag === false) {
+    return {
+      httpStatus: 503,
+      body: { ok: false, code: 'CASHMAAL_DISABLED', error: 'CashMaal gateway disabled' },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  const incomingWebId = String(payload.web_id ?? payload.webId ?? '').trim();
+  if (incomingWebId && config.webIdConfigured && !timingSafeEqualStr(incomingWebId, config.webId)) {
+    return {
+      httpStatus: 401,
+      body: { ok: false, code: 'INVALID_WEB_ID', error: 'Invalid CashMaal web_id' },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  const orderId = String(payload.order_id ?? payload.orderId ?? '').trim();
+  if (!orderId) {
+    return {
+      httpStatus: 400,
+      body: { ok: false, code: 'MISSING_ORDER_ID', error: 'Missing CashMaal order_id' },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  if (!isQismatDrawCashmaalOrderId(orderId)) {
+    return {
+      httpStatus: 400,
+      body: {
+        ok: false,
+        code: 'NON_QISMATDRAW_ORDER_ID',
+        error: 'Only Qismat Draw QD-prefixed CashMaal order IDs are accepted.',
+        orderId,
+      },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  const matched = orders.find((o) => o.gateway === 'cashmaal' && o.orderId === orderId);
+  if (!matched) {
+    return {
+      httpStatus: 404,
+      body: { ok: false, code: 'ORDER_NOT_FOUND', error: 'CashMaal order not found', orderId },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  const customTracker = String(payload.custom ?? payload.tracker ?? '').trim();
+  if (customTracker && customTracker !== matched.tracker) {
+    return {
+      httpStatus: 400,
+      body: { ok: false, code: 'TRACKER_MISMATCH', error: 'Order tracker mismatch', orderId },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  const mappedStatus = mapCashmaalStatusCode(payload.status);
+  if (mappedStatus === 'unknown') {
+    return {
+      httpStatus: 400,
+      body: {
+        ok: false,
+        code: 'UNSUPPORTED_STATUS',
+        error: 'Unsupported CashMaal confirmation status',
+        orderId,
+      },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  const incomingCurrency = String(payload.currency ?? '').trim().toUpperCase();
+  const expectedCurrency = String(matched.currency || 'PKR').trim().toUpperCase();
+  if (!incomingCurrency || incomingCurrency !== 'PKR' || incomingCurrency !== expectedCurrency) {
+    return {
+      httpStatus: 400,
+      body: { ok: false, code: 'CURRENCY_MISMATCH', error: 'Currency mismatch', orderId },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  if (!isAmountMatchingOrder(matched.amountPkr, payload.Amount ?? payload.amount, payload.fee)) {
+    return {
+      httpStatus: 400,
+      body: { ok: false, code: 'AMOUNT_MISMATCH', error: 'Amount mismatch', orderId },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  const cmTid = String(
+    payload.CM_TID ?? payload.cm_tid ?? payload.cmTid ?? payload.transaction_id ?? ''
+  ).trim();
+  if (mappedStatus === 'paid' && !cmTid) {
+    return {
+      httpStatus: 400,
+      body: {
+        ok: false,
+        code: 'MISSING_CM_TID',
+        error: 'Missing CashMaal CM_TID for paid transaction',
+        orderId,
+      },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: false,
+    };
+  }
+
+  if (
+    cmTid &&
+    hasConflictingCashmaalCmTid({
+      cmTid,
+      orderId: matched.orderId,
+      orders,
+      processedWebhookEvents,
+    })
+  ) {
+    return {
+      httpStatus: 409,
+      body: {
+        ok: false,
+        code: 'DUPLICATE_CM_TID',
+        error: 'Duplicate CashMaal CM_TID already applied to another order',
+        orderId: matched.orderId,
+        cmTid,
+      },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: true,
+      mappedStatus,
+      cmTid,
+      order: matched,
+    };
+  }
+
+  if (cleanEventId) {
+    const eventPrefix = `gkd_inbound:${cleanEventId}:`;
+    const eventBoundElsewhere = processedWebhookEvents.some(
+      (evt) => evt.startsWith(eventPrefix) && evt !== `${eventPrefix}${matched.orderId}`
+    );
+    if (eventBoundElsewhere) {
+      return {
+        httpStatus: 409,
+        body: {
+          ok: false,
+          code: 'DUPLICATE_EVENT_ID',
+          error: 'Webhook eventId already applied to another order',
+          orderId: matched.orderId,
+          eventId: cleanEventId,
+        },
+        changed: false,
+        didTransitionToPaid: false,
+        duplicateReplay: true,
+        mappedStatus,
+        cmTid,
+        order: matched,
+      };
+    }
+    if (processedWebhookEvents.includes(`${eventPrefix}${matched.orderId}`)) {
+      return {
+        httpStatus: 200,
+        body: {
+          ok: true,
+          alreadyProcessed: true,
+          orderId: matched.orderId,
+          status: matched.status,
+          cmTid: matched.gatewayTransactionId || cmTid || undefined,
+          eventId: cleanEventId,
+          didTransitionToPaid: false,
+        },
+        changed: false,
+        didTransitionToPaid: false,
+        duplicateReplay: true,
+        mappedStatus,
+        cmTid,
+        order: matched,
+      };
+    }
+  }
+
+  const paidEventKey = cmTid ? `cashmaal_paid:${matched.orderId}:${cmTid}` : '';
+  if (
+    matched.status === 'paid' ||
+    (paidEventKey && processedWebhookEvents.includes(paidEventKey))
+  ) {
+    return {
+      httpStatus: 200,
+      body: {
+        ok: true,
+        alreadyProcessed: true,
+        orderId: matched.orderId,
+        status: matched.status,
+        cmTid: matched.gatewayTransactionId || cmTid || undefined,
+        ...(cleanEventId ? { eventId: cleanEventId } : {}),
+        didTransitionToPaid: false,
+      },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: true,
+      mappedStatus,
+      cmTid,
+      order: matched,
+    };
+  }
+
+  if (
+    (matched.status === 'failed' ||
+      matched.status === 'cancelled' ||
+      matched.status === 'expired') &&
+    (mappedStatus === matched.status || mappedStatus === 'pending')
+  ) {
+    return {
+      httpStatus: 200,
+      body: {
+        ok: true,
+        alreadyProcessed: true,
+        orderId: matched.orderId,
+        status: matched.status,
+        cmTid: matched.gatewayTransactionId || cmTid || undefined,
+        ...(cleanEventId ? { eventId: cleanEventId } : {}),
+        didTransitionToPaid: false,
+      },
+      changed: false,
+      didTransitionToPaid: false,
+      duplicateReplay: true,
+      mappedStatus,
+      cmTid,
+      order: matched,
+    };
+  }
+
+  matched.verifiedByWebhook = true;
+  matched.webhookSignatureValid = true;
+  matched.lastCheckedAt = nowIso;
+  matched.updatedAt = nowIso;
+
+  if (cmTid) {
+    matched.gatewayTransactionId = cmTid;
+    matched.webhookEventId = cmTid;
+    recordCashmaalCmTidBinding({
+      cmTid,
+      orderId: matched.orderId,
+      processedWebhookEvents,
+      markPaid: false,
+    });
+  }
+
+  if (cleanEventId) {
+    const eventKey = `gkd_inbound:${cleanEventId}:${matched.orderId}`;
+    if (!processedWebhookEvents.includes(eventKey)) {
+      processedWebhookEvents.push(eventKey);
+    }
+  }
+
+  let didTransitionToPaid = false;
+
+  if (mappedStatus === 'paid') {
+    matched.status = 'paid';
+    matched.safepayState = 'CASHMAAL_GKD_CONFIRMED';
+    matched.failureReason = '';
+    matched.verifiedAt = matched.verifiedAt || nowIso;
+    didTransitionToPaid = true;
+    recordCashmaalCmTidBinding({
+      cmTid,
+      orderId: matched.orderId,
+      processedWebhookEvents,
+      markPaid: true,
+    });
+  } else if (mappedStatus === 'pending') {
+    matched.status = 'pending';
+    matched.safepayState = 'CASHMAAL_IPN_PENDING';
+    matched.failureReason = '';
+  } else if (mappedStatus === 'failed') {
+    matched.status = 'failed';
+    matched.safepayState = 'CASHMAAL_FAILED';
+    matched.failureReason = defaultFailureReason('failed', matched.purpose);
+    releaseHolds(matched.orderId, matched.tracker, 'released');
+  } else if (mappedStatus === 'cancelled') {
+    matched.status = 'cancelled';
+    matched.safepayState = 'CASHMAAL_CANCELLED';
+    matched.failureReason = defaultFailureReason('cancelled', matched.purpose);
+    releaseHolds(matched.orderId, matched.tracker, 'released');
+  }
+
+  return {
+    httpStatus: 200,
+    body: {
+      ok: true,
+      alreadyProcessed: false,
+      orderId: matched.orderId,
+      status: matched.status,
+      ...(cmTid ? { cmTid } : {}),
+      ...(cleanEventId ? { eventId: cleanEventId } : {}),
+      didTransitionToPaid,
+    },
+    changed: true,
+    didTransitionToPaid,
+    duplicateReplay: false,
+    mappedStatus,
+    cmTid,
+    order: matched,
+  };
+}
+
+/**
  * Optional server-side transaction verification against CashMaal verify_v2.php
  * using CM_TID and CASHMAAL_WEB_ID. Never marks an order paid unless order_id,
  * currency, and amount all match strictly.
@@ -523,6 +943,8 @@ export async function verifyCashmaalByCmTid(params: {
   cmTid: string;
   config: CashmaalConfig;
   order: CashmaalOrderRecordLike;
+  orders?: CashmaalOrderRecordLike[];
+  processedWebhookEvents?: string[];
   releaseHolds: (orderId: string, tracker: string, targetStatus: 'released' | 'expired') => void;
   defaultFailureReason: (
     status: 'failed' | 'cancelled',
@@ -530,9 +952,33 @@ export async function verifyCashmaalByCmTid(params: {
   ) => string;
   timeoutMs?: number;
 }): Promise<{ checked: boolean; changed: boolean; error?: string }> {
-  const { cmTid, config, order, releaseHolds, defaultFailureReason, timeoutMs = 8000 } = params;
+  const {
+    cmTid,
+    config,
+    order,
+    orders = [],
+    processedWebhookEvents = [],
+    releaseHolds,
+    defaultFailureReason,
+    timeoutMs = 8000,
+  } = params;
   if (!cmTid || !config.webIdConfigured || order.status === 'paid') {
     return { checked: false, changed: false };
+  }
+
+  if (
+    hasConflictingCashmaalCmTid({
+      cmTid,
+      orderId: order.orderId,
+      orders,
+      processedWebhookEvents,
+    })
+  ) {
+    return {
+      checked: true,
+      changed: false,
+      error: 'Duplicate CashMaal CM_TID already applied to another order',
+    };
   }
 
   try {
@@ -583,6 +1029,20 @@ export async function verifyCashmaalByCmTid(params: {
       if (!isAmountMatchingOrder(order.amountPkr, parsed.Amount ?? parsed.amount, parsed.fee)) {
         return { checked: true, changed: false, error: 'CashMaal amount mismatch' };
       }
+      if (
+        hasConflictingCashmaalCmTid({
+          cmTid,
+          orderId: order.orderId,
+          orders,
+          processedWebhookEvents,
+        })
+      ) {
+        return {
+          checked: true,
+          changed: false,
+          error: 'Duplicate CashMaal CM_TID already applied to another order',
+        };
+      }
       order.status = 'paid';
       order.safepayState = 'CASHMAAL_VERIFIED';
       order.verifiedByReporter = true;
@@ -590,6 +1050,12 @@ export async function verifyCashmaalByCmTid(params: {
       order.webhookEventId = order.webhookEventId || cmTid;
       order.failureReason = '';
       order.verifiedAt = order.verifiedAt || nowIso;
+      recordCashmaalCmTidBinding({
+        cmTid,
+        orderId: order.orderId,
+        processedWebhookEvents,
+        markPaid: true,
+      });
     } else if (mapped === 'failed') {
       order.status = 'failed';
       order.safepayState = 'CASHMAAL_FAILED';

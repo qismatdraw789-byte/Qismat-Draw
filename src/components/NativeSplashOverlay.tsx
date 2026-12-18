@@ -29,11 +29,11 @@ export function NativeSplashOverlay() {
   return (
     <div
       aria-hidden="true"
-      className={`fixed inset-0 z-[120] bg-[#04145E] flex flex-col items-center justify-center px-6 transition-opacity duration-300 pointer-events-none ${
+      className={`fixed inset-0 z-[120] bg-[var(--qd-brand-deep)] flex flex-col items-center justify-center px-6 transition-opacity duration-300 pointer-events-none ${
         fading ? 'opacity-0' : 'opacity-100'
       }`}
     >
-      <div className="w-24 h-24 rounded-3xl overflow-hidden shadow-2xl border border-indigo-400/30 bg-[#04145E]">
+      <div className="w-24 h-24 rounded-3xl overflow-hidden shadow-2xl border border-[var(--qd-accent-border)] bg-[var(--qd-brand-deep)]">
         <img
           src={QISMATDRAW_LOGO_SRC}
           alt="QismatDraw"
@@ -43,7 +43,7 @@ export function NativeSplashOverlay() {
       <div className="mt-5 font-display text-2xl font-extrabold tracking-tight text-white">
         Qismat<span className="text-amber-300">Draw</span>
       </div>
-      <div className="mt-1.5 text-xs font-medium text-indigo-200 tracking-wide">
+      <div className="mt-1.5 text-xs font-medium text-white/75 tracking-wide">
         Verified Online Lucky Draws
       </div>
     </div>
