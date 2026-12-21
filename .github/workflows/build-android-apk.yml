@@ -205,19 +205,13 @@ jobs:
           chmod +x ./gradlew
           GRADLE_LOG="${RUNNER_TEMP}/gradle-build.log"
           if ! ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --max-workers=2 --stacktrace 2>&1 | tee "$GRADLE_LOG"; then
-            DIAG=$(grep -nE '^(FAILURE:|What went wrong:|\* What went wrong:|> |Caused by:|Execution failed|.*\.java:[0-9]+: error:|.*\.xml:[0-9]+: error:|e: |ERROR:)' "$GRADLE_LOG" | head -n 25 | tr '\r' ' ' | sed 's/::/: :/g' || true)
-            if [ -n "$DIAG" ]; then
-              while IFS= read -r line; do
-                [ -n "$line" ] && echo "::error::$line"
-              done <<< "$DIAG"
-            fi
-            TAIL_ERR=$(tail -n 25 "$GRADLE_LOG" | tr '\r' ' ' | sed 's/::/: :/g' || true)
-            if [ -n "$TAIL_ERR" ]; then
-              while IFS= read -r line; do
-                [ -n "$line" ] && echo "::error::TAIL: $line"
-              done <<< "$TAIL_ERR"
-            fi
-            echo "::error::Gradle release build (:app:assembleRelease :app:bundleRelease) failed. Review the Gradle exception above."
+            JERR=$(grep -iE '(\.java:[0-9]+: *error:|\.xml:[0-9]+: *error:|aapt2.*error|cannot find symbol|package .* does not exist|^e: |^error:)' "$GRADLE_LOG" | head -n 20 | tr '\r\n' '  ' | sed 's/::/: :/g' || true)
+            [ -n "$JERR" ] && echo "::error::COMPILER: ${JERR:0:3500}"
+            FAILSEC=$(awk '/^\* What went wrong:/{flag=1} /^\* Try:/{flag=0} flag' "$GRADLE_LOG" | head -n 30 | tr '\r\n' '  ' | sed 's/::/: :/g' || true)
+            [ -n "$FAILSEC" ] && echo "::error::FAILURE: ${FAILSEC:0:3500}"
+            CAUSES=$(grep -E '^(Caused by:|Execution failed)' "$GRADLE_LOG" | head -n 10 | tr '\r\n' '  ' | sed 's/::/: :/g' || true)
+            [ -n "$CAUSES" ] && echo "::error::CAUSES: ${CAUSES:0:3500}"
+            echo "::error::Gradle release build failed — see COMPILER/FAILURE/CAUSES annotations above."
             exit 1
           fi
 
