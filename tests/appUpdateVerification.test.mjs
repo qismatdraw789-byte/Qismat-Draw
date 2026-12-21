@@ -398,7 +398,7 @@ test('APK download UIs, admin publish gate, and CI signing enforce integrity, re
   assert.ok(adminSrc.includes("method: 'HEAD'"));
   assert.ok(adminSrc.includes('Publish blocked: hosted Android APK is still'));
 
-  const expectedCert = '121a187f9c4057ae11db9640e651c944eeaa0fa7bfbe79401edecc60b9130fe8';
+  const expectedCert = 'b53167953273011b46a9a519654d6870dc570d3014d4c2074f1d1ff331542fb3';
   for (const [name, wf] of [
     ['primary workflow', primaryWf],
     ['mirror workflow', mirrorWf],

@@ -53,7 +53,7 @@ chmod +x ./gradlew
 APK_OUT=""
 AAB_OUT=""
 
-EXPECTED_CERT_SHA256="121a187f9c4057ae11db9640e651c944eeaa0fa7bfbe79401edecc60b9130fe8"
+EXPECTED_CERT_SHA256="b53167953273011b46a9a519654d6870dc570d3014d4c2074f1d1ff331542fb3"
 
 if [ "$MODE" = "debug" ]; then
   echo "Building Debug APK..."
