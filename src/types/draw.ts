@@ -192,7 +192,19 @@ export interface AuditLogEntry {
 export type TicketPriceFontFamily = 'mono' | 'sans' | 'display' | 'serif' | 'condensed';
 export type TicketPriceFontWeight = 'semibold' | 'bold' | 'extrabold' | 'black';
 export type TicketPriceSize = 'normal' | 'large';
-export type AppFontStylePreset = 'default' | 'outfit' | 'editorial' | 'condensed';
+export type AppFontStylePreset =
+  | 'default'
+  | 'outfit'
+  | 'editorial'
+  | 'condensed'
+  | 'inter'
+  | 'poppins'
+  | 'roboto'
+  | 'montserrat'
+  | 'lato'
+  | 'merriweather';
+export type AppFontSizePreset = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+export type AppFontWeightPreset = 'light' | 'regular' | 'medium' | 'bold';
 
 export interface PaymentSettings {
   id: string;
@@ -237,6 +249,21 @@ export interface PaymentSettings {
   ticketPriceItalic?: boolean;
   ticketPriceSize?: TicketPriceSize;
   appFontStyle?: AppFontStylePreset;
+  appFontScale?: AppFontSizePreset;
+  appFontWeight?: AppFontWeightPreset;
+  textColor?: string;
+  headingFontSizePx?: number;
+  subtitleFontSizePx?: number;
+  paragraphFontSizePx?: number;
+  buttonFontSizePx?: number;
+  buttonPriceTextSizePx?: number;
+  labelFontSizePx?: number;
+  navFontSizePx?: number;
+  lineHeight?: number;
+  letterSpacingEm?: number;
+  mobileFontScale?: number;
+  tabletFontScale?: number;
+  themeRevision?: number;
   updatedAt?: Timestamp;
 }
 
@@ -430,6 +457,7 @@ export interface SafepayOrderRecord {
   isTestPayment: boolean;
   purpose?: SafepayOrderPurpose;
   paymentMethod?: SafepayPaymentMethodId;
+  cashmaalPayMethod?: 'epa' | 'jca' | 'cm' | 'pm' | 'btc' | '';
   safepayIntent?: string;
   topupId?: string;
   userId: string;

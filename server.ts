@@ -18,12 +18,26 @@ import {
 } from './server/gharKaDastarkhwanWebhook.ts';
 import {
   buildCashmaalCheckoutFields,
+  normalizeCashmaalPayMethod,
   processCashmaalIpn,
   processForwardedCashmaalConfirmation,
   renderCashmaalCheckoutRedirectHtml,
   resolveCashmaalConfig,
+  resolveSharedCashmaalIpnUrl,
   verifyCashmaalByCmTid,
+  type CashmaalPayMethodCode,
 } from './server/cashmaal.ts';
+import {
+  PaymentWebhookLedger,
+  headerValue as getWebhookHeaderValue,
+  processGkdCashmaalWebhook,
+  registerCashmaalIntentWithGkd,
+  resolveGkdRouterConfig,
+  validateGatewayPayloadAmountAndCurrency,
+  verifyGkdInboundRequest,
+  verifyVolzixOrderStatusFromApi,
+} from './server/paymentWebhookRouter.ts';
+import { createMobileWalletDirectService } from './server/mobileWalletDirect.ts';
 
 dotenv.config();
 
@@ -221,6 +235,7 @@ interface SafepayOrderRecord {
   isTestPayment: boolean;
   purpose?: SafepayOrderPurpose;
   paymentMethod?: SafepayPaymentMethodId;
+  cashmaalPayMethod?: CashmaalPayMethodCode;
   safepayIntent?: string;
   topupId?: string;
   userId: string;
@@ -237,6 +252,11 @@ interface SafepayOrderRecord {
   webhookEventId: string;
   gatewayTransactionId?: string;
   webhookSignatureValid: boolean;
+  gkdRegistered?: boolean;
+  gkdRegistrationHttpStatus?: number;
+  ticketId?: string;
+  ticketIssued?: boolean;
+  ticketIssuedAt?: string;
   receiptHash: string;
   createdAt: string;
   updatedAt: string;
@@ -642,7 +662,7 @@ function getEffectiveGatewayConfig(id: PaymentGatewayId): EffectiveGatewayConfig
       webhookSecretLabel: 'CASHMAAL_IPN_KEY',
       enabled: cmCfg.enabled,
       checkoutEnabled: cmCfg.checkoutEnabled,
-      environment: 'production',
+      environment: cmCfg.envMode,
       apiKey: cmCfg.webId,
       merchantId: cmCfg.merchantId,
       secretKey: cmCfg.secretKey,
@@ -1346,6 +1366,7 @@ async function startServer() {
 
   const gkDastarkhwanManager = new GharKaDastarkhwanWebhookManager(path.dirname(safepayStoreFile));
   gkDastarkhwanManager.resumePendingRetries();
+  const paymentWebhookLedger = new PaymentWebhookLedger(path.dirname(safepayStoreFile));
 
   const extractFirebaseIdTokenFromReq = (req: Request): string => {
     const rawCustomHeader = req.headers['x-firebase-auth'];
@@ -1820,6 +1841,7 @@ async function startServer() {
   }
 
   const shareConfigFile = path.join(path.dirname(safepayStoreFile), 'share-config.json');
+  const appearanceConfigFile = path.join(path.dirname(safepayStoreFile), 'appearance-config.json');
   const normalizeShareOrigin = (raw: string): string => {
     const trimmed = raw.trim();
     if (!trimmed) return '';
@@ -3185,16 +3207,122 @@ async function startServer() {
           return;
         }
 
+        // Enforce strict gateway and sandbox/production isolation
+        if (matched && (matched.gateway === 'cashmaal' || matched.gateway === 'volzix')) {
+          paymentWebhookLedger.recordLog({
+            direction: 'inbound_webhook',
+            gateway: 'safepay',
+            environment: cfg.environment,
+            txRef: matched.orderId,
+            tracker: matched.tracker,
+            ticketId: matched.ticketId || '',
+            eventId: eventIdHeader,
+            eventType,
+            gatewayReference: tracker,
+            status: 'rejected',
+            verified: false,
+            verificationMethod: hmacVerified ? 'webhook_hmac' : 'reporter_api',
+            ticketIssued: false,
+            amountPkr: matched.amountPkr,
+            currency: matched.currency,
+            httpStatus: 409,
+            attempts: 1,
+            error: `Gateway mismatch: order belongs to ${matched.gateway}.`,
+          });
+          res.status(409).json({ error: 'Order gateway does not match SafePay webhook.' });
+          return;
+        }
+        if (matched && matched.environment !== cfg.environment) {
+          paymentWebhookLedger.recordLog({
+            direction: 'inbound_webhook',
+            gateway: 'safepay',
+            environment: cfg.environment,
+            txRef: matched.orderId,
+            tracker: matched.tracker,
+            ticketId: matched.ticketId || '',
+            eventId: eventIdHeader,
+            eventType,
+            gatewayReference: tracker,
+            status: 'rejected',
+            verified: false,
+            verificationMethod: hmacVerified ? 'webhook_hmac' : 'reporter_api',
+            ticketIssued: false,
+            amountPkr: matched.amountPkr,
+            currency: matched.currency,
+            httpStatus: 409,
+            attempts: 1,
+            error: `Environment mismatch: order is ${matched.environment}, webhook configured for ${cfg.environment}.`,
+          });
+          res.status(409).json({ error: 'Order environment does not match SafePay environment.' });
+          return;
+        }
+
+        // Validate gross amount & currency whenever present in the signed payload
+        if (matched) {
+          const notifRecord = (notification || {}) as Record<string, unknown>;
+          const dataRecord = (payload.data || {}) as Record<string, unknown>;
+          const amountCheck = validateGatewayPayloadAmountAndCurrency({
+            expectedAmountPkr: matched.amountPkr,
+            expectedCurrency: matched.currency,
+            incomingAmount: notifRecord.amount ?? dataRecord.amount,
+            incomingCurrency: notifRecord.currency ?? dataRecord.currency,
+          });
+          if (!amountCheck.ok) {
+            paymentWebhookLedger.recordLog({
+              direction: 'inbound_webhook',
+              gateway: 'safepay',
+              environment: matched.environment,
+              txRef: matched.orderId,
+              tracker: matched.tracker,
+              ticketId: matched.ticketId || '',
+              eventId: eventIdHeader,
+              eventType,
+              gatewayReference: tracker,
+              status: 'rejected',
+              verified: false,
+              verificationMethod: hmacVerified ? 'webhook_hmac' : 'reporter_api',
+              ticketIssued: false,
+              amountPkr: matched.amountPkr,
+              currency: matched.currency,
+              httpStatus: 400,
+              attempts: 1,
+              error: amountCheck.error,
+            });
+            res.status(400).json({ error: amountCheck.error });
+            return;
+          }
+        }
+
         // Determine authoritative status:
-        // - If HMAC verified: trust the signed SafePay webhook event.
+        // - If HMAC verified: verify directly against SafePay Reporter API when configured, falling back to signed event.
         // - If SAFEPAY_WEBHOOK_SECRET is not yet set: NEVER trust the unsigned payload;
-        //   verify directly against SafePay's official Sandbox API (Reporter v3 / Order v1) using SAFEPAY_SECRET_KEY!
+        //   verify directly against SafePay's official API using SAFEPAY_SECRET_KEY!
         let finalStatus: SafepayTxStatus = 'pending';
         let finalState = rawState || eventType || matched?.safepayState || 'TRACKER_STARTED';
         let verifiedByReporterNow = false;
 
         if (hmacVerified) {
           finalStatus = mapSafepayStateToOrderStatus(rawState, eventType);
+          const effectiveTracker = matched?.tracker || tracker;
+          if (
+            finalStatus === 'paid' &&
+            cfg.secretKeyConfigured &&
+            effectiveTracker &&
+            /^[A-Za-z0-9_-]{4,128}$/.test(effectiveTracker)
+          ) {
+            const lookup = await querySafepayTrackerStatus({
+              tracker: effectiveTracker,
+              apiVersion: matched?.apiVersion,
+              cfg,
+              expectedAmountPaisa: matched?.amountPaisa,
+              timeoutMs: 10000,
+            });
+            if (lookup.ok) {
+              finalStatus = lookup.status;
+              finalState = lookup.safepayState;
+              verifiedByReporterNow = true;
+            }
+          }
         } else {
           const effectiveTracker = matched?.tracker || tracker;
           if (!effectiveTracker || !/^[A-Za-z0-9_-]{4,128}$/.test(effectiveTracker)) {
@@ -3231,6 +3359,26 @@ async function startServer() {
             : '');
 
         if (dedupeKey && safepayState.processedWebhookEvents.includes(dedupeKey)) {
+          paymentWebhookLedger.recordLog({
+            direction: 'inbound_webhook',
+            gateway: 'safepay',
+            environment: matched?.environment || cfg.environment,
+            txRef: matched?.orderId || orderId,
+            tracker: matched?.tracker || tracker,
+            ticketId: matched?.ticketId || '',
+            eventId: dedupeKey,
+            eventType,
+            gatewayReference: tracker,
+            status: 'duplicate',
+            verified: true,
+            verificationMethod: hmacVerified ? 'webhook_hmac' : 'reporter_api',
+            ticketIssued: false,
+            amountPkr: matched?.amountPkr || 0,
+            currency: matched?.currency || 'PKR',
+            httpStatus: 200,
+            attempts: 1,
+            error: 'Duplicate SafePay webhook ignored.',
+          });
           res.json({
             received: true,
             duplicate: true,
@@ -3247,6 +3395,7 @@ async function startServer() {
           safepayState.processedWebhookEvents.push(dedupeKey);
         }
 
+        let ticketIssuedNow = false;
         if (matched) {
           matched.safepayState = finalState || matched.safepayState;
           matched.verifiedByWebhook = true;
@@ -3260,9 +3409,26 @@ async function startServer() {
 
           // Transition status strictly based on verified provider response (never treat pending/processing as paid)
           if (finalStatus === 'paid') {
+            const claim = paymentWebhookLedger.claimTicketIssuanceAtomic({
+              txRef: matched.orderId,
+              ticketId: matched.ticketId || matched.orderId,
+              gateway: 'safepay',
+              environment: matched.environment,
+              eventId: dedupeKey,
+              gatewayReference: matched.tracker,
+              amountPkr: matched.amountPkr,
+              currency: matched.currency,
+            });
+            if (claim.conflict) {
+              res.status(409).json({ error: claim.conflictReason });
+              return;
+            }
+            ticketIssuedNow = claim.issued;
             matched.status = 'paid';
             matched.failureReason = '';
             matched.verifiedAt = matched.verifiedAt || nowIso;
+            matched.ticketIssued = true;
+            matched.ticketIssuedAt = matched.ticketIssuedAt || claim.record?.issuedAt || nowIso;
           } else if (finalStatus === 'processing') {
             if (matched.status !== 'paid') {
               matched.status = 'processing';
@@ -3282,6 +3448,30 @@ async function startServer() {
             releaseHoldsForOrder(matched.orderId, matched.tracker, 'expired');
           }
           saveSafepayStore(safepayStoreFile, safepayState);
+          paymentWebhookLedger.recordLog({
+            direction: 'inbound_webhook',
+            gateway: 'safepay',
+            environment: matched.environment,
+            txRef: matched.orderId,
+            tracker: matched.tracker,
+            ticketId: matched.ticketId || '',
+            eventId: dedupeKey,
+            eventType,
+            gatewayReference: matched.tracker,
+            status: matched.status,
+            verified: verifiedByReporterNow || hmacVerified,
+            verificationMethod: verifiedByReporterNow
+              ? hmacVerified
+                ? 'webhook_hmac+reporter_api'
+                : 'reporter_api'
+              : 'webhook_hmac',
+            ticketIssued: ticketIssuedNow,
+            amountPkr: matched.amountPkr,
+            currency: matched.currency,
+            httpStatus: 200,
+            attempts: 1,
+            error: '',
+          });
           if (matched.status === 'paid') {
             void triggerGharKaDastarkhwanForPaidSafepayOrder(matched, 'safepay_webhook');
           }
@@ -3293,10 +3483,15 @@ async function startServer() {
           received: true,
           duplicate: false,
           verified: (matched?.status || finalStatus) === 'paid',
-          verificationMethod: hmacVerified ? 'webhook_hmac' : 'reporter_api',
+          verificationMethod: verifiedByReporterNow
+            ? hmacVerified
+              ? 'webhook_hmac+reporter_api'
+              : 'reporter_api'
+            : 'webhook_hmac',
           tracker: matched?.tracker || tracker,
           orderId: matched?.orderId || orderId,
           status: matched?.status || finalStatus,
+          ticketIssued: ticketIssuedNow,
         });
       } catch (error) {
         res.status(400).json({
@@ -3329,6 +3524,21 @@ async function startServer() {
           return;
         }
 
+        const volzixTsHeader = getWebhookHeaderValue(
+          req.headers as Record<string, string | string[] | undefined>,
+          'x-volzix-timestamp'
+        ) || getWebhookHeaderValue(
+          req.headers as Record<string, string | string[] | undefined>,
+          'x-webhook-timestamp'
+        );
+        if (volzixTsHeader) {
+          const tsMs = parseWebhookTimestampMs(volzixTsHeader);
+          if (tsMs === null || Math.abs(Date.now() - tsMs) > 300 * 1000) {
+            res.status(401).json({ error: 'Invalid or expired Volzix webhook timestamp.' });
+            return;
+          }
+        }
+
         const sigHeader = String(
           req.headers['x-volzix-signature'] || req.headers['x-webhook-signature'] || ''
         )
@@ -3338,17 +3548,23 @@ async function startServer() {
           res.status(401).json({ error: 'Missing Volzix signature header.' });
           return;
         }
-        const expectedHex = crypto
+        const signedInput = volzixTsHeader ? `${volzixTsHeader}.${rawBody}` : rawBody;
+        const expectedWithTs = crypto
+          .createHmac('sha256', signingKey)
+          .update(signedInput)
+          .digest('hex');
+        const expectedRaw = crypto
           .createHmac('sha256', signingKey)
           .update(rawBody)
           .digest('hex');
-        const sigOk =
+        const matchesSig = (expectedHex: string) =>
           sigHeader.length === expectedHex.length &&
           /^[a-f0-9]+$/i.test(sigHeader) &&
           crypto.timingSafeEqual(
             Buffer.from(sigHeader.toLowerCase(), 'utf8'),
             Buffer.from(expectedHex.toLowerCase(), 'utf8')
           );
+        const sigOk = matchesSig(expectedWithTs) || matchesSig(expectedRaw);
         if (!sigOk) {
           res.status(401).json({ error: 'Invalid Volzix webhook signature.' });
           return;
@@ -3361,16 +3577,44 @@ async function startServer() {
           order_id?: string;
           tracker?: string;
           reference?: string;
+          transaction_id?: string;
+          environment?: string;
+          amount?: number | string;
+          currency?: string;
           data?: {
             order_id?: string;
             tracker?: string;
             status?: string;
+            transaction_id?: string;
+            environment?: string;
+            amount?: number | string;
+            currency?: string;
           };
         };
         const eventId = String(
           req.headers['x-volzix-event-id'] || payload.event_id || ''
         ).trim();
         if (eventId && safepayState.processedWebhookEvents.includes(eventId)) {
+          paymentWebhookLedger.recordLog({
+            direction: 'inbound_webhook',
+            gateway: 'volzix',
+            environment: cfg.environment,
+            txRef: String(payload.order_id || payload.data?.order_id || '').trim(),
+            tracker: String(payload.tracker || payload.data?.tracker || '').trim(),
+            ticketId: '',
+            eventId,
+            eventType: String(payload.event || 'payment.updated'),
+            gatewayReference: String(payload.transaction_id || payload.data?.transaction_id || ''),
+            status: 'duplicate',
+            verified: true,
+            verificationMethod: 'volzix_hmac',
+            ticketIssued: false,
+            amountPkr: Number(payload.amount ?? payload.data?.amount ?? 0) || 0,
+            currency: String(payload.currency || payload.data?.currency || 'PKR').toUpperCase(),
+            httpStatus: 200,
+            attempts: 1,
+            error: 'Duplicate Volzix webhook ignored.',
+          });
           res.json({ received: true, duplicate: true, alreadyProcessed: true, eventId });
           return;
         }
@@ -3379,32 +3623,158 @@ async function startServer() {
           payload.order_id || payload.data?.order_id || payload.reference || ''
         ).trim();
         const tracker = String(payload.tracker || payload.data?.tracker || '').trim();
+        const gatewayRef = String(
+          payload.transaction_id || payload.data?.transaction_id || ''
+        ).trim();
         const rawState = String(
           payload.status || payload.data?.status || payload.event || ''
         ).trim();
-        const mappedStatus = mapSafepayStateToOrderStatus(rawState, String(payload.event || ''));
+        let mappedStatus = mapSafepayStateToOrderStatus(rawState, String(payload.event || ''));
+        const payloadEnv = String(payload.environment || payload.data?.environment || '')
+          .trim()
+          .toLowerCase();
 
         const matched = safepayState.orders.find(
           (o) => (tracker && o.tracker === tracker) || (orderId && o.orderId === orderId)
         );
-        const nowIso = new Date().toISOString();
+        if (matched && matched.gateway !== 'volzix') {
+          res.status(409).json({ error: 'Order gateway does not match Volzix webhook.' });
+          return;
+        }
+        if (
+          (payloadEnv && payloadEnv !== cfg.environment) ||
+          (matched && matched.environment !== cfg.environment)
+        ) {
+          paymentWebhookLedger.recordLog({
+            direction: 'inbound_webhook',
+            gateway: 'volzix',
+            environment: cfg.environment,
+            txRef: matched?.orderId || orderId,
+            tracker: matched?.tracker || tracker,
+            ticketId: matched?.ticketId || '',
+            eventId,
+            eventType: String(payload.event || 'payment.updated'),
+            gatewayReference: gatewayRef,
+            status: 'rejected',
+            verified: false,
+            verificationMethod: 'volzix_hmac',
+            ticketIssued: false,
+            amountPkr: matched?.amountPkr || 0,
+            currency: matched?.currency || 'PKR',
+            httpStatus: 409,
+            attempts: 1,
+            error: `Environment mismatch: order/config=${matched?.environment || cfg.environment}, payload=${payloadEnv || cfg.environment}.`,
+          });
+          res.status(409).json({ error: 'Volzix webhook environment does not match order environment.' });
+          return;
+        }
 
+        if (matched) {
+          const check = validateGatewayPayloadAmountAndCurrency({
+            expectedAmountPkr: matched.amountPkr,
+            expectedCurrency: matched.currency,
+            incomingAmount: payload.amount ?? payload.data?.amount,
+            incomingCurrency: payload.currency ?? payload.data?.currency,
+          });
+          if (!check.ok) {
+            paymentWebhookLedger.recordLog({
+              direction: 'inbound_webhook',
+              gateway: 'volzix',
+              environment: matched.environment,
+              txRef: matched.orderId,
+              tracker: matched.tracker,
+              ticketId: matched.ticketId || '',
+              eventId,
+              eventType: String(payload.event || 'payment.updated'),
+              gatewayReference: gatewayRef,
+              status: 'rejected',
+              verified: false,
+              verificationMethod: 'volzix_hmac',
+              ticketIssued: false,
+              amountPkr: matched.amountPkr,
+              currency: matched.currency,
+              httpStatus: 400,
+              attempts: 1,
+              error: check.error,
+            });
+            res.status(400).json({ error: check.error });
+            return;
+          }
+          if (gatewayRef) {
+            const owner = paymentWebhookLedger.getGatewayReferenceOwner('volzix', gatewayRef);
+            if (owner && owner.txRef !== matched.orderId) {
+              res.status(409).json({ error: 'Volzix transaction_id is already bound to another order.' });
+              return;
+            }
+          }
+        }
+
+        let verifiedByApi = false;
+        if (matched && mappedStatus === 'paid' && cfg.apiKey && cfg.secretKey) {
+          const apiCheck = await verifyVolzixOrderStatusFromApi({
+            baseUrl: cfg.customBaseUrl || 'https://api.volzix.com',
+            apiKey: cfg.apiKey,
+            secretKey: cfg.secretKey,
+            environment: matched.environment,
+            orderId: matched.orderId,
+            tracker: matched.tracker,
+            expectedAmountPkr: matched.amountPkr,
+            expectedCurrency: matched.currency,
+          });
+          if (apiCheck.amountMismatch || apiCheck.currencyMismatch) {
+            res.status(400).json({ error: apiCheck.error });
+            return;
+          }
+          if (apiCheck.ok) {
+            verifiedByApi = true;
+            mappedStatus = apiCheck.status;
+          } else if (cfg.environment === 'production') {
+            res.status(502).json({
+              error: 'Unable to confirm Volzix production payment status directly right now.',
+            });
+            return;
+          }
+        }
+
+        const nowIso = new Date().toISOString();
         if (eventId) {
           safepayState.processedWebhookEvents.push(eventId);
         }
 
+        let ticketIssuedNow = false;
         if (matched) {
           if (matched.status !== 'paid') {
             matched.safepayState = rawState.toUpperCase() || mappedStatus.toUpperCase();
             matched.verifiedByWebhook = true;
+            matched.verifiedByReporter = verifiedByApi || matched.verifiedByReporter;
             matched.webhookSignatureValid = true;
             matched.webhookEventId = eventId || matched.webhookEventId;
+            if (gatewayRef && !matched.gatewayTransactionId) {
+              matched.gatewayTransactionId = gatewayRef;
+            }
             matched.lastCheckedAt = nowIso;
             matched.updatedAt = nowIso;
             if (mappedStatus === 'paid') {
+              const claim = paymentWebhookLedger.claimTicketIssuanceAtomic({
+                txRef: matched.orderId,
+                ticketId: matched.ticketId || matched.orderId,
+                gateway: 'volzix',
+                environment: matched.environment,
+                eventId,
+                gatewayReference: gatewayRef || matched.tracker,
+                amountPkr: matched.amountPkr,
+                currency: matched.currency,
+              });
+              if (claim.conflict) {
+                res.status(409).json({ error: claim.conflictReason });
+                return;
+              }
+              ticketIssuedNow = claim.issued;
               matched.status = 'paid';
               matched.failureReason = '';
               matched.verifiedAt = matched.verifiedAt || nowIso;
+              matched.ticketIssued = true;
+              matched.ticketIssuedAt = matched.ticketIssuedAt || claim.record?.issuedAt || nowIso;
             } else if (mappedStatus === 'processing') {
               matched.status = 'processing';
             } else if (
@@ -3422,6 +3792,26 @@ async function startServer() {
             }
           }
           saveSafepayStore(safepayStoreFile, safepayState);
+          paymentWebhookLedger.recordLog({
+            direction: 'inbound_webhook',
+            gateway: 'volzix',
+            environment: matched.environment,
+            txRef: matched.orderId,
+            tracker: matched.tracker,
+            ticketId: matched.ticketId || '',
+            eventId,
+            eventType: String(payload.event || 'payment.updated'),
+            gatewayReference: gatewayRef || matched.tracker,
+            status: matched.status,
+            verified: true,
+            verificationMethod: verifiedByApi ? 'volzix_hmac+api_check' : 'volzix_hmac',
+            ticketIssued: ticketIssuedNow,
+            amountPkr: matched.amountPkr,
+            currency: matched.currency,
+            httpStatus: 200,
+            attempts: 1,
+            error: '',
+          });
           if (matched.status === 'paid') {
             void triggerGharKaDastarkhwanForPaidSafepayOrder(matched, 'safepay_webhook');
           }
@@ -3432,9 +3822,11 @@ async function startServer() {
         res.json({
           received: true,
           verified: (matched?.status || mappedStatus) === 'paid',
+          verificationMethod: verifiedByApi ? 'volzix_hmac+api_check' : 'volzix_hmac',
           orderId: matched?.orderId || orderId,
           tracker: matched?.tracker || tracker,
           status: matched?.status || mappedStatus,
+          ticketIssued: ticketIssuedNow,
         });
       } catch (error) {
         res.status(400).json({
@@ -3739,6 +4131,110 @@ async function startServer() {
     }
   );
 
+  // Shared CashMaal IPN Router inbound webhook (X-GKD-* headers + raw-body HMAC-SHA256 verification)
+  // MUST be registered BEFORE express.json() so exact raw request body bytes are verified.
+  app.post(
+    '/api/webhooks/cashmaal',
+    express.raw({ type: '*/*', limit: '1mb' }),
+    (req: Request, res: Response) => {
+      try {
+        const routerCfg = resolveGkdRouterConfig(process.env);
+        const rawBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+        const rawBody = rawBuffer.toString('utf8');
+        if (!rawBody) {
+          res.status(400).json({
+            ok: false,
+            code: 'EMPTY_PAYLOAD',
+            error: 'Empty CashMaal webhook payload.',
+          });
+          return;
+        }
+
+        const authCheck = verifyGkdInboundRequest({
+          rawBody,
+          headers: req.headers as Record<string, string | string[] | undefined>,
+          config: routerCfg,
+          maxAgeSeconds: 300,
+        });
+        if (!authCheck.ok) {
+          if (authCheck.httpStatus === 401) {
+            paymentWebhookLedger.recordLog({
+              direction: 'inbound_webhook',
+              gateway: 'cashmaal',
+              environment: 'sandbox',
+              txRef: '',
+              tracker: '',
+              ticketId: '',
+              eventId: authCheck.eventId,
+              eventType: 'webhook.auth_failed',
+              gatewayReference: '',
+              status: 'rejected',
+              verified: false,
+              verificationMethod: 'gkd_hmac_v2',
+              ticketIssued: false,
+              amountPkr: 0,
+              currency: 'PKR',
+              httpStatus: 401,
+              attempts: 1,
+              error: authCheck.error,
+            });
+          }
+          res.status(authCheck.httpStatus).json({
+            ok: false,
+            code: authCheck.code,
+            error: authCheck.error,
+          });
+          return;
+        }
+
+        let payload: unknown;
+        try {
+          payload = JSON.parse(rawBody);
+        } catch {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_JSON',
+            error: 'Malformed JSON payload.',
+          });
+          return;
+        }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_PAYLOAD',
+            error: 'CashMaal webhook payload must be a JSON object.',
+          });
+          return;
+        }
+
+        const outcome = processGkdCashmaalWebhook({
+          payload: payload as Record<string, unknown>,
+          headerEventId: authCheck.eventId,
+          orders: safepayState.orders,
+          ledger: paymentWebhookLedger,
+          releaseHolds: releaseHoldsForOrder,
+          defaultFailureReason: (status, purpose) =>
+            defaultFailureReasonForStatus(
+              status,
+              purpose === 'wallet_topup' ? 'wallet_topup' : 'ticket'
+            ),
+        });
+
+        if (outcome.changed) {
+          saveSafepayStore(safepayStoreFile, safepayState);
+        }
+        res.status(outcome.httpStatus).json(outcome.body);
+      } catch (error) {
+        // Return 500 only on transient/unexpected server failures so GKD retries automatically
+        res.status(500).json({
+          ok: false,
+          code: 'TRANSIENT_ERROR',
+          error: error instanceof Error ? error.message : 'Transient error processing webhook.',
+        });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -3857,6 +4353,39 @@ async function startServer() {
     mtimeMs: number;
     versionName: string;
   } | null = null;
+
+  let cachedApkSha256Meta: {
+    fullPath: string;
+    sizeBytes: number;
+    mtimeMs: number;
+    sha256: string;
+  } | null = null;
+
+  const computeApkSha256Hex = (
+    fullPath: string,
+    sizeBytes: number,
+    mtimeMs: number
+  ): string => {
+    if (!fullPath || sizeBytes <= 0) return '';
+    if (
+      cachedApkSha256Meta &&
+      cachedApkSha256Meta.fullPath === fullPath &&
+      cachedApkSha256Meta.sizeBytes === sizeBytes &&
+      cachedApkSha256Meta.mtimeMs === mtimeMs
+    ) {
+      return cachedApkSha256Meta.sha256;
+    }
+    try {
+      const digest = crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(fullPath))
+        .digest('hex');
+      cachedApkSha256Meta = { fullPath, sizeBytes, mtimeMs, sha256: digest };
+      return digest;
+    } catch {
+      return '';
+    }
+  };
 
   const extractApkManifestVersionName = (
     fullPath: string,
@@ -4017,7 +4546,7 @@ async function startServer() {
     const fallbackVer =
       normalizeServerSemver(process.env.MOBILE_APP_VERSION) ||
       normalizeServerSemver(process.env.VITE_MOBILE_APP_VERSION) ||
-      '1.0.8';
+      '1.0.9';
     const distVersionPath = path.resolve(__dirname, 'dist', 'app-version.json');
     try {
       if (fs.existsSync(distVersionPath)) {
@@ -4088,7 +4617,7 @@ async function startServer() {
         return typeof v === 'string' ? v.trim() : '';
       };
       const pickBool = (k: string): boolean => parseFirestoreValue(f[k]) === true;
-      const fallbackVer = normalizeServerSemver(process.env.MOBILE_APP_VERSION) || '1.0.8';
+      const fallbackVer = normalizeServerSemver(process.env.MOBILE_APP_VERSION) || '1.0.9';
       const latestVersion = normalizeServerSemver(pickStr('latestVersion')) || fallbackVer;
       const androidVersion = normalizeServerSemver(pickStr('androidVersion')) || latestVersion;
       const iosVersion = normalizeServerSemver(pickStr('iosVersion')) || latestVersion;
@@ -4160,10 +4689,18 @@ async function startServer() {
       androidChannel: releaseDoc?.androidChannel || 'play_store_or_apk',
       androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || defaultPlayUrl,
       androidApkUrl:
-        releaseDoc?.androidApkUrl ||
+        (releaseDoc?.androidApkUrl && releaseDoc.androidApkUrl !== '/'
+          ? releaseDoc.androidApkUrl
+          : '') ||
         String(process.env.ANDROID_APK_URL || '').trim() ||
         (localApk.filename ? `/downloads/${encodeURIComponent(localApk.filename)}` : ''),
       androidApkBundledVersion: localApkBundledVersion || '',
+      androidApkSizeBytes: localApk.sizeBytes,
+      androidApkSha256: computeApkSha256Hex(
+        localApk.fullPath,
+        localApk.sizeBytes,
+        localApk.mtimeMs
+      ),
       iosAppStoreUrl: releaseDoc?.iosAppStoreUrl || String(process.env.IOS_APP_STORE_URL || '').trim(),
       publishedAtMs: releaseDoc?.publishedAtMs || 0,
       checkedAt: new Date().toISOString(),
@@ -4252,7 +4789,7 @@ async function startServer() {
     const androidApkUrl =
       envApkUrl || (localApk.filename ? `/downloads/${encodeURIComponent(localApk.filename)}` : '');
     const androidApkAvailable = Boolean(androidApkUrl);
-    const fallbackAppVersion = String(process.env.MOBILE_APP_VERSION || '1.0.8').trim();
+    const fallbackAppVersion = String(process.env.MOBILE_APP_VERSION || '1.0.9').trim();
     const effectiveAndroidApkVersion = envApkUrl
       ? releaseDoc?.androidVersion || fallbackAppVersion
       : localApkBundledVersion || releaseDoc?.androidVersion || fallbackAppVersion;
@@ -4281,6 +4818,11 @@ async function startServer() {
         androidApkUrl,
         androidApkAvailable,
         androidApkSizeBytes: localApk.sizeBytes,
+        androidApkSha256: computeApkSha256Hex(
+          localApk.fullPath,
+          localApk.sizeBytes,
+          localApk.mtimeMs
+        ),
         androidApkVersion: effectiveAndroidApkVersion,
         androidApkBundledVersion: localApkBundledVersion || effectiveAndroidApkVersion,
         androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || defaultPlayUrl,
@@ -4810,19 +5352,33 @@ async function startServer() {
       }
       const body = (req.body || {}) as {
         version?: unknown;
+        latestVersion?: unknown;
         title?: unknown;
         message?: unknown;
+        releaseNotes?: unknown;
+        mandatory?: unknown;
         releaseId?: unknown;
       };
-      const version = normalizeServerSemver(body.version) || '1.0.8';
+      const version =
+        normalizeServerSemver(body.version) ||
+        normalizeServerSemver(body.latestVersion) ||
+        '1.0.9';
+      const isMandatory = body.mandatory === true;
+      const customNotes =
+        typeof body.message === 'string' && body.message.trim()
+          ? body.message.trim().slice(0, 500)
+          : typeof body.releaseNotes === 'string' && body.releaseNotes.trim()
+            ? body.releaseNotes.trim().slice(0, 500)
+            : '';
       const title =
         typeof body.title === 'string' && body.title.trim()
           ? body.title.trim().slice(0, 120)
-          : `New Qismat Draw v${version} Available!`;
+          : isMandatory
+            ? `Important Qismat Draw Update (v${version})`
+            : `New Qismat Draw v${version} Available!`;
       const message =
-        typeof body.message === 'string' && body.message.trim()
-          ? body.message.trim().slice(0, 500)
-          : `A new version of Qismat Draw (v${version}) is now available. Update now for the latest improvements.`;
+        customNotes ||
+        `A new version of Qismat Draw (v${version}) is now available. Update now for the latest improvements.`;
       const releaseId =
         typeof body.releaseId === 'string' && body.releaseId.trim()
           ? body.releaseId.trim().slice(0, 64)
@@ -4847,7 +5403,7 @@ async function startServer() {
       const uniqueDevices = Array.from(
         new Map(devices.map((d) => [d.token, d])).values()
       );
-      const nativeFcmTokens = uniqueDevices
+      const nativeFcmTokensAll = uniqueDevices
         .filter(
           (d) =>
             !d.token.startsWith('web-browser-') &&
@@ -4857,11 +5413,29 @@ async function startServer() {
         .map((d) => d.token);
       const webDeviceCount = uniqueDevices.filter((d) => d.token.startsWith('web-browser-')).length;
 
+      // Per-release server-side deduplication so re-broadcasting never double-notifies the same token
+      const broadcastLogFile = path.join(path.dirname(pushDevicesFile), 'push-broadcast-log.json');
+      let broadcastLog: Record<string, string[]> = {};
+      try {
+        if (fs.existsSync(broadcastLogFile)) {
+          const parsed = JSON.parse(fs.readFileSync(broadcastLogFile, 'utf8'));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            broadcastLog = parsed as Record<string, string[]>;
+          }
+        }
+      } catch {
+        broadcastLog = {};
+      }
+      const alreadySentSet = new Set(Array.isArray(broadcastLog[releaseId]) ? broadcastLog[releaseId] : []);
+      const nativeFcmTokens = nativeFcmTokensAll.filter((t) => !alreadySentSet.has(t));
+      const skippedDuplicateTokens = nativeFcmTokensAll.length - nativeFcmTokens.length;
+
       const fcmServerKey = isConfiguredEnvValue(process.env.FCM_SERVER_KEY)
         ? process.env.FCM_SERVER_KEY.trim()
         : '';
       let fcmDispatched = 0;
       let fcmFailed = 0;
+      const newlySentTokens: string[] = [];
 
       if (fcmServerKey && nativeFcmTokens.length > 0) {
         // Batch up to 500 tokens per FCM legacy HTTP call
@@ -4890,15 +5464,37 @@ async function startServer() {
               const payload = (await resp.json().catch(() => ({}))) as {
                 success?: number;
                 failure?: number;
+                results?: Array<{ message_id?: string; error?: string }>;
               };
               fcmDispatched += typeof payload.success === 'number' ? payload.success : batch.length;
               fcmFailed += typeof payload.failure === 'number' ? payload.failure : 0;
+              if (Array.isArray(payload.results) && payload.results.length === batch.length) {
+                payload.results.forEach((r, idx) => {
+                  if (!r?.error) newlySentTokens.push(batch[idx]);
+                });
+              } else if ((payload.failure || 0) === 0) {
+                newlySentTokens.push(...batch);
+              }
             } else {
               fcmFailed += batch.length;
             }
           } catch {
             fcmFailed += batch.length;
           }
+        }
+      }
+
+      if (newlySentTokens.length > 0) {
+        try {
+          newlySentTokens.forEach((t) => alreadySentSet.add(t));
+          broadcastLog[releaseId] = Array.from(alreadySentSet);
+          const dataDir = path.dirname(broadcastLogFile);
+          if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+          const tmpPath = `${broadcastLogFile}.tmp`;
+          fs.writeFileSync(tmpPath, JSON.stringify(broadcastLog, null, 2), 'utf8');
+          fs.renameSync(tmpPath, broadcastLogFile);
+        } catch {
+          // Non-fatal log write failure
         }
       }
 
@@ -4911,9 +5507,12 @@ async function startServer() {
         version,
         registeredDevices: uniqueDevices.length,
         webOptInDevices: webDeviceCount,
-        nativePushTokens: nativeFcmTokens.length,
+        nativePushTokens: nativeFcmTokensAll.length,
+        skippedDuplicateTokens,
         fcmConfigured: Boolean(fcmServerKey),
+        pushConfigured: Boolean(fcmServerKey),
         fcmDispatched,
+        sentCount: fcmDispatched,
         fcmFailed,
       });
     } catch {
@@ -4927,76 +5526,263 @@ async function startServer() {
     res.json({ prizes, serverNowMs: Date.now(), scheduleRevision: liveScheduleRevision });
   });
 
+  interface PersistedAppearanceConfig {
+    ticketPriceColor?: string;
+    buyButtonColor?: string;
+    textColor?: string;
+    ticketPriceFontFamily?: string;
+    ticketPriceFontWeight?: string;
+    ticketPriceItalic?: boolean;
+    ticketPriceSize?: string;
+    appFontStyle?: string;
+    appFontScale?: string;
+    appFontWeight?: string;
+    headingFontSizePx?: number;
+    subtitleFontSizePx?: number;
+    paragraphFontSizePx?: number;
+    buttonFontSizePx?: number;
+    buttonPriceTextSizePx?: number;
+    labelFontSizePx?: number;
+    navFontSizePx?: number;
+    lineHeight?: number;
+    letterSpacingEm?: number;
+    mobileFontScale?: number;
+    tabletFontScale?: number;
+    themeRevision?: number;
+    prizeCurrencyEnabled?: boolean;
+    prizeCurrencyCode?: string;
+    prizeCurrencyCustomRate?: number;
+    showAllCountryCurrencies?: boolean;
+    updatedAtMs: number;
+  }
+
+  const APPEARANCE_HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+  const APPEARANCE_FONT_FAMILIES = new Set(['mono', 'sans', 'display', 'serif', 'condensed']);
+  const APPEARANCE_PRICE_WEIGHTS = new Set(['semibold', 'bold', 'extrabold', 'black']);
+  const APPEARANCE_PRICE_SIZES = new Set(['normal', 'large']);
+  const APPEARANCE_APP_FONTS = new Set([
+    'default',
+    'outfit',
+    'editorial',
+    'condensed',
+    'inter',
+    'poppins',
+    'roboto',
+    'montserrat',
+    'lato',
+    'merriweather',
+  ]);
+  const APPEARANCE_SCALES = new Set(['xs', 'sm', 'md', 'lg', 'xl']);
+  const APPEARANCE_WEIGHTS = new Set(['light', 'regular', 'medium', 'bold']);
+
+  const sanitizeAppearancePayload = (
+    raw: Record<string, unknown>,
+    updatedAtMsHint = 0
+  ): PersistedAppearanceConfig => {
+    const pickHex = (key: string): string | undefined => {
+      const v = typeof raw[key] === 'string' ? (raw[key] as string).trim() : '';
+      return APPEARANCE_HEX_RE.test(v) ? v.toUpperCase() : undefined;
+    };
+    const pickEnum = (key: string, allowed: Set<string>): string | undefined => {
+      const v = typeof raw[key] === 'string' ? (raw[key] as string).trim() : '';
+      return allowed.has(v) ? v : undefined;
+    };
+    const pickBool = (key: string): boolean | undefined =>
+      typeof raw[key] === 'boolean' ? (raw[key] as boolean) : undefined;
+    const pickNum = (key: string, min: number, max: number, decimals = 2): number | undefined => {
+      const n = typeof raw[key] === 'number' ? (raw[key] as number) : Number(raw[key]);
+      if (!Number.isFinite(n)) return undefined;
+      const clamped = Math.max(min, Math.min(max, n));
+      const factor = Math.pow(10, decimals);
+      return Math.round(clamped * factor) / factor;
+    };
+    const rawCurrency =
+      typeof raw.prizeCurrencyCode === 'string'
+        ? raw.prizeCurrencyCode.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3)
+        : '';
+    const themeRevision = pickNum('themeRevision', 0, Number.MAX_SAFE_INTEGER, 0);
+    const updatedAtCandidate = Math.max(
+      Number.isFinite(updatedAtMsHint) ? updatedAtMsHint : 0,
+      typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs) ? raw.updatedAtMs : 0,
+      typeof themeRevision === 'number' ? themeRevision : 0
+    );
+    const cleaned: PersistedAppearanceConfig = {
+      updatedAtMs: updatedAtCandidate,
+    };
+    const assign = <K extends keyof PersistedAppearanceConfig>(
+      key: K,
+      value: PersistedAppearanceConfig[K] | undefined
+    ) => {
+      if (value !== undefined) cleaned[key] = value;
+    };
+    assign('ticketPriceColor', pickHex('ticketPriceColor'));
+    assign('buyButtonColor', pickHex('buyButtonColor'));
+    assign('textColor', pickHex('textColor'));
+    assign('ticketPriceFontFamily', pickEnum('ticketPriceFontFamily', APPEARANCE_FONT_FAMILIES));
+    assign('ticketPriceFontWeight', pickEnum('ticketPriceFontWeight', APPEARANCE_PRICE_WEIGHTS));
+    assign('ticketPriceItalic', pickBool('ticketPriceItalic'));
+    assign('ticketPriceSize', pickEnum('ticketPriceSize', APPEARANCE_PRICE_SIZES));
+    assign('appFontStyle', pickEnum('appFontStyle', APPEARANCE_APP_FONTS));
+    assign('appFontScale', pickEnum('appFontScale', APPEARANCE_SCALES));
+    assign('appFontWeight', pickEnum('appFontWeight', APPEARANCE_WEIGHTS));
+    assign('headingFontSizePx', pickNum('headingFontSizePx', 14, 48, 0));
+    assign('subtitleFontSizePx', pickNum('subtitleFontSizePx', 12, 34, 0));
+    assign('paragraphFontSizePx', pickNum('paragraphFontSizePx', 10, 26, 0));
+    assign('buttonFontSizePx', pickNum('buttonFontSizePx', 10, 26, 0));
+    assign('buttonPriceTextSizePx', pickNum('buttonPriceTextSizePx', 10, 30, 0));
+    assign('labelFontSizePx', pickNum('labelFontSizePx', 9, 22, 0));
+    assign('navFontSizePx', pickNum('navFontSizePx', 10, 24, 0));
+    assign('lineHeight', pickNum('lineHeight', 1.0, 2.4, 2));
+    assign('letterSpacingEm', pickNum('letterSpacingEm', -0.05, 0.25, 3));
+    assign('mobileFontScale', pickNum('mobileFontScale', 0.7, 1.4, 2));
+    assign('tabletFontScale', pickNum('tabletFontScale', 0.75, 1.4, 2));
+    assign('themeRevision', themeRevision);
+    assign('prizeCurrencyEnabled', pickBool('prizeCurrencyEnabled'));
+    assign('prizeCurrencyCode', rawCurrency.length === 3 ? rawCurrency : undefined);
+    assign('prizeCurrencyCustomRate', pickNum('prizeCurrencyCustomRate', 0, 100000, 4));
+    assign('showAllCountryCurrencies', pickBool('showAllCountryCurrencies'));
+    return cleaned;
+  };
+
+  const loadPersistedAppearanceConfig = (): PersistedAppearanceConfig | null => {
+    try {
+      if (fs.existsSync(appearanceConfigFile)) {
+        const parsed = JSON.parse(fs.readFileSync(appearanceConfigFile, 'utf8')) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object') {
+          return sanitizeAppearancePayload(parsed);
+        }
+      }
+    } catch {
+      // Ignore corrupt appearance cache file
+    }
+    return null;
+  };
+
+  let persistedAppearanceConfig: PersistedAppearanceConfig | null = loadPersistedAppearanceConfig();
+
+  const savePersistedAppearanceConfig = (next: PersistedAppearanceConfig): void => {
+    persistedAppearanceConfig = next;
+    try {
+      const tmpFile = `${appearanceConfigFile}.tmp.${process.pid}`;
+      fs.writeFileSync(tmpFile, JSON.stringify(next, null, 2), 'utf8');
+      fs.renameSync(tmpFile, appearanceConfigFile);
+    } catch {
+      try {
+        fs.writeFileSync(appearanceConfigFile, JSON.stringify(next, null, 2), 'utf8');
+      } catch (err) {
+        console.warn('Unable to persist appearance config:', err instanceof Error ? err.message : err);
+      }
+    }
+  };
+
   app.get('/api/public/appearance', async (_req: Request, res: Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    if (!firebaseClientConfig.projectId || !firebaseClientConfig.apiKey) {
-      res.json({ appearance: null });
-      return;
+    let firestoreAppearance: PersistedAppearanceConfig | null = null;
+
+    if (firebaseClientConfig.projectId && firebaseClientConfig.apiKey) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          firebaseClientConfig.projectId
+        )}/databases/${encodeURIComponent(
+          firebaseClientConfig.databaseId
+        )}/documents/settings/paymentConfig?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`;
+        const resp = await fetch(url, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (resp.ok) {
+          const docJson = (await resp.json()) as {
+            updateTime?: string;
+            fields?: Record<string, unknown>;
+          };
+          const f = docJson?.fields || {};
+          const rawObj: Record<string, unknown> = {};
+          for (const key of Object.keys(f)) {
+            rawObj[key] = parseFirestoreValue(f[key]);
+          }
+          const rawUpdated = rawObj.updatedAt;
+          const updatedIso =
+            typeof rawUpdated === 'string'
+              ? rawUpdated
+              : typeof docJson?.updateTime === 'string'
+                ? docJson.updateTime
+                : '';
+          const updatedAtMs = updatedIso ? Date.parse(updatedIso) : 0;
+          firestoreAppearance = sanitizeAppearancePayload(
+            rawObj,
+            Number.isFinite(updatedAtMs) ? updatedAtMs : 0
+          );
+        }
+      } catch {
+        // Non-blocking fallback to persisted disk cache
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+
+    const disk = persistedAppearanceConfig;
+    let chosen: PersistedAppearanceConfig | null = null;
+    if (firestoreAppearance && disk) {
+      chosen =
+        firestoreAppearance.updatedAtMs >= disk.updatedAtMs
+          ? firestoreAppearance
+          : disk;
+      if (firestoreAppearance.updatedAtMs > disk.updatedAtMs) {
+        savePersistedAppearanceConfig(firestoreAppearance);
+      }
+    } else if (firestoreAppearance) {
+      chosen = firestoreAppearance;
+      savePersistedAppearanceConfig(firestoreAppearance);
+    } else {
+      chosen = disk;
+    }
+
+    res.json({
+      appearance: chosen,
+      updatedAtMs: chosen?.updatedAtMs || 0,
+      themeRevision: chosen?.themeRevision || chosen?.updatedAtMs || 0,
+    });
+  });
+
+  app.post('/api/appearance', async (req: Request, res: Response) => {
     try {
-      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-        firebaseClientConfig.projectId
-      )}/databases/${encodeURIComponent(
-        firebaseClientConfig.databaseId
-      )}/documents/settings/paymentConfig?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`;
-      const resp = await fetch(url, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      if (!resp.ok) {
-        res.json({ appearance: null });
+      const authCheck = await verifyBootstrappedAdminRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
         return;
       }
-      const docJson = (await resp.json()) as {
-        updateTime?: string;
-        fields?: Record<string, unknown>;
+      const body = (req.body && typeof req.body === 'object'
+        ? req.body
+        : {}) as Record<string, unknown>;
+      const nowMs = Date.now();
+      const mergedRaw: Record<string, unknown> = {
+        ...(persistedAppearanceConfig || {}),
+        ...body,
+        themeRevision: Math.max(
+          nowMs,
+          typeof body.themeRevision === 'number' && Number.isFinite(body.themeRevision)
+            ? body.themeRevision
+            : 0
+        ),
+        updatedAtMs: nowMs,
       };
-      const f = docJson?.fields || {};
-      const pickStr = (key: string): string | undefined => {
-        const v = parseFirestoreValue(f[key]);
-        return typeof v === 'string' ? v : undefined;
-      };
-      const pickBool = (key: string): boolean | undefined => {
-        const v = parseFirestoreValue(f[key]);
-        return typeof v === 'boolean' ? v : undefined;
-      };
-      const pickNum = (key: string): number | undefined => {
-        const v = parseFirestoreValue(f[key]);
-        return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-      };
-      const rawUpdated = parseFirestoreValue(f.updatedAt);
-      const updatedIso =
-        typeof rawUpdated === 'string'
-          ? rawUpdated
-          : typeof docJson?.updateTime === 'string'
-            ? docJson.updateTime
-            : '';
-      const updatedAtMs = updatedIso ? Date.parse(updatedIso) : 0;
-
+      const sanitized = sanitizeAppearancePayload(mergedRaw, nowMs);
+      savePersistedAppearanceConfig(sanitized);
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.json({
-        appearance: {
-          ticketPriceColor: pickStr('ticketPriceColor'),
-          buyButtonColor: pickStr('buyButtonColor'),
-          ticketPriceFontFamily: pickStr('ticketPriceFontFamily'),
-          ticketPriceFontWeight: pickStr('ticketPriceFontWeight'),
-          ticketPriceItalic: pickBool('ticketPriceItalic'),
-          ticketPriceSize: pickStr('ticketPriceSize'),
-          appFontStyle: pickStr('appFontStyle'),
-          prizeCurrencyEnabled: pickBool('prizeCurrencyEnabled'),
-          prizeCurrencyCode: pickStr('prizeCurrencyCode'),
-          prizeCurrencyCustomRate: pickNum('prizeCurrencyCustomRate'),
-          showAllCountryCurrencies: pickBool('showAllCountryCurrencies'),
-          updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : 0,
-        },
+        ok: true,
+        appearance: sanitized,
+        updatedAtMs: sanitized.updatedAtMs,
+        themeRevision: sanitized.themeRevision || sanitized.updatedAtMs,
       });
-    } catch {
-      res.json({ appearance: null });
-    } finally {
-      clearTimeout(timer);
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to save appearance settings.',
+      });
     }
   });
 
@@ -8342,16 +9128,14 @@ async function startServer() {
 
   const buildAdminGatewayConfig = (id: PaymentGatewayId, req: Request) => {
     const appOrigin = sanitizeOriginUrl(undefined, req);
-    const callbackPath =
-      id === 'safepay'
-        ? '/api/payments/safepay/webhook'
-        : id === 'cashmaal'
-          ? '/api/payments/cashmaal/ipn'
-          : '/api/payments/volzix/webhook';
+    const callbackUrl =
+      id === 'cashmaal'
+        ? resolveSharedCashmaalIpnUrl(process.env)
+        : `${appOrigin}${id === 'safepay' ? '/api/payments/safepay/webhook' : '/api/payments/volzix/webhook'}`;
     return {
       ...buildPublicGatewayStatus(id),
       managedBy: 'ai_studio_secrets' as const,
-      callbackUrl: `${appOrigin}${callbackPath}`,
+      callbackUrl,
     };
   };
 
@@ -8474,6 +9258,17 @@ async function startServer() {
         res.status(400).json({ error: 'Only PKR currency is supported.' });
         return;
       }
+      const rawCashmaalMethod = String(body.payMethod ?? body.paymentMethod ?? '').trim();
+      const cashmaalPayMethod: CashmaalPayMethodCode =
+        gwId === 'cashmaal' ? normalizeCashmaalPayMethod(rawCashmaalMethod) : '';
+      if (gwId === 'cashmaal' && rawCashmaalMethod && !cashmaalPayMethod) {
+        res.status(400).json({
+          code: 'CASHMAAL_UNSUPPORTED_METHOD',
+          error:
+            'CashMaal Receive Money API supports Easypaisa (epa), JazzCash (jca), CashMaal Wallet (cm), Perfect Money (pm), and Bitcoin (btc). Direct Debit/Credit Card payments are not supported by CashMaal.',
+        });
+        return;
+      }
       const rawPurpose = String(body.purpose || 'ticket').trim().toLowerCase();
       const purpose: SafepayOrderPurpose = rawPurpose === 'wallet_topup' ? 'wallet_topup' : 'ticket';
 
@@ -8546,7 +9341,7 @@ async function startServer() {
       const orderPrefix =
         gwId === 'cashmaal'
           ? purpose === 'wallet_topup'
-            ? 'QD-WCM'
+            ? 'QD-CM-W'
             : 'QD-CM'
           : purpose === 'wallet_topup'
             ? 'QDWV'
@@ -8555,6 +9350,7 @@ async function startServer() {
       const trackerToken = `trk_${gwId === 'cashmaal' ? 'cm' : 'vz'}_${Date.now().toString(36)}_${crypto
         .randomBytes(6)
         .toString('hex')}`;
+      const assignedTicketId = `TKT-${orderId}`;
 
       // Acquire last-ticket temporary hold if ticket purchase
       let primaryHoldId = '';
@@ -8659,7 +9455,54 @@ async function startServer() {
       let checkoutUrl = '';
       let initialGatewayState = `${gwId.toUpperCase()}_STARTED`;
 
+      let gkdRegistered: boolean | undefined;
+      let gkdRegistrationHttpStatus: number | undefined;
       if (gwId === 'cashmaal') {
+        const gkdCfg = resolveGkdRouterConfig(process.env);
+        const regResult = await registerCashmaalIntentWithGkd({
+          config: gkdCfg,
+          environment: gwCfg.environment,
+          txRef: orderId,
+          tracker: trackerToken,
+          ticketId: assignedTicketId,
+          externalOrderId: orderId,
+          amountPkr,
+          customerName: userName,
+          customerEmail: userEmail,
+          customerPhone: userPhone,
+          metadata: {
+            purpose,
+            prizeId,
+            prizeTitle,
+            ticketCount,
+            userId,
+            ...(cashmaalPayMethod ? { pay_method: cashmaalPayMethod } : {}),
+          },
+          ledger: paymentWebhookLedger,
+        });
+        gkdRegistered = regResult.ok;
+        gkdRegistrationHttpStatus = regResult.httpStatus;
+        if (!regResult.ok) {
+          rollbackHolds();
+          console.warn('[cashmaal-gkd-register-failed]', {
+            txRef: orderId,
+            environment: gwCfg.environment,
+            httpStatus: regResult.httpStatus,
+            code: regResult.code || 'GKD_PAYMENT_REGISTRATION_FAILED',
+            targetHost: gkdCfg.baseUrlHost || '(unset)',
+            attempts: regResult.attempts || 1,
+            error: regResult.error,
+          });
+          res.status(regResult.httpStatus === 503 ? 503 : 502).json({
+            ok: false,
+            code: regResult.code || 'GKD_PAYMENT_REGISTRATION_FAILED',
+            registrationHttpStatus: regResult.httpStatus,
+            error:
+              'Unable to register CashMaal payment intent with the shared IPN router right now. Checkout was not started.',
+            ...(authCheck.isAdmin ? { diagnostic: regResult.error } : {}),
+          });
+          return;
+        }
         checkoutUrl = `${appOrigin}/api/payments/cashmaal/checkout-redirect?order_id=${encodeURIComponent(
           orderId
         )}&tracker=${encodeURIComponent(trackerToken)}&sig=${encodeURIComponent(sig)}`;
@@ -8763,6 +9606,7 @@ async function startServer() {
         lastCheckedAt: nowIso,
         isTestPayment,
         purpose,
+        ...(gwId === 'cashmaal' && cashmaalPayMethod ? { cashmaalPayMethod } : {}),
         safepayIntent: gwId.toUpperCase(),
         topupId: '',
         userId,
@@ -8778,6 +9622,10 @@ async function startServer() {
         verifiedByReporter: false,
         webhookEventId: '',
         webhookSignatureValid: false,
+        gkdRegistered,
+        gkdRegistrationHttpStatus,
+        ticketId: assignedTicketId,
+        ticketIssued: false,
         refundStatus: 'none',
         receiptHash,
         createdAt: nowIso,
@@ -8833,6 +9681,12 @@ async function startServer() {
       res.status(409).send(`CashMaal order is already marked ${order.status}.`);
       return;
     }
+    if (order.gkdRegistered === false) {
+      res
+        .status(409)
+        .send('CashMaal payment intent was not registered with the shared IPN router.');
+      return;
+    }
     const cmCfg = resolveCashmaalConfig(process.env);
     if (!cmCfg.checkoutEnabled) {
       res.status(503).send('CashMaal gateway is disabled or missing CASHMAAL_WEB_ID / CASHMAAL_IPN_KEY.');
@@ -8850,7 +9704,7 @@ async function startServer() {
     const cancelUrl = `${appOrigin}/payment-return?safepay_status=cancelled&gateway=cashmaal&order_id=${encodeURIComponent(
       order.orderId
     )}&tracker=${encodeURIComponent(order.tracker)}`;
-    const ipnUrl = `${appOrigin}/api/payments/cashmaal/ipn`;
+    const ipnUrl = resolveSharedCashmaalIpnUrl(process.env);
 
     const fields = buildCashmaalCheckoutFields({
       webId: cmCfg.webId,
@@ -8862,6 +9716,7 @@ async function startServer() {
       successUrl,
       cancelUrl,
       ipnUrl,
+      payMethod: order.cashmaalPayMethod,
     });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -11352,6 +12207,17 @@ async function startServer() {
     res.json({ ok: true, ...summary });
   });
 
+  app.get('/api/admin/integrations/payment-webhooks', async (req: Request, res: Response) => {
+    const adminCheck = await verifyBootstrappedAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ ok: false, error: adminCheck.error });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const summary = paymentWebhookLedger.getAdminSummary(process.env, 100);
+    res.json({ ok: true, ...summary });
+  });
+
   app.post('/api/admin/integrations/gharkadastarkhwan/retry', async (req: Request, res: Response) => {
     const adminCheck = await verifyBootstrappedAdminRequest(req);
     if (!adminCheck.ok) {
@@ -11438,6 +12304,100 @@ async function startServer() {
       valid: verification.valid,
       reason: verification.reason,
     });
+  });
+
+  // Isolated Direct JazzCash / Easypaisa Mobile Wallet Verification (OTP) & Payment Authorization
+  // Strictly additive; does not alter SafePay, CashMaal, Volzix, existing webhooks, or ticket generation.
+  const mobileWalletDirectService = createMobileWalletDirectService();
+
+  app.get('/api/payments/mobile-wallet-direct/status', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(mobileWalletDirectService.getPublicStatus());
+  });
+
+  app.post('/api/payments/mobile-wallet-direct/otp/request', async (req: Request, res: Response) => {
+    const authCheck = await verifyFirebaseUserRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = await mobileWalletDirectService.requestOtp({
+      userId: authCheck.uid,
+      provider: body.provider,
+      phone: body.phone,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.httpStatus).json(result.body);
+  });
+
+  app.post('/api/payments/mobile-wallet-direct/otp/verify', async (req: Request, res: Response) => {
+    const authCheck = await verifyFirebaseUserRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = mobileWalletDirectService.verifyOtp({
+      userId: authCheck.uid,
+      challengeId: body.challengeId,
+      provider: body.provider,
+      phone: body.phone,
+      code: body.code,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.httpStatus).json(result.body);
+  });
+
+  app.post('/api/payments/mobile-wallet-direct/initiate', async (req: Request, res: Response) => {
+    const authCheck = await verifyFirebaseUserRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = mobileWalletDirectService.initiatePayment({
+      userId: authCheck.uid,
+      provider: body.provider,
+      phone: body.phone,
+      cnicLast6: body.cnicLast6,
+      verificationToken: body.verificationToken,
+      amountPkr: body.amountPkr,
+      purpose: body.purpose,
+      idempotencyKey: body.idempotencyKey,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.httpStatus).json(result.body);
+  });
+
+  app.post('/api/payments/mobile-wallet-direct/verify', async (req: Request, res: Response) => {
+    const authCheck = await verifyFirebaseUserRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = mobileWalletDirectService.verifyPaymentStatus({
+      userId: authCheck.uid,
+      provider: body.provider,
+      orderId: body.orderId,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.httpStatus).json(result.body);
+  });
+
+  app.post('/api/payments/mobile-wallet-direct/jazzcash/callback', express.urlencoded({ extended: false }), (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = mobileWalletDirectService.handleJazzCashCallback(body);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.httpStatus).json(result.body);
+  });
+
+  app.post('/api/payments/mobile-wallet-direct/easypaisa/postback', express.urlencoded({ extended: false }), (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = mobileWalletDirectService.handleEasypaisaPostBack(body);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.httpStatus).json(result.body);
   });
 
   app.all('/api/*', (_req: Request, res: Response) => {

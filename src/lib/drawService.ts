@@ -5,6 +5,7 @@ import {
   doc,
   enableNetwork,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   runTransaction,
@@ -26,8 +27,22 @@ import {
   OperationType,
 } from './firebase';
 import {
+  DEFAULT_APP_FONT_SCALE,
   DEFAULT_APP_FONT_STYLE,
+  DEFAULT_APP_FONT_WEIGHT,
+  DEFAULT_BUTTON_FONT_SIZE_PX,
+  DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX,
   DEFAULT_BUY_BUTTON_COLOR,
+  DEFAULT_HEADING_FONT_SIZE_PX,
+  DEFAULT_LABEL_FONT_SIZE_PX,
+  DEFAULT_LETTER_SPACING_EM,
+  DEFAULT_LINE_HEIGHT,
+  DEFAULT_MOBILE_FONT_SCALE,
+  DEFAULT_NAV_FONT_SIZE_PX,
+  DEFAULT_PARAGRAPH_FONT_SIZE_PX,
+  DEFAULT_SUBTITLE_FONT_SIZE_PX,
+  DEFAULT_TABLET_FONT_SCALE,
+  DEFAULT_TEXT_COLOR,
   DEFAULT_TICKET_PRICE_COLOR,
   DEFAULT_TICKET_PRICE_FONT_FAMILY,
   DEFAULT_TICKET_PRICE_FONT_WEIGHT,
@@ -501,11 +516,26 @@ export const DEFAULT_PAYMENT_SETTINGS: Omit<PaymentSettings, 'updatedAt'> = {
   forceAndroidUpdate: false,
   ticketPriceColor: DEFAULT_TICKET_PRICE_COLOR,
   buyButtonColor: DEFAULT_BUY_BUTTON_COLOR,
+  textColor: DEFAULT_TEXT_COLOR,
   ticketPriceFontFamily: DEFAULT_TICKET_PRICE_FONT_FAMILY,
   ticketPriceFontWeight: DEFAULT_TICKET_PRICE_FONT_WEIGHT,
   ticketPriceItalic: DEFAULT_TICKET_PRICE_ITALIC,
   ticketPriceSize: DEFAULT_TICKET_PRICE_SIZE,
   appFontStyle: DEFAULT_APP_FONT_STYLE,
+  appFontScale: DEFAULT_APP_FONT_SCALE,
+  appFontWeight: DEFAULT_APP_FONT_WEIGHT,
+  headingFontSizePx: DEFAULT_HEADING_FONT_SIZE_PX,
+  subtitleFontSizePx: DEFAULT_SUBTITLE_FONT_SIZE_PX,
+  paragraphFontSizePx: DEFAULT_PARAGRAPH_FONT_SIZE_PX,
+  buttonFontSizePx: DEFAULT_BUTTON_FONT_SIZE_PX,
+  buttonPriceTextSizePx: DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX,
+  labelFontSizePx: DEFAULT_LABEL_FONT_SIZE_PX,
+  navFontSizePx: DEFAULT_NAV_FONT_SIZE_PX,
+  lineHeight: DEFAULT_LINE_HEIGHT,
+  letterSpacingEm: DEFAULT_LETTER_SPACING_EM,
+  mobileFontScale: DEFAULT_MOBILE_FONT_SCALE,
+  tabletFontScale: DEFAULT_TABLET_FONT_SCALE,
+  themeRevision: 0,
 };
 
 export const DEFAULT_MAINTENANCE_SETTINGS: Omit<MaintenanceSettings, 'updatedAt'> = {
@@ -4832,11 +4862,26 @@ function sanitizePaymentSettingsPayload(
     forceAndroidUpdate: Boolean(settings.forceAndroidUpdate),
     ticketPriceColor: appearance.ticketPriceColor,
     buyButtonColor: appearance.buyButtonColor,
+    textColor: appearance.textColor,
     ticketPriceFontFamily: appearance.ticketPriceFontFamily,
     ticketPriceFontWeight: appearance.ticketPriceFontWeight,
     ticketPriceItalic: appearance.ticketPriceItalic,
     ticketPriceSize: appearance.ticketPriceSize,
     appFontStyle: appearance.appFontStyle,
+    appFontScale: appearance.appFontScale,
+    appFontWeight: appearance.appFontWeight,
+    headingFontSizePx: appearance.headingFontSizePx,
+    subtitleFontSizePx: appearance.subtitleFontSizePx,
+    paragraphFontSizePx: appearance.paragraphFontSizePx,
+    buttonFontSizePx: appearance.buttonFontSizePx,
+    buttonPriceTextSizePx: appearance.buttonPriceTextSizePx,
+    labelFontSizePx: appearance.labelFontSizePx,
+    navFontSizePx: appearance.navFontSizePx,
+    lineHeight: appearance.lineHeight,
+    letterSpacingEm: appearance.letterSpacingEm,
+    mobileFontScale: appearance.mobileFontScale,
+    tabletFontScale: appearance.tabletFontScale,
+    themeRevision: appearance.themeRevision,
     updatedAt: serverTimestamp(),
   };
 }
@@ -4889,6 +4934,363 @@ export async function savePaymentSettings(
     }).catch(() => undefined);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
+  }
+}
+
+export type PaymentSettingFlagPatch = Partial<
+  Pick<
+    Omit<PaymentSettings, 'updatedAt'>,
+    | 'showCard'
+    | 'showGooglePay'
+    | 'showEasypaisa'
+    | 'showJazzcash'
+    | 'showBankTransfer'
+    | 'showRaast'
+    | 'showWallet'
+    | 'showSafepay'
+    | 'showCashmaal'
+    | 'showVolzix'
+    | 'androidLatestVersion'
+    | 'androidUpdateUrl'
+    | 'androidUpdateNotes'
+    | 'forceAndroidUpdate'
+  >
+>;
+
+/**
+ * Updates specific payment option/release fields on settings/paymentConfig via targeted updateDoc
+ * so toggling one gateway (e.g. showCashmaal) never overwrites unrelated settings or races with
+ * theme/appearance updates. Falls back to full setDoc only if the document does not exist yet.
+ */
+export async function updatePaymentSettingFields(
+  patch: PaymentSettingFlagPatch,
+  adminUid: string,
+  adminEmail: string,
+  fallbackSettings?: Omit<PaymentSettings, 'updatedAt'>,
+  options?: { verifyFromServer?: boolean }
+): Promise<Partial<PaymentSettings>> {
+  const settingsRef = doc(db, 'settings', 'paymentConfig');
+  const sanitizedPatch: Record<string, unknown> = {};
+  const boolKeys = [
+    'showCard',
+    'showGooglePay',
+    'showEasypaisa',
+    'showJazzcash',
+    'showBankTransfer',
+    'showRaast',
+    'showWallet',
+    'showSafepay',
+    'showCashmaal',
+    'showVolzix',
+    'forceAndroidUpdate',
+  ] as const;
+
+  for (const key of boolKeys) {
+    if (typeof patch[key] === 'boolean') {
+      sanitizedPatch[key] = patch[key];
+    }
+  }
+  if (typeof patch.androidLatestVersion === 'string') {
+    const v = patch.androidLatestVersion.trim().replace(/^v/i, '').slice(0, 24);
+    sanitizedPatch.androidLatestVersion = /^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(v) ? v : '';
+  }
+  if (typeof patch.androidUpdateUrl === 'string') {
+    sanitizedPatch.androidUpdateUrl = patch.androidUpdateUrl.trim().slice(0, 300);
+  }
+  if (typeof patch.androidUpdateNotes === 'string') {
+    sanitizedPatch.androidUpdateNotes = patch.androidUpdateNotes.trim().slice(0, 300);
+  }
+
+  try {
+    try {
+      await updateDoc(settingsRef, {
+        ...sanitizedPatch,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (updateErr) {
+      const code = (updateErr as { code?: string })?.code || '';
+      if (code === 'not-found') {
+        const cleanPayload = sanitizePaymentSettingsPayload({
+          ...DEFAULT_PAYMENT_SETTINGS,
+          ...(fallbackSettings || {}),
+          ...(sanitizedPatch as Partial<Omit<PaymentSettings, 'updatedAt'>>),
+        });
+        await setDoc(settingsRef, cleanPayload);
+      } else {
+        throw updateErr;
+      }
+    }
+
+    let verifiedData: Partial<PaymentSettings> = sanitizedPatch as Partial<PaymentSettings>;
+    if (options?.verifyFromServer) {
+      const snap = await getDocFromServer(settingsRef);
+      if (!snap.exists()) {
+        throw new Error('Payment settings document was not found after saving.');
+      }
+      const serverData = snap.data() as Partial<PaymentSettings>;
+      for (const [k, expectedVal] of Object.entries(sanitizedPatch)) {
+        if (typeof expectedVal === 'boolean' && serverData[k as keyof PaymentSettings] !== expectedVal) {
+          throw new Error(
+            `Database verification failed for ${k}: expected ${expectedVal ? 'ON' : 'OFF'}.`
+          );
+        }
+      }
+      verifiedData = serverData;
+    }
+
+    const summaryParts = Object.entries(sanitizedPatch).map(([k, v]) =>
+      typeof v === 'boolean' ? `${k}: ${v ? 'ON' : 'OFF'}` : `${k}: ${String(v).slice(0, 80)}`
+    );
+    const logId = generateId('log');
+    const safeActorId = auth.currentUser?.uid || adminUid;
+    const safeActorEmail = (adminEmail || auth.currentUser?.email || 'qismatdraw@gmail.com')
+      .trim()
+      .slice(0, 160);
+    await setDoc(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: safeActorId,
+      actorEmail: safeActorEmail.length >= 3 ? safeActorEmail : 'qismatdraw@gmail.com',
+      action: 'UPDATE_PAYMENT_OPTION_FLAGS',
+      targetType: 'settings',
+      targetId: 'paymentConfig',
+      details: `Updated payment flags (${summaryParts.join(', ')}).`.slice(0, 500),
+      createdAt: serverTimestamp(),
+    }).catch(() => undefined);
+
+    return verifiedData;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
+    throw err;
+  }
+}
+
+export type AppearanceSettingPatch = Pick<
+  Omit<PaymentSettings, 'updatedAt'>,
+  | 'ticketPriceColor'
+  | 'buyButtonColor'
+  | 'textColor'
+  | 'ticketPriceFontFamily'
+  | 'ticketPriceFontWeight'
+  | 'ticketPriceItalic'
+  | 'ticketPriceSize'
+  | 'appFontStyle'
+  | 'appFontScale'
+  | 'appFontWeight'
+  | 'headingFontSizePx'
+  | 'subtitleFontSizePx'
+  | 'paragraphFontSizePx'
+  | 'buttonFontSizePx'
+  | 'buttonPriceTextSizePx'
+  | 'labelFontSizePx'
+  | 'navFontSizePx'
+  | 'lineHeight'
+  | 'letterSpacingEm'
+  | 'mobileFontScale'
+  | 'tabletFontScale'
+  | 'themeRevision'
+>;
+
+export async function updateAppearanceSettings(
+  settings: Partial<Omit<PaymentSettings, 'updatedAt'>>,
+  adminUid: string,
+  adminEmail: string,
+  fallbackSettings?: Omit<PaymentSettings, 'updatedAt'>
+): Promise<AppearanceSettingPatch> {
+  const settingsRef = doc(db, 'settings', 'paymentConfig');
+  const appearance = resolveAppearanceSettings(settings);
+  const appearancePatch: AppearanceSettingPatch = {
+    ticketPriceColor: appearance.ticketPriceColor,
+    buyButtonColor: appearance.buyButtonColor,
+    textColor: appearance.textColor,
+    ticketPriceFontFamily: appearance.ticketPriceFontFamily,
+    ticketPriceFontWeight: appearance.ticketPriceFontWeight,
+    ticketPriceItalic: appearance.ticketPriceItalic,
+    ticketPriceSize: appearance.ticketPriceSize,
+    appFontStyle: appearance.appFontStyle,
+    appFontScale: appearance.appFontScale,
+    appFontWeight: appearance.appFontWeight,
+    headingFontSizePx: appearance.headingFontSizePx,
+    subtitleFontSizePx: appearance.subtitleFontSizePx,
+    paragraphFontSizePx: appearance.paragraphFontSizePx,
+    buttonFontSizePx: appearance.buttonFontSizePx,
+    buttonPriceTextSizePx: appearance.buttonPriceTextSizePx,
+    labelFontSizePx: appearance.labelFontSizePx,
+    navFontSizePx: appearance.navFontSizePx,
+    lineHeight: appearance.lineHeight,
+    letterSpacingEm: appearance.letterSpacingEm,
+    mobileFontScale: appearance.mobileFontScale,
+    tabletFontScale: appearance.tabletFontScale,
+    themeRevision: Math.min(999999999999999, Math.max(0, Math.round(appearance.themeRevision))),
+  };
+
+  try {
+    try {
+      await updateDoc(settingsRef, {
+        ...appearancePatch,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (updateErr) {
+      const code = (updateErr as { code?: string })?.code || '';
+      if (code === 'not-found') {
+        const cleanPayload = sanitizePaymentSettingsPayload({
+          ...DEFAULT_PAYMENT_SETTINGS,
+          ...(fallbackSettings || {}),
+          ...appearancePatch,
+        });
+        await setDoc(settingsRef, cleanPayload);
+      } else {
+        throw updateErr;
+      }
+    }
+
+    const logId = generateId('log');
+    const safeActorId = auth.currentUser?.uid || adminUid;
+    const safeActorEmail = (adminEmail || auth.currentUser?.email || 'qismatdraw@gmail.com')
+      .trim()
+      .slice(0, 160);
+    await setDoc(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: safeActorId,
+      actorEmail: safeActorEmail.length >= 3 ? safeActorEmail : 'qismatdraw@gmail.com',
+      action: 'UPDATE_APPEARANCE_SETTINGS',
+      targetType: 'settings',
+      targetId: 'paymentConfig',
+      details: `Updated theme & typography (${appearancePatch.appFontStyle}, ${appearancePatch.buyButtonColor}, rev ${appearancePatch.themeRevision}).`.slice(
+        0,
+        500
+      ),
+      createdAt: serverTimestamp(),
+    }).catch(() => undefined);
+
+    return appearancePatch;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
+    throw err;
+  }
+}
+
+export type AccountsCurrencySettingPatch = Partial<
+  Pick<
+    Omit<PaymentSettings, 'updatedAt'>,
+    | 'bankName'
+    | 'bankAccountTitle'
+    | 'bankAccountNumber'
+    | 'bankIban'
+    | 'easypaisaTitle'
+    | 'easypaisaNumber'
+    | 'jazzcashTitle'
+    | 'jazzcashNumber'
+    | 'raastId'
+    | 'raastTitle'
+    | 'cardSettlementBank'
+    | 'cardSettlementHolder'
+    | 'cardSettlementIban'
+    | 'cardSettlementAccountNo'
+    | 'cardSettlementSwift'
+    | 'prizeCurrencyEnabled'
+    | 'prizeCurrencyCode'
+    | 'prizeCurrencyCustomRate'
+    | 'showAllCountryCurrencies'
+    | 'publicShareOrigin'
+  >
+>;
+
+export async function updateAccountsCurrencySettings(
+  patch: AccountsCurrencySettingPatch,
+  adminUid: string,
+  adminEmail: string,
+  fallbackSettings?: Omit<PaymentSettings, 'updatedAt'>
+): Promise<AccountsCurrencySettingPatch> {
+  const settingsRef = doc(db, 'settings', 'paymentConfig');
+  const sanitizedPatch: Record<string, unknown> = {};
+  const strLimits: Array<[keyof AccountsCurrencySettingPatch, number]> = [
+    ['bankName', 100],
+    ['bankAccountTitle', 100],
+    ['bankAccountNumber', 60],
+    ['bankIban', 60],
+    ['easypaisaTitle', 100],
+    ['easypaisaNumber', 30],
+    ['jazzcashTitle', 100],
+    ['jazzcashNumber', 30],
+    ['raastId', 60],
+    ['raastTitle', 100],
+    ['cardSettlementBank', 100],
+    ['cardSettlementHolder', 100],
+    ['cardSettlementIban', 60],
+    ['cardSettlementAccountNo', 60],
+    ['cardSettlementSwift', 24],
+    ['publicShareOrigin', 200],
+  ];
+
+  for (const [key, maxLen] of strLimits) {
+    const val = patch[key];
+    if (typeof val === 'string') {
+      sanitizedPatch[key] = val.trim().slice(0, maxLen);
+    }
+  }
+  if (typeof patch.prizeCurrencyEnabled === 'boolean') {
+    sanitizedPatch.prizeCurrencyEnabled = patch.prizeCurrencyEnabled;
+  }
+  if (typeof patch.showAllCountryCurrencies === 'boolean') {
+    sanitizedPatch.showAllCountryCurrencies = patch.showAllCountryCurrencies;
+  }
+  if (typeof patch.prizeCurrencyCode === 'string') {
+    sanitizedPatch.prizeCurrencyCode = (
+      patch.prizeCurrencyCode.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'PKR'
+    )
+      .padEnd(3, 'R')
+      .slice(0, 3);
+  }
+  if (typeof patch.prizeCurrencyCustomRate === 'number') {
+    sanitizedPatch.prizeCurrencyCustomRate =
+      Number.isFinite(patch.prizeCurrencyCustomRate) && patch.prizeCurrencyCustomRate > 0
+        ? Math.min(100000, Math.max(0.001, Number(patch.prizeCurrencyCustomRate)))
+        : 0;
+  }
+
+  try {
+    try {
+      await updateDoc(settingsRef, {
+        ...sanitizedPatch,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (updateErr) {
+      const code = (updateErr as { code?: string })?.code || '';
+      if (code === 'not-found') {
+        const cleanPayload = sanitizePaymentSettingsPayload({
+          ...DEFAULT_PAYMENT_SETTINGS,
+          ...(fallbackSettings || {}),
+          ...(sanitizedPatch as Partial<Omit<PaymentSettings, 'updatedAt'>>),
+        });
+        await setDoc(settingsRef, cleanPayload);
+      } else {
+        throw updateErr;
+      }
+    }
+
+    const logId = generateId('log');
+    const safeActorId = auth.currentUser?.uid || adminUid;
+    const safeActorEmail = (adminEmail || auth.currentUser?.email || 'qismatdraw@gmail.com')
+      .trim()
+      .slice(0, 160);
+    await setDoc(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: safeActorId,
+      actorEmail: safeActorEmail.length >= 3 ? safeActorEmail : 'qismatdraw@gmail.com',
+      action: 'UPDATE_ACCOUNTS_CURRENCY_SETTINGS',
+      targetType: 'settings',
+      targetId: 'paymentConfig',
+      details: `Updated accounts/currency fields (${Object.keys(sanitizedPatch).join(', ')}).`.slice(
+        0,
+        500
+      ),
+      createdAt: serverTimestamp(),
+    }).catch(() => undefined);
+
+    return sanitizedPatch as AccountsCurrencySettingPatch;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/paymentConfig');
+    throw err;
   }
 }
 
@@ -4985,25 +5387,41 @@ export async function savePublicShareOriginSetting(
   currentSettings: Omit<PaymentSettings, 'updatedAt'>,
   publicShareOrigin: string
 ): Promise<void> {
-  const cleanPayload = sanitizePaymentSettingsPayload(
-    {
-      ...DEFAULT_PAYMENT_SETTINGS,
-      ...currentSettings,
-      bankName: currentSettings.bankName || DEFAULT_PAYMENT_SETTINGS.bankName,
-      bankAccountTitle: currentSettings.bankAccountTitle || DEFAULT_PAYMENT_SETTINGS.bankAccountTitle,
-      bankAccountNumber:
-        currentSettings.bankAccountNumber || DEFAULT_PAYMENT_SETTINGS.bankAccountNumber,
-      bankIban: currentSettings.bankIban || DEFAULT_PAYMENT_SETTINGS.bankIban,
-      easypaisaTitle: currentSettings.easypaisaTitle || DEFAULT_PAYMENT_SETTINGS.easypaisaTitle,
-      easypaisaNumber: currentSettings.easypaisaNumber || DEFAULT_PAYMENT_SETTINGS.easypaisaNumber,
-      jazzcashTitle: currentSettings.jazzcashTitle || DEFAULT_PAYMENT_SETTINGS.jazzcashTitle,
-      jazzcashNumber: currentSettings.jazzcashNumber || DEFAULT_PAYMENT_SETTINGS.jazzcashNumber,
-      raastId: currentSettings.raastId || DEFAULT_PAYMENT_SETTINGS.raastId,
-      raastTitle: currentSettings.raastTitle || DEFAULT_PAYMENT_SETTINGS.raastTitle,
-    },
-    publicShareOrigin
-  );
-  await setDoc(doc(db, 'settings', 'paymentConfig'), cleanPayload);
+  const settingsRef = doc(db, 'settings', 'paymentConfig');
+  const cleanOrigin = (publicShareOrigin || '').trim().slice(0, 200);
+  try {
+    await updateDoc(settingsRef, {
+      publicShareOrigin: cleanOrigin,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (updateErr) {
+    const code = (updateErr as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      const cleanPayload = sanitizePaymentSettingsPayload(
+        {
+          ...DEFAULT_PAYMENT_SETTINGS,
+          ...currentSettings,
+          bankName: currentSettings.bankName || DEFAULT_PAYMENT_SETTINGS.bankName,
+          bankAccountTitle:
+            currentSettings.bankAccountTitle || DEFAULT_PAYMENT_SETTINGS.bankAccountTitle,
+          bankAccountNumber:
+            currentSettings.bankAccountNumber || DEFAULT_PAYMENT_SETTINGS.bankAccountNumber,
+          bankIban: currentSettings.bankIban || DEFAULT_PAYMENT_SETTINGS.bankIban,
+          easypaisaTitle: currentSettings.easypaisaTitle || DEFAULT_PAYMENT_SETTINGS.easypaisaTitle,
+          easypaisaNumber:
+            currentSettings.easypaisaNumber || DEFAULT_PAYMENT_SETTINGS.easypaisaNumber,
+          jazzcashTitle: currentSettings.jazzcashTitle || DEFAULT_PAYMENT_SETTINGS.jazzcashTitle,
+          jazzcashNumber: currentSettings.jazzcashNumber || DEFAULT_PAYMENT_SETTINGS.jazzcashNumber,
+          raastId: currentSettings.raastId || DEFAULT_PAYMENT_SETTINGS.raastId,
+          raastTitle: currentSettings.raastTitle || DEFAULT_PAYMENT_SETTINGS.raastTitle,
+        },
+        cleanOrigin
+      );
+      await setDoc(settingsRef, cleanPayload);
+    } else {
+      throw updateErr;
+    }
+  }
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
@@ -5073,14 +5491,14 @@ export async function sendCustomBroadcastNotification(
 
 export const DEFAULT_APP_RELEASE_SETTINGS: Omit<AppReleaseSettings, 'updatedAt'> = {
   id: 'appRelease',
-  latestVersion: '1.0.8',
-  androidVersion: '1.0.8',
-  iosVersion: '1.0.8',
-  webVersion: '1.0.8',
+  latestVersion: '1.0.9',
+  androidVersion: '1.0.9',
+  iosVersion: '1.0.9',
+  webVersion: '1.0.9',
   minSupportedVersion: '1.0.0',
   mandatory: false,
   releaseNotes: '',
-  publishedReleaseId: 'rel_1_0_8',
+  publishedReleaseId: 'rel_1_0_9',
   androidChannel: 'play_store_or_apk',
   androidPlayStoreUrl: 'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile',
   androidApkUrl: '/download?autodownload=1',
@@ -5090,7 +5508,7 @@ export const DEFAULT_APP_RELEASE_SETTINGS: Omit<AppReleaseSettings, 'updatedAt'>
   publishedAt: '',
 };
 
-function sanitizeSemverInput(raw?: string, fallback = '1.0.8'): string {
+function sanitizeSemverInput(raw?: string, fallback = '1.0.9'): string {
   const cleaned = String(raw || '')
     .trim()
     .replace(/^v/i, '')
@@ -5175,14 +5593,16 @@ export async function publishAppRelease(
 
     // Keep legacy paymentConfig update fields synced without touching gateways or appearance
     if (currentPaymentSettings) {
-      const syncedPayment = sanitizePaymentSettingsPayload({
-        ...currentPaymentSettings,
+      const rawUrl = (androidApkUrl || currentPaymentSettings.androidUpdateUrl || '').trim();
+      const safeUrl =
+        rawUrl && rawUrl !== '/' ? rawUrl.slice(0, 300) : '/download?autodownload=1';
+      await updateDoc(doc(db, 'settings', 'paymentConfig'), {
         androidLatestVersion: androidVersion,
-        androidUpdateUrl: androidApkUrl || currentPaymentSettings.androidUpdateUrl || '',
+        androidUpdateUrl: safeUrl,
         androidUpdateNotes: releaseNotes.slice(0, 300),
         forceAndroidUpdate: mandatory,
-      });
-      await setDoc(doc(db, 'settings', 'paymentConfig'), syncedPayment).catch(() => undefined);
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
     }
 
     const logId = generateId('log');
@@ -5223,7 +5643,7 @@ export async function upsertUserAppUpdateStatus(params: {
   if (!uid) return;
   const docId = `${uid}_${params.platform}`;
   const statusRef = doc(db, 'appUpdateStatuses', docId);
-  const cleanInstalled = sanitizeSemverInput(params.installedVersion, '1.0.8');
+  const cleanInstalled = sanitizeSemverInput(params.installedVersion, '1.0.9');
   const cleanTarget = sanitizeSemverInput(params.targetVersion, cleanInstalled);
   const payload = {
     userEmail: String(params.userEmail || auth.currentUser?.email || '').trim().slice(0, 160),

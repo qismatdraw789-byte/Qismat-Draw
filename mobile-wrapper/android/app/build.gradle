@@ -7,8 +7,8 @@ android {
         applicationId "app.qismatdraw.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv("ANDROID_VERSION_CODE")?.isInteger() ? System.getenv("ANDROID_VERSION_CODE").toInteger() : 10008)
-        versionName ((System.getenv("ANDROID_VERSION_NAME") ?: "1.0.8").trim().replaceFirst(/^[vV]/, "") ?: "1.0.8")
+        versionCode (System.getenv("ANDROID_VERSION_CODE")?.isInteger() ? System.getenv("ANDROID_VERSION_CODE").toInteger() : 10009)
+        versionName ((System.getenv("ANDROID_VERSION_NAME") ?: "1.0.9").trim().replaceFirst(/^[vV]/, "") ?: "1.0.9")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         androidResources {
             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -20,6 +20,7 @@ android {
     def releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("QISMATDRAW_KEY_ALIAS")
     def releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("QISMATDRAW_KEY_PASSWORD")
     def hasReleaseKeystore = releaseKeystorePath && file(releaseKeystorePath).exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+    ext.hasReleaseKeystore = hasReleaseKeystore
 
     signingConfigs {
         if (hasReleaseKeystore) {
@@ -36,7 +37,9 @@ android {
     }
     buildTypes {
         release {
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -51,6 +54,14 @@ android {
     lint {
         checkReleaseBuilds false
         abortOnError false
+    }
+}
+
+tasks.configureEach { task ->
+    if ((task.name == 'assembleRelease' || task.name == 'bundleRelease') && !android.ext.hasReleaseKeystore) {
+        task.doFirst {
+            throw new GradleException("Missing original QismatDraw release signing credentials (ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Refusing to fall back to debug signing.")
+        }
     }
 }
 

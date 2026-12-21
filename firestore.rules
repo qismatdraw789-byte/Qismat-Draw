@@ -679,13 +679,79 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPaymentFlagUpdate(data) {
+      return (!('showCard' in data) || data.showCard is bool)
+        && (!('showGooglePay' in data) || data.showGooglePay is bool)
+        && (!('showEasypaisa' in data) || data.showEasypaisa is bool)
+        && (!('showJazzcash' in data) || data.showJazzcash is bool)
+        && (!('showBankTransfer' in data) || data.showBankTransfer is bool)
+        && (!('showRaast' in data) || data.showRaast is bool)
+        && (!('showWallet' in data) || data.showWallet is bool)
+        && (!('showSafepay' in data) || data.showSafepay is bool)
+        && (!('showCashmaal' in data) || data.showCashmaal is bool)
+        && (!('showVolzix' in data) || data.showVolzix is bool)
+        && (!('forceAndroidUpdate' in data) || data.forceAndroidUpdate is bool)
+        && (!('androidUpdateUrl' in data) || (data.androidUpdateUrl is string && data.androidUpdateUrl.size() <= 300))
+        && (!('androidUpdateNotes' in data) || (data.androidUpdateNotes is string && data.androidUpdateNotes.size() <= 300))
+        && (!('androidLatestVersion' in data) || data.androidLatestVersion == '' || (data.androidLatestVersion is string && data.androidLatestVersion.size() <= 24 && data.androidLatestVersion.matches('^[0-9]+\\.[0-9]+(\\.[0-9]+)?$')));
+    }
+
+    function isValidPaymentAppearanceUpdate(data) {
+      return (!('ticketPriceColor' in data) || (data.ticketPriceColor is string && data.ticketPriceColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('buyButtonColor' in data) || (data.buyButtonColor is string && data.buyButtonColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('textColor' in data) || (data.textColor is string && data.textColor.matches('^#[0-9A-Fa-f]{6}$')))
+        && (!('ticketPriceFontFamily' in data) || data.ticketPriceFontFamily in ['mono', 'sans', 'display', 'serif', 'condensed'])
+        && (!('ticketPriceFontWeight' in data) || data.ticketPriceFontWeight in ['semibold', 'bold', 'extrabold', 'black'])
+        && (!('ticketPriceItalic' in data) || data.ticketPriceItalic is bool)
+        && (!('ticketPriceSize' in data) || data.ticketPriceSize in ['normal', 'large'])
+        && (!('appFontStyle' in data) || data.appFontStyle in ['default', 'outfit', 'editorial', 'condensed', 'inter', 'poppins', 'roboto', 'montserrat', 'lato', 'merriweather'])
+        && (!('appFontScale' in data) || data.appFontScale in ['xs', 'sm', 'md', 'lg', 'xl'])
+        && (!('appFontWeight' in data) || data.appFontWeight in ['light', 'regular', 'medium', 'bold'])
+        && (!('headingFontSizePx' in data) || (data.headingFontSizePx is number && data.headingFontSizePx >= 14 && data.headingFontSizePx <= 48))
+        && (!('subtitleFontSizePx' in data) || (data.subtitleFontSizePx is number && data.subtitleFontSizePx >= 12 && data.subtitleFontSizePx <= 34))
+        && (!('paragraphFontSizePx' in data) || (data.paragraphFontSizePx is number && data.paragraphFontSizePx >= 10 && data.paragraphFontSizePx <= 26))
+        && (!('buttonFontSizePx' in data) || (data.buttonFontSizePx is number && data.buttonFontSizePx >= 10 && data.buttonFontSizePx <= 26))
+        && (!('buttonPriceTextSizePx' in data) || (data.buttonPriceTextSizePx is number && data.buttonPriceTextSizePx >= 10 && data.buttonPriceTextSizePx <= 30))
+        && (!('labelFontSizePx' in data) || (data.labelFontSizePx is number && data.labelFontSizePx >= 9 && data.labelFontSizePx <= 22))
+        && (!('navFontSizePx' in data) || (data.navFontSizePx is number && data.navFontSizePx >= 10 && data.navFontSizePx <= 24))
+        && (!('lineHeight' in data) || (data.lineHeight is number && data.lineHeight >= 1.0 && data.lineHeight <= 2.4))
+        && (!('letterSpacingEm' in data) || (data.letterSpacingEm is number && data.letterSpacingEm >= -0.05 && data.letterSpacingEm <= 0.25))
+        && (!('mobileFontScale' in data) || (data.mobileFontScale is number && data.mobileFontScale >= 0.7 && data.mobileFontScale <= 1.4))
+        && (!('tabletFontScale' in data) || (data.tabletFontScale is number && data.tabletFontScale >= 0.75 && data.tabletFontScale <= 1.4))
+        && (!('themeRevision' in data) || (data.themeRevision is number && data.themeRevision >= 0 && data.themeRevision <= 999999999999999));
+    }
+
+    function isValidPaymentAccountsCurrencyUpdate(data) {
+      return (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 100))
+        && (!('bankAccountTitle' in data) || (data.bankAccountTitle is string && data.bankAccountTitle.size() <= 100))
+        && (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 60))
+        && (!('bankIban' in data) || (data.bankIban is string && data.bankIban.size() <= 60))
+        && (!('easypaisaTitle' in data) || (data.easypaisaTitle is string && data.easypaisaTitle.size() <= 100))
+        && (!('easypaisaNumber' in data) || (data.easypaisaNumber is string && data.easypaisaNumber.size() <= 30))
+        && (!('jazzcashTitle' in data) || (data.jazzcashTitle is string && data.jazzcashTitle.size() <= 100))
+        && (!('jazzcashNumber' in data) || (data.jazzcashNumber is string && data.jazzcashNumber.size() <= 30))
+        && (!('raastId' in data) || (data.raastId is string && data.raastId.size() <= 60))
+        && (!('raastTitle' in data) || (data.raastTitle is string && data.raastTitle.size() <= 100))
+        && (!('cardSettlementBank' in data) || (data.cardSettlementBank is string && data.cardSettlementBank.size() <= 100))
+        && (!('cardSettlementHolder' in data) || (data.cardSettlementHolder is string && data.cardSettlementHolder.size() <= 100))
+        && (!('cardSettlementIban' in data) || (data.cardSettlementIban is string && data.cardSettlementIban.size() <= 60))
+        && (!('cardSettlementAccountNo' in data) || (data.cardSettlementAccountNo is string && data.cardSettlementAccountNo.size() <= 60))
+        && (!('cardSettlementSwift' in data) || (data.cardSettlementSwift is string && data.cardSettlementSwift.size() <= 24))
+        && (!('prizeCurrencyEnabled' in data) || data.prizeCurrencyEnabled is bool)
+        && (!('showAllCountryCurrencies' in data) || data.showAllCountryCurrencies is bool)
+        && (!('prizeCurrencyCode' in data) || (data.prizeCurrencyCode is string && data.prizeCurrencyCode.matches('^[A-Z]{3}$')))
+        && (!('prizeCurrencyCustomRate' in data) || (data.prizeCurrencyCustomRate is number && data.prizeCurrencyCustomRate >= 0 && data.prizeCurrencyCustomRate <= 100000))
+        && (!('publicShareOrigin' in data) || (data.publicShareOrigin is string && data.publicShareOrigin.size() <= 200));
+    }
+
     function isValidPaymentSettings(data) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
           'id', 'bankName', 'bankAccountTitle', 'bankAccountNumber', 'bankIban',
           'easypaisaTitle', 'easypaisaNumber', 'jazzcashTitle', 'jazzcashNumber',
           'raastId', 'raastTitle', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && keys.hasOnly([
           'id', 'bankName', 'bankAccountTitle', 'bankAccountNumber', 'bankIban',
           'easypaisaTitle', 'easypaisaNumber', 'jazzcashTitle', 'jazzcashNumber',
           'raastId', 'raastTitle',
@@ -697,51 +763,17 @@ service cloud.firestore {
           'androidLatestVersion', 'androidUpdateUrl', 'androidUpdateNotes', 'forceAndroidUpdate',
           'ticketPriceColor', 'buyButtonColor', 'ticketPriceFontFamily', 'ticketPriceFontWeight',
           'ticketPriceItalic', 'ticketPriceSize', 'appFontStyle',
+          'appFontScale', 'appFontWeight', 'textColor',
+          'headingFontSizePx', 'subtitleFontSizePx', 'paragraphFontSizePx',
+          'buttonFontSizePx', 'buttonPriceTextSizePx', 'labelFontSizePx', 'navFontSizePx',
+          'lineHeight', 'letterSpacingEm', 'mobileFontScale', 'tabletFontScale', 'themeRevision',
           'updatedAt'
         ])
         && isValidId(data.id)
-        && data.bankName is string && data.bankName.size() <= 100
-        && data.bankAccountTitle is string && data.bankAccountTitle.size() <= 100
-        && data.bankAccountNumber is string && data.bankAccountNumber.size() <= 60
-        && data.bankIban is string && data.bankIban.size() <= 60
-        && data.easypaisaTitle is string && data.easypaisaTitle.size() <= 100
-        && data.easypaisaNumber is string && data.easypaisaNumber.size() <= 30
-        && data.jazzcashTitle is string && data.jazzcashTitle.size() <= 100
-        && data.jazzcashNumber is string && data.jazzcashNumber.size() <= 30
-        && data.raastId is string && data.raastId.size() <= 60
-        && data.raastTitle is string && data.raastTitle.size() <= 100
-        && (!('showCard' in data) || data.showCard is bool)
-        && (!('showGooglePay' in data) || data.showGooglePay is bool)
-        && (!('showEasypaisa' in data) || data.showEasypaisa is bool)
-        && (!('showJazzcash' in data) || data.showJazzcash is bool)
-        && (!('showBankTransfer' in data) || data.showBankTransfer is bool)
-        && (!('showRaast' in data) || data.showRaast is bool)
-        && (!('showWallet' in data) || data.showWallet is bool)
-        && (!('showSafepay' in data) || data.showSafepay is bool)
-        && (!('showCashmaal' in data) || data.showCashmaal is bool)
-        && (!('showVolzix' in data) || data.showVolzix is bool)
-        && (!('cardSettlementBank' in data) || (data.cardSettlementBank is string && data.cardSettlementBank.size() <= 100))
-        && (!('cardSettlementHolder' in data) || (data.cardSettlementHolder is string && data.cardSettlementHolder.size() <= 100))
-        && (!('cardSettlementIban' in data) || (data.cardSettlementIban is string && data.cardSettlementIban.size() <= 60))
-        && (!('cardSettlementAccountNo' in data) || (data.cardSettlementAccountNo is string && data.cardSettlementAccountNo.size() <= 60))
-        && (!('cardSettlementSwift' in data) || (data.cardSettlementSwift is string && data.cardSettlementSwift.size() <= 24))
-        && (!('prizeCurrencyEnabled' in data) || data.prizeCurrencyEnabled is bool)
-        && (!('prizeCurrencyCode' in data) || (data.prizeCurrencyCode is string && data.prizeCurrencyCode.size() == 3 && data.prizeCurrencyCode.matches('^[A-Z]{3}$')))
-        && (!('prizeCurrencyCustomRate' in data) || (data.prizeCurrencyCustomRate is number && data.prizeCurrencyCustomRate >= 0 && data.prizeCurrencyCustomRate <= 100000))
-        && (!('showAllCountryCurrencies' in data) || data.showAllCountryCurrencies is bool)
-        && (!('publicShareOrigin' in data) || (data.publicShareOrigin is string && data.publicShareOrigin.size() <= 200))
-        && (!('androidLatestVersion' in data) || (data.androidLatestVersion is string && data.androidLatestVersion.size() <= 24 && (data.androidLatestVersion == '' || data.androidLatestVersion.matches('^[0-9]+\\.[0-9]+(\\.[0-9]+)?$'))))
-        && (!('androidUpdateUrl' in data) || (data.androidUpdateUrl is string && data.androidUpdateUrl.size() <= 300))
-        && (!('androidUpdateNotes' in data) || (data.androidUpdateNotes is string && data.androidUpdateNotes.size() <= 300))
-        && (!('forceAndroidUpdate' in data) || data.forceAndroidUpdate is bool)
-        && (!('ticketPriceColor' in data) || (data.ticketPriceColor is string && data.ticketPriceColor.size() == 7 && data.ticketPriceColor.matches('^#[0-9A-Fa-f]{6}$')))
-        && (!('buyButtonColor' in data) || (data.buyButtonColor is string && data.buyButtonColor.size() == 7 && data.buyButtonColor.matches('^#[0-9A-Fa-f]{6}$')))
-        && (!('ticketPriceFontFamily' in data) || (data.ticketPriceFontFamily is string && data.ticketPriceFontFamily.size() <= 20 && data.ticketPriceFontFamily in ['mono', 'sans', 'display', 'serif', 'condensed']))
-        && (!('ticketPriceFontWeight' in data) || (data.ticketPriceFontWeight is string && data.ticketPriceFontWeight.size() <= 20 && data.ticketPriceFontWeight in ['semibold', 'bold', 'extrabold', 'black']))
-        && (!('ticketPriceItalic' in data) || data.ticketPriceItalic is bool)
-        && (!('ticketPriceSize' in data) || (data.ticketPriceSize is string && data.ticketPriceSize.size() <= 20 && data.ticketPriceSize in ['normal', 'large']))
-        && (!('appFontStyle' in data) || (data.appFontStyle is string && data.appFontStyle.size() <= 20 && data.appFontStyle in ['default', 'outfit', 'editorial', 'condensed']))
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidPaymentAccountsCurrencyUpdate(data)
+        && isValidPaymentFlagUpdate(data)
+        && isValidPaymentAppearanceUpdate(data);
     }
 
     function isValidMaintenanceSettings(data) {
@@ -1400,7 +1432,7 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if false;
-      allow create, update: if isAdmin()
+      allow create: if isAdmin()
         && isValidId(settingId)
         && incoming().id == settingId
         && incoming().updatedAt == request.time
@@ -1413,6 +1445,58 @@ service cloud.firestore {
             && incoming().publishedByUid == request.auth.uid)
           || (settingId != 'maintenance' && settingId != 'appRelease'
             && isValidPaymentSettings(incoming()))
+        );
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && incoming().id == settingId
+        && incoming().updatedAt == request.time
+        && (
+          (settingId == 'maintenance'
+            && isValidMaintenanceSettings(incoming())
+            && incoming().updatedByUid == request.auth.uid)
+          || (settingId == 'appRelease'
+            && isValidAppReleaseSettings(incoming())
+            && incoming().publishedByUid == request.auth.uid)
+          || (settingId != 'maintenance' && settingId != 'appRelease'
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'showCard', 'showGooglePay', 'showEasypaisa', 'showJazzcash',
+                  'showBankTransfer', 'showRaast', 'showWallet', 'showSafepay',
+                  'showCashmaal', 'showVolzix', 'forceAndroidUpdate',
+                  'androidLatestVersion', 'androidUpdateUrl', 'androidUpdateNotes',
+                  'updatedAt'
+                ])
+                && isValidPaymentFlagUpdate(incoming())
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'ticketPriceColor', 'buyButtonColor', 'textColor',
+                  'ticketPriceFontFamily', 'ticketPriceFontWeight', 'ticketPriceItalic',
+                  'ticketPriceSize', 'appFontStyle', 'appFontScale', 'appFontWeight',
+                  'headingFontSizePx', 'subtitleFontSizePx', 'paragraphFontSizePx',
+                  'buttonFontSizePx', 'buttonPriceTextSizePx', 'labelFontSizePx',
+                  'navFontSizePx', 'lineHeight', 'letterSpacingEm',
+                  'mobileFontScale', 'tabletFontScale', 'themeRevision',
+                  'updatedAt'
+                ])
+                && isValidPaymentAppearanceUpdate(incoming())
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'bankName', 'bankAccountTitle', 'bankAccountNumber', 'bankIban',
+                  'easypaisaTitle', 'easypaisaNumber', 'jazzcashTitle', 'jazzcashNumber',
+                  'raastId', 'raastTitle',
+                  'cardSettlementBank', 'cardSettlementHolder', 'cardSettlementIban',
+                  'cardSettlementAccountNo', 'cardSettlementSwift',
+                  'prizeCurrencyEnabled', 'prizeCurrencyCode', 'prizeCurrencyCustomRate',
+                  'showAllCountryCurrencies', 'publicShareOrigin',
+                  'updatedAt'
+                ])
+                && isValidPaymentAccountsCurrencyUpdate(incoming())
+              )
+              || isValidPaymentSettings(incoming())
+            ))
         );
       allow delete: if false;
     }

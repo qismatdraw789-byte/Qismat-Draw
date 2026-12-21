@@ -19,7 +19,9 @@ An active GitHub Actions workflow is configured at `.github/workflows/build-andr
 4. (Optional) To serve the updated APK from your website's `/download` page, replace `public/downloads/qismatdraw.apk` with the downloaded file.
 
 ### Configuring Production Release Signing (GitHub Secrets)
-Without signing secrets, the workflow still builds an installable APK signed with the debug key for testing. For permanent production releases (so future updates install smoothly over older versions), generate a keystore once on your computer:
+Release builds **require** the original QismatDraw release keystore (certificate SHA-256 `12:1A:18:7F:9C:40:57:AE:11:DB:96:40:E6:51:C9:44:EE:AA:0F:A7:BF:BE:79:40:1E:DE:CC:60:B9:13:0F:E8`) so updates install cleanly over existing user installs without requiring uninstall. The workflow fails safely if any required signing secret is missing or if the certificate does not match — it **never** falls back to a debug key or generates a replacement keystore.
+
+Only for a brand-new app with no existing users would you generate a new keystore:
 
 ```bash
 keytool -genkeypair -v \

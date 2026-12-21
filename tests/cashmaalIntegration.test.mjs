@@ -9,6 +9,7 @@ import {
   buildCashmaalCheckoutFields,
   isQismatDrawCashmaalOrderId,
   mapCashmaalStatusCode,
+  normalizeCashmaalPayMethod,
   processCashmaalIpn,
   processForwardedCashmaalConfirmation,
   renderCashmaalCheckoutRedirectHtml,
@@ -120,6 +121,7 @@ test('CashMaal checkout fields and redirect HTML follow official CashMaal API pa
   assert.ok(fields.cancel_url.includes('safepay_status=cancelled'));
   assert.equal(fields.ipn_url, 'https://qismatdraw.example/api/payments/cashmaal/ipn');
   assert.equal(fields.custom, 'trk_cm_xyz');
+  assert.equal(fields.addi_info, 'trk_cm_xyz');
 
   const html = renderCashmaalCheckoutRedirectHtml({
     actionUrl: 'https://www.cashmaal.com/Pay/',
@@ -128,7 +130,7 @@ test('CashMaal checkout fields and redirect HTML follow official CashMaal API pa
   assert.ok(html.includes('action="https://www.cashmaal.com/Pay/"'));
   assert.ok(html.includes('name="succes_url"'));
   assert.ok(html.includes('name="client_email"'));
-  assert.ok(html.includes('&quot;PKR 1,500&quot;'));
+  assert.ok(html.includes('name="addi_info" value="trk_cm_xyz"'));
 });
 
 test('mapCashmaalStatusCode accurately maps official status codes 1 (paid), 2 (pending), 3 (failed), and 0 (cancelled)', () => {
@@ -852,4 +854,72 @@ test('Frontend source never exposes CASHMAAL secrets or reads GHAR_KA_DASTARKHWA
     [],
     'Frontend code must never reference CashMaal secrets or read Ghar Ka Dastarkhwan credentials'
   );
+});
+
+test('normalizeCashmaalPayMethod maps official CashMaal codes and rejects unsupported card code', () => {
+  assert.equal(normalizeCashmaalPayMethod('epa'), 'epa');
+  assert.equal(normalizeCashmaalPayMethod('easypaisa'), 'epa');
+  assert.equal(normalizeCashmaalPayMethod('jca'), 'jca');
+  assert.equal(normalizeCashmaalPayMethod('jazzcash'), 'jca');
+  assert.equal(normalizeCashmaalPayMethod('cm'), 'cm');
+  assert.equal(normalizeCashmaalPayMethod('cashmaal'), 'cm');
+  assert.equal(normalizeCashmaalPayMethod('pm'), 'pm');
+  assert.equal(normalizeCashmaalPayMethod('btc'), 'btc');
+  assert.equal(normalizeCashmaalPayMethod('card'), '');
+  assert.equal(normalizeCashmaalPayMethod('visa'), '');
+  assert.equal(normalizeCashmaalPayMethod(''), '');
+
+  const epaFields = buildCashmaalCheckoutFields({
+    webId: '12345',
+    orderId: 'QD-CM-EPA-1',
+    tracker: 'trk_cm_epa',
+    amountPkr: 500,
+    clientEmail: 'test@qismatdraw.pk',
+    successUrl: 'https://qismatdraw.ai.studio/payment-return?safepay_status=success',
+    cancelUrl: 'https://qismatdraw.ai.studio/payment-return?safepay_status=cancelled',
+    ipnUrl: 'https://ghar-ka-dastarkhwan.ai.studio/api/payments/cashmaal/ipn',
+    payMethod: 'easypaisa',
+  });
+  assert.equal(epaFields.pay_method, 'epa');
+  const html = renderCashmaalCheckoutRedirectHtml({
+    actionUrl: 'https://www.cashmaal.com/Pay/',
+    fields: epaFields,
+  });
+  assert.ok(html.includes('name="pay_method" value="epa"'));
+});
+
+test('verifyCashmaalByCmTid uses official api.cmaal.com/verify_v2 and does not cancel orders on status=0 API errors', async () => {
+  const cfg = makeTestConfig();
+  const order = makeSampleOrder({ orderId: 'QD-CM-ERR-1', amountPkr: 500 });
+  let releaseCalled = false;
+  let calledUrl = '';
+  const prevFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url) => {
+    calledUrl = String(url);
+    return new Response(
+      JSON.stringify({ status: '0', error: 'Error! Web Id (0) is invalid.' }),
+      { status: 200, headers: { 'Content-Type': 'text/plain;charset=UTF-8' } }
+    );
+  };
+
+  try {
+    const out = await verifyCashmaalByCmTid({
+      cmTid: 'TESTPROBE000',
+      config: cfg,
+      order,
+      releaseHolds: () => {
+        releaseCalled = true;
+      },
+      defaultFailureReason: () => 'Cancelled',
+    });
+    assert.ok(calledUrl.startsWith('https://api.cmaal.com/verify_v2?'));
+    assert.equal(out.checked, true);
+    assert.equal(out.changed, false);
+    assert.equal(releaseCalled, false);
+    assert.equal(order.status, 'pending');
+    assert.ok(String(out.error || '').includes('Web Id (0) is invalid'));
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

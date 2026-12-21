@@ -12,6 +12,7 @@ export interface MobileAppConfig {
   androidApkUrl: string;
   androidApkAvailable: boolean;
   androidApkSizeBytes: number;
+  androidApkSha256?: string;
   androidApkVersion: string;
   androidApkBundledVersion?: string;
   iosIpaUrl: string;
@@ -31,7 +32,7 @@ export const INSTALLED_MOBILE_APP_VERSION =
     typeof import.meta !== 'undefined' && import.meta.env
       ? import.meta.env.VITE_MOBILE_APP_VERSION
       : undefined
-  ) || '1.0.8';
+  ) || '1.0.9';
 export const APP_BUILD_ID = String(
   (typeof import.meta !== 'undefined' && import.meta.env
     ? import.meta.env.VITE_APP_BUILD_ID
@@ -117,14 +118,14 @@ export function resolveSafeUpdateUrl(
 
 export function isSelfHostedDefaultUpdateUrl(rawUrl?: string): boolean {
   const raw = String(rawUrl || '').trim();
-  if (!raw) return true;
+  if (!raw || raw === '/') return true;
   if (raw.startsWith('/download') || raw.startsWith('/downloads/')) {
     return true;
   }
   try {
     const parsed = new URL(raw, 'https://qismatdraw.app');
     const p = parsed.pathname.toLowerCase();
-    return p === '/download' || p === '/download/' || p.startsWith('/downloads/');
+    return p === '/' || p === '/download' || p === '/download/' || p.startsWith('/downloads/');
   } catch {
     return false;
   }
@@ -154,8 +155,10 @@ export function computeAndroidUpdateState(params: {
   serverApkVersion?: string;
   serverApkUrl?: string;
   serverConfigChecked?: boolean;
+  installedVersion?: string;
 }): AndroidUpdateState {
-  const installedVersion = getInstalledMobileAppVersion();
+  const installedVersion =
+    normalizeAppVersion(params.installedVersion) || getInstalledMobileAppVersion();
   const fsVersion = normalizeAppVersion(params.androidLatestVersion);
   const srvVersion = normalizeAppVersion(params.serverApkVersion);
 
@@ -209,7 +212,7 @@ export function computeAndroidUpdateState(params: {
 
   const effectiveOrigin = params.publicShareOrigin || params.paymentSettingsOrigin || '';
   const updateUrl = resolveSafeUpdateUrl(
-    customTrimmed || '/download?autodownload=1',
+    hasExternalUpdateUrl ? customTrimmed : '/download?autodownload=1',
     effectiveOrigin,
     '/download?autodownload=1'
   );
@@ -250,8 +253,10 @@ export interface ApkDownloadResult {
   directUrl?: string;
   filename: string;
   sizeBytes?: number;
+  sha256?: string;
   mode?: 'blob_download' | 'direct_http' | 'external_open';
-  reason?: 'cookie_blocked' | 'in_app_browser' | 'network_error';
+  reason?: 'cookie_blocked' | 'in_app_browser' | 'network_error' | 'checksum_mismatch';
+  errorDetail?: string;
 }
 
 export type NativeApkUpdatePhase =
@@ -278,6 +283,7 @@ interface QismatNativeUpdaterBridge {
   getInstalledVersionName?: () => string;
   getInstalledVersionCode?: () => number;
   downloadAndInstall?: (apkUrl: string, version: string) => boolean;
+  downloadAndInstallVerified?: (apkUrl: string, version: string, expectedSha256: string) => boolean;
   downloadToDownloadsFolder?: (apkUrl: string, filename: string) => boolean;
   triggerPendingInstall?: () => boolean;
   cleanupUpdateFiles?: () => boolean;
@@ -637,6 +643,7 @@ export async function downloadVerifiedApkFile(params: {
   urls: string[];
   filename: string;
   fallbackTotalBytes?: number;
+  expectedSha256?: string;
   keepBlobUrl?: boolean;
   suppressExternalOpenFallback?: boolean;
   preferDirectNavigation?: boolean;
@@ -646,6 +653,7 @@ export async function downloadVerifiedApkFile(params: {
     urls,
     filename,
     fallbackTotalBytes = 0,
+    expectedSha256 = '',
     keepBlobUrl = false,
     suppressExternalOpenFallback = false,
     preferDirectNavigation = false,
@@ -656,6 +664,9 @@ export async function downloadVerifiedApkFile(params: {
   uniqueUrls.sort((a, b) => Number(isSameOriginCandidate(b)) - Number(isSameOriginCandidate(a)));
 
   let sawCookieOrHtmlBlock = false;
+  let lastErrorDetail = '';
+  let lastReason: ApkDownloadResult['reason'] = 'network_error';
+  const normalizedExpectedSha = expectedSha256.trim().toLowerCase();
   const inAppBrowser = isInAppRestrictedBrowser();
   const canUseDirectHttpDownload = !isInsideEmbeddedIframe() && !inAppBrowser;
 
@@ -699,6 +710,8 @@ export async function downloadVerifiedApkFile(params: {
 
       if (resp.redirected && isAuthOrCookieInterstitialUrl(resp.url)) {
         sawCookieOrHtmlBlock = true;
+        lastReason = 'cookie_blocked';
+        lastErrorDetail = `Server redirected to authentication page (${resp.url}).`;
         controller.abort();
         continue;
       }
@@ -706,7 +719,9 @@ export async function downloadVerifiedApkFile(params: {
       if (!resp.ok) {
         if (resp.status === 401 || resp.status === 403) {
           sawCookieOrHtmlBlock = true;
+          lastReason = 'cookie_blocked';
         }
+        lastErrorDetail = `Download failed with HTTP ${resp.status} ${resp.statusText || ''} from ${candidate}.`.trim();
         continue;
       }
 
@@ -717,6 +732,8 @@ export async function downloadVerifiedApkFile(params: {
         contentType.includes('text/plain')
       ) {
         sawCookieOrHtmlBlock = true;
+        lastReason = 'cookie_blocked';
+        lastErrorDetail = `Expected APK binary but server returned ${contentType || 'non-APK content'} from ${candidate}.`;
         controller.abort();
         continue;
       }
@@ -795,10 +812,40 @@ export async function downloadVerifiedApkFile(params: {
 
       if (!magicVerified || chunks.length === 0 || receivedBytes < 50_000) {
         sawCookieOrHtmlBlock = true;
+        lastReason = 'cookie_blocked';
+        lastErrorDetail = `Downloaded file (${receivedBytes} bytes) is not a valid Android APK archive.`;
         continue;
       }
       if (headerLength > 0 && receivedBytes < headerLength) {
+        lastErrorDetail = `Incomplete APK download: received ${receivedBytes} of ${headerLength} bytes.`;
         continue;
+      }
+
+      const apkBlob = new Blob(chunks, {
+        type: 'application/vnd.android.package-archive',
+      });
+
+      let computedSha256 = '';
+      if (
+        normalizedExpectedSha &&
+        typeof crypto !== 'undefined' &&
+        crypto.subtle &&
+        typeof crypto.subtle.digest === 'function'
+      ) {
+        try {
+          const fullBuf = await apkBlob.arrayBuffer();
+          const hashBuf = await crypto.subtle.digest('SHA-256', fullBuf);
+          computedSha256 = Array.from(new Uint8Array(hashBuf))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('');
+          if (computedSha256 !== normalizedExpectedSha) {
+            lastReason = 'checksum_mismatch';
+            lastErrorDetail = `APK SHA-256 mismatch (expected ${normalizedExpectedSha.slice(0, 12)}…, got ${computedSha256.slice(0, 12)}…).`;
+            continue;
+          }
+        } catch {
+          // Proceed if WebCrypto digest unavailable
+        }
       }
 
       onProgress?.({
@@ -807,9 +854,6 @@ export async function downloadVerifiedApkFile(params: {
         percent: 100,
       });
 
-      const apkBlob = new Blob(chunks, {
-        type: 'application/vnd.android.package-archive',
-      });
       const blobUrl = URL.createObjectURL(apkBlob);
       triggerBlobApkSave(blobUrl, filename);
 
@@ -828,9 +872,12 @@ export async function downloadVerifiedApkFile(params: {
         blobUrl,
         filename,
         sizeBytes: receivedBytes,
+        sha256: computedSha256 || undefined,
         mode: 'blob_download',
       };
-    } catch {
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err || 'Network error');
+      lastErrorDetail = `Network error downloading ${candidate}: ${errMsg}`;
       const onProxyHost =
         isAiStudioProxyHostUrl(candidate) ||
         (typeof window !== 'undefined' && isAiStudioProxyHostUrl(window.location.origin));
@@ -899,7 +946,10 @@ export async function downloadVerifiedApkFile(params: {
     ok: false,
     directUrl: uniqueUrls[0],
     filename,
-    reason: sawCookieOrHtmlBlock ? 'cookie_blocked' : 'network_error',
+    reason: sawCookieOrHtmlBlock ? 'cookie_blocked' : lastReason,
+    errorDetail:
+      lastErrorDetail ||
+      (uniqueUrls.length === 0 ? 'No valid APK download URL is configured.' : 'Download failed before receiving APK bytes.'),
   };
 }
 
@@ -1129,6 +1179,7 @@ export async function startSameWindowApkUpdate(params: {
   targetVersionOverride?: string;
   saveToDownloadsOnly?: boolean;
   fallbackTotalBytes?: number;
+  expectedSha256?: string;
   keepBlobUrl?: boolean;
   onProgress?: (progress: ApkDownloadProgress) => void;
   onPhaseChange?: (phase: NativeApkUpdatePhase, message?: string) => void;
@@ -1140,6 +1191,7 @@ export async function startSameWindowApkUpdate(params: {
     targetVersionOverride,
     saveToDownloadsOnly = false,
     fallbackTotalBytes,
+    expectedSha256,
     keepBlobUrl = true,
     onProgress,
     onPhaseChange,
@@ -1246,7 +1298,9 @@ export async function startSameWindowApkUpdate(params: {
       try {
         const kickedOff = useNativeDownloadsFolder
           ? window.QismatNativeUpdater?.downloadToDownloadsFolder?.(primaryUrl, filename)
-          : window.QismatNativeUpdater?.downloadAndInstall?.(primaryUrl, targetVersion);
+          : expectedSha256 && typeof window.QismatNativeUpdater?.downloadAndInstallVerified === 'function'
+            ? window.QismatNativeUpdater.downloadAndInstallVerified(primaryUrl, targetVersion, expectedSha256)
+            : window.QismatNativeUpdater?.downloadAndInstall?.(primaryUrl, targetVersion);
         if (!kickedOff) {
           finish({
             started: false,
@@ -1285,9 +1339,10 @@ export async function startSameWindowApkUpdate(params: {
         mode: 'cookie_blocked',
         directUrl: primaryUrl,
         filename,
-        fallbackUrl,
+        fallbackUrl: primaryUrl,
         message:
-          'Tap "Open Direct Download & Install" below to download cleanly in Chrome.',
+          nativeResult.message ||
+          'Server returned a non-APK response. Tap "Open Direct Download & Install" below to download cleanly in Chrome.',
       };
     }
 
@@ -1307,6 +1362,7 @@ export async function startSameWindowApkUpdate(params: {
     urls: candidateUrls,
     filename,
     fallbackTotalBytes,
+    expectedSha256,
     keepBlobUrl,
     suppressExternalOpenFallback: true,
     preferDirectNavigation: !isNative,
@@ -1331,17 +1387,21 @@ export async function startSameWindowApkUpdate(params: {
 
   const resolvedMode: SameWindowUpdateMode =
     dl.reason === 'cookie_blocked' ? 'cookie_blocked' : 'error';
-  onPhaseChange?.(resolvedMode);
+  const detailMessage =
+    dl.errorDetail ||
+    (dl.reason === 'in_app_browser'
+      ? 'This in-app browser blocked the APK download. Tap "Open Direct Download & Install" to download in Chrome.'
+      : dl.reason === 'cookie_blocked'
+        ? 'Server returned a non-APK page. Tap "Open Direct Download & Install" to download directly in Chrome.'
+        : 'Download failed with an unexpected network error.');
+  onPhaseChange?.(resolvedMode, detailMessage);
   return {
     started: false,
     mode: resolvedMode,
     directUrl: dl.directUrl || candidateUrls[0],
     filename,
-    fallbackUrl,
-    message:
-      dl.reason === 'cookie_blocked'
-        ? 'Tap "Open Direct Download & Install" below to download cleanly in Chrome.'
-        : 'Could not finish downloading the package. Tap "Open Direct Download & Install" below to download via Chrome.',
+    fallbackUrl: dl.directUrl || candidateUrls[0] || fallbackUrl,
+    message: detailMessage,
   };
 }
 
@@ -1629,6 +1689,8 @@ export interface AppVersionApiResponse {
   androidPlayStoreUrl: string;
   androidApkUrl: string;
   androidApkBundledVersion?: string;
+  androidApkSizeBytes?: number;
+  androidApkSha256?: string;
   iosAppStoreUrl: string;
   publishedAtMs?: number;
   checkedAt?: string;
@@ -2057,21 +2119,15 @@ export function computeUniversalUpdateState(params: {
       serverApkVersion: hostedApkVer,
       serverApkUrl,
       serverConfigChecked: params.serverConfigChecked,
+      installedVersion,
     });
 
     const targetHigherThanInstalled = Boolean(
       targetAndroidVersion && compareSemver(targetAndroidVersion, installedVersion) > 0
     );
-    const hasConfiguredPlayStore = Boolean(playStoreUrl && /^https?:\/\//i.test(playStoreUrl));
-
     const preferPlayStore =
       androidChannel === 'play_store' ||
-      (androidChannel === 'play_store_or_apk' &&
-        (installedFromPlayStore ||
-          (playStoreAvailableOnDevice &&
-            hasConfiguredPlayStore &&
-            targetHigherThanInstalled &&
-            !androidState.hasUpdate)));
+      (androidChannel === 'play_store_or_apk' && installedFromPlayStore);
 
     if (preferPlayStore) {
       return {
@@ -2327,9 +2383,18 @@ export async function applyWebAppUpdateSafely(params: {
   targetVersion: string;
   targetBuildId?: string;
   publishedReleaseId: string;
+  onProgress?: (percent: number, message: string) => void;
 }): Promise<void> {
   if (typeof window === 'undefined') return;
+  const report = (pct: number, msg: string) => {
+    try {
+      params.onProgress?.(pct, msg);
+    } catch {
+      // Non-blocking progress callback
+    }
+  };
   const currentVersion = getInstalledMobileAppVersion();
+  report(15, 'Preparing update safely...');
   markPendingUpdateVerification({
     targetVersion: params.targetVersion || currentVersion,
     previousVersion: currentVersion,
@@ -2353,7 +2418,8 @@ export async function applyWebAppUpdateSafely(params: {
     // Ignore storage error
   }
 
-  // Clear outdated CacheStorage entries before activating updated SW/page
+  // Clear outdated CacheStorage entries only (never clears auth/account/ticket/wallet data)
+  report(45, 'Downloading latest application assets...');
   try {
     if ('caches' in window && typeof window.caches?.keys === 'function') {
       const keys = await window.caches.keys();
@@ -2364,6 +2430,7 @@ export async function applyWebAppUpdateSafely(params: {
   }
 
   // Trigger SW skipWaiting & update
+  report(75, 'Activating new version...');
   try {
     if (typeof window.__QISMAT_UPDATE_SW__ === 'function') {
       await Promise.race([
@@ -2387,6 +2454,7 @@ export async function applyWebAppUpdateSafely(params: {
     // Proceed to hard reload
   }
 
+  report(100, 'Reloading Qismat Draw...');
   try {
     const u = new URL(window.location.href);
     u.searchParams.set('_app_v', params.targetBuildId || params.targetVersion || String(Date.now()));

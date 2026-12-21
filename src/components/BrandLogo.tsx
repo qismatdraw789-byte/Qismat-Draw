@@ -43,7 +43,7 @@ export function BrandLogo({
       </span>
       {showWordmark && (
         <span
-          className={`${dims.text} font-extrabold tracking-tight text-zinc-900 font-display leading-none`}
+          className={`${dims.text} font-extrabold tracking-tight text-[var(--qd-text-color)] font-display leading-none`}
         >
           Qismat<span className="text-[var(--qd-accent)]">Draw</span>
         </span>

@@ -1,6 +1,6 @@
 {
   "name": "qismatdraw-mobile-wrapper",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "description": "Direct-install Android APK and Apple iOS mobile wrapper for QismatDraw",
   "scripts": {
@@ -11,6 +11,8 @@
     "android:open": "npx cap open android",
     "ios:open": "npx cap open ios",
     "android:apk": "bash scripts/build-android.sh apk",
+    "android:aab": "bash scripts/build-android.sh aab",
+    "android:all": "bash scripts/build-android.sh all",
     "android:debug": "bash scripts/build-android.sh debug",
     "ios:ipa": "bash scripts/build-ios.sh"
   },

@@ -39,8 +39,8 @@ export function MobileBottomNav({
                 onClick={() => onNavigate(tab.id)}
                 className={`relative min-h-[48px] rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                   active
-                    ? 'bg-zinc-200/75 text-zinc-950'
-                    : 'text-zinc-500 hover:text-zinc-900'
+                    ? 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)]'
+                    : 'text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)]'
                 }`}
               >
                 <div className="relative">
@@ -56,9 +56,15 @@ export function MobileBottomNav({
                   )}
                 </div>
                 <span
-                  className={`text-[10px] leading-none ${
-                    active ? 'font-extrabold text-zinc-950' : 'font-medium'
+                  className={`leading-none ${
+                    active ? 'font-extrabold text-[var(--qd-accent)]' : 'font-medium'
                   }`}
+                  style={{
+                    fontFamily: 'var(--font-body)',
+                    letterSpacing: 'var(--qd-letter-spacing)',
+                    fontSize:
+                      'clamp(9px, calc(var(--qd-nav-size, 14px) * 0.72 * var(--qd-font-scale, 1) * var(--qd-responsive-scale, 1)), 14px)',
+                  }}
                 >
                   {tab.label}
                 </span>

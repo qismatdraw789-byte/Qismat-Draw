@@ -182,3 +182,83 @@ export async function retryGharKaDastarkhwanWebhookEvent(paymentId: string): Pro
     record: data.record,
   };
 }
+
+export interface PaymentWebhookAuditEntry {
+  id: string;
+  direction: 'outbound_registration' | 'inbound_webhook' | 'api_verification';
+  gateway: 'cashmaal' | 'safepay' | 'volzix';
+  environment: 'sandbox' | 'production';
+  txRef: string;
+  tracker: string;
+  ticketId: string;
+  eventId: string;
+  eventType: string;
+  gatewayReference: string;
+  status: string;
+  verified: boolean;
+  verificationMethod: string;
+  ticketIssued: boolean;
+  amountPkr: number;
+  currency: string;
+  httpStatus: number;
+  attempts: number;
+  error: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentWebhookAuditSummary {
+  config: {
+    baseUrlConfigured: boolean;
+    baseUrlHost: string;
+    baseUrlError: string;
+    baseUrlIsPreviewProxy?: boolean;
+    gkdApiKeyConfigured: boolean;
+    gkdWebhookSecretConfigured: boolean;
+    qismatWebhookSecretConfigured: boolean;
+    qismatApiSecretConfigured: boolean;
+    registrationConfigured: boolean;
+    inboundConfigured: boolean;
+    sandboxCashmaalIpnUrl: string;
+  };
+  counts: {
+    total: number;
+    paid: number;
+    pending: number;
+    failed: number;
+    cancelled: number;
+    rejected: number;
+    duplicates: number;
+    ticketsIssued: number;
+    registrations: number;
+  };
+  logs: PaymentWebhookAuditEntry[];
+}
+
+export async function fetchPaymentWebhookLogs(): Promise<PaymentWebhookAuditSummary> {
+  const idToken = await getFirebaseAuthTokenSafe();
+  if (!idToken) {
+    throw new Error('Admin sign-in is required to view payment webhook logs.');
+  }
+  const resp = await fetch('/api/admin/integrations/payment-webhooks', {
+    method: 'GET',
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/json',
+      'X-Firebase-Auth': idToken,
+    },
+  });
+  const data = (await resp.json().catch(() => ({}))) as Partial<PaymentWebhookAuditSummary> & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok || !data.config || !data.counts) {
+    throw new Error(data.error || 'Unable to load payment webhook logs.');
+  }
+  return {
+    config: data.config,
+    counts: data.counts,
+    logs: Array.isArray(data.logs) ? data.logs : [],
+  };
+}
+

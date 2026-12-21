@@ -117,6 +117,12 @@ export function AboutAppModal({
   const [resultMode, setResultMode] = useState<SameWindowUpdateMode | null>(null);
   const [fallbackUrl, setFallbackUrl] = useState('');
   const [cookieBlocked, setCookieBlocked] = useState(false);
+  const [downloadFailed, setDownloadFailed] = useState(false);
+  const [lastInstallAction, setLastInstallAction] = useState<{
+    targetVersion: string;
+    overrideUrls?: string[];
+    saveToDownloadsOnly: boolean;
+  } | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
 
   const device = useMemo(() => detectDeviceInfo(), []);
@@ -389,9 +395,12 @@ export function AboutAppModal({
   const runSameWindowInstall = async (
     targetVersion: string,
     overrideUrls?: string[],
-    saveToDownloadsOnly = false
+    saveToDownloadsOnly = false,
+    isRetry = false
   ) => {
     setCookieBlocked(false);
+    setDownloadFailed(false);
+    setLastInstallAction({ targetVersion, overrideUrls, saveToDownloadsOnly });
     setResultMode(null);
     setStatusMessage('');
     setReadyDirectUrl('');
@@ -579,29 +588,51 @@ export function AboutAppModal({
       percent: 0,
     });
 
+    const expectedSha256 =
+      serverMobileConfig?.androidApkSha256 || liveVersionInfo?.androidApkSha256 || undefined;
+    const baseCandidates = overrideUrls?.filter((u) => Boolean(u && u !== '/'));
+    const effectiveOverrideUrls =
+      isRetry && baseCandidates && baseCandidates.length > 0
+        ? baseCandidates.map((u) => `${u}${u.includes('?') ? '&' : '?'}_r=${Date.now()}`)
+        : isRetry && updateInfo.directApkUrl && updateInfo.directApkUrl !== '/'
+          ? [
+              `${updateInfo.directApkUrl}${updateInfo.directApkUrl.includes('?') ? '&' : '?'}_r=${Date.now()}`,
+            ]
+          : baseCandidates;
+
     const res = await startSameWindowApkUpdate({
       updateInfo: {
         hasUpdate: updateInfo.hasUpdate,
         latestVersion: updateInfo.latestVersion,
         installedVersion: updateInfo.installedVersion,
         hostedApkVersion: updateInfo.hostedApkVersion,
-        updateUrl: updateInfo.updatePageUrl,
-        directApkUrl: updateInfo.directApkUrl,
+        updateUrl:
+          updateInfo.updatePageUrl && updateInfo.updatePageUrl !== '/'
+            ? updateInfo.updatePageUrl
+            : '/download?autodownload=1',
+        directApkUrl:
+          updateInfo.directApkUrl && updateInfo.directApkUrl !== '/'
+            ? updateInfo.directApkUrl
+            : '/downloads/qismatdraw.apk',
         hasCustomUpdateUrl: Boolean(
-          liveAppRelease?.androidApkUrl || paymentSettings.androidUpdateUrl
+          liveAppRelease?.androidApkUrl ||
+            (paymentSettings.androidUpdateUrl && paymentSettings.androidUpdateUrl !== '/')
         ),
         hasExternalUpdateUrl: Boolean(
-          updateInfo.directApkUrl && !updateInfo.directApkUrl.includes('/downloads/qismatdraw.apk')
+          updateInfo.directApkUrl &&
+            updateInfo.directApkUrl !== '/' &&
+            !updateInfo.directApkUrl.includes('/downloads/qismatdraw.apk')
         ),
         staleServerApkMismatch: updateInfo.staleServerApkMismatch,
         releaseNotes: updateInfo.releaseNotes,
         isForced: updateInfo.isMandatory,
       },
       isNative,
-      overrideUrls,
+      overrideUrls: effectiveOverrideUrls,
       targetVersionOverride: targetVersion,
       saveToDownloadsOnly,
       fallbackTotalBytes: serverApkSizeBytes || undefined,
+      expectedSha256,
       keepBlobUrl: true,
       onProgress: (progress) => setDownloadProgress(progress),
       onPhaseChange: (_phase, msg) => {
@@ -610,7 +641,9 @@ export function AboutAppModal({
     });
 
     setResultMode(res.mode);
-    setFallbackUrl(res.fallbackUrl);
+    setFallbackUrl(
+      res.fallbackUrl && res.fallbackUrl !== '/' ? res.fallbackUrl : buildCurrentOriginDownloadUrl(true)
+    );
     setReadyDirectUrl(res.directUrl || '');
 
     if (res.blobUrl) {
@@ -646,9 +679,11 @@ export function AboutAppModal({
           : `QismatDraw v${targetVersion} APK download started! Tap the file in Chrome Downloads or tap "Save ${res.filename} Now" below to install.`
       );
     } else {
-      setCookieBlocked(true);
+      setDownloadFailed(true);
+      setCookieBlocked(res.mode === 'cookie_blocked');
       setStatusMessage(
-        'Tap "Open Download Page in New Tab" below to download and save cleanly in Chrome.'
+        res.message ||
+          'Could not finish downloading the APK. Check your connection and tap Retry Download or open the direct link.'
       );
     }
   };
@@ -667,9 +702,13 @@ export function AboutAppModal({
     if (updating || downloadingCurrent) return;
     setDownloadingCurrent(true);
     try {
+      const actualApkVersion =
+        normalizeAppVersion(serverMobileConfig?.androidApkVersion) ||
+        normalizeAppVersion(serverApkVersion) ||
+        getInstalledMobileAppVersion();
       await runSameWindowInstall(
-        getInstalledMobileAppVersion(),
-        ['/downloads/qismatdraw.apk', serverApkUrl].filter(Boolean),
+        actualApkVersion,
+        ['/downloads/qismatdraw.apk', serverApkUrl].filter((u) => Boolean(u && u !== '/')),
         true
       );
     } finally {
@@ -1001,7 +1040,7 @@ export function AboutAppModal({
           {statusMessage && (
             <div
               className={`rounded-xl px-3.5 py-2.5 text-xs font-medium leading-relaxed space-y-2 border ${
-                checkFailed || cookieBlocked
+                checkFailed || cookieBlocked || downloadFailed
                   ? 'bg-amber-50 border-amber-200 text-amber-950'
                   : 'bg-[var(--qd-accent-soft)] border-[var(--qd-accent-border)] text-zinc-900'
               }`}
@@ -1051,17 +1090,38 @@ export function AboutAppModal({
                   Save {readyFilename} Now
                 </a>
               )}
-              {cookieBlocked && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void openExternalUrlInBrowser(fallbackUrl || buildCurrentOriginDownloadUrl(true))
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {t('about.openDownloadNewTab')}
-                </button>
+              {(cookieBlocked || downloadFailed) && (
+                <div className="flex flex-wrap gap-2">
+                  {lastInstallAction && !isIOSDevice && (
+                    <button
+                      type="button"
+                      disabled={isBusyDownloading}
+                      onClick={() => {
+                        setUpdating(true);
+                        void runSameWindowInstall(
+                          lastInstallAction.targetVersion,
+                          lastInstallAction.overrideUrls,
+                          lastInstallAction.saveToDownloadsOnly,
+                          true
+                        ).finally(() => setUpdating(false));
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-65 text-white text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isBusyDownloading ? 'animate-spin' : ''}`} />
+                      Retry Download
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openExternalUrlInBrowser(fallbackUrl || buildCurrentOriginDownloadUrl(true))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {t('about.openDownloadNewTab')}
+                  </button>
+                </div>
               )}
             </div>
           )}

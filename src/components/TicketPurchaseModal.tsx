@@ -29,7 +29,7 @@ import {
   autoReleaseGatewayPayment,
   issueVerifiedGatewayTicketsTransaction,
   purchaseCartBundleTransaction,
-  savePaymentSettings,
+  updatePaymentSettingFields,
   verifyPaymentAndConfirmTickets,
 } from '../lib/drawService';
 import { db } from '../lib/firebase';
@@ -70,6 +70,7 @@ import { getTicketPriceClassName, resolveAppearanceSettings } from '../lib/appea
 import type { CartItem } from './CartView';
 import { PrizePhotoFrame } from './PrizePhotoFrame';
 import { SafepayMobileWalletPanel } from './SafepayMobileWalletPanel';
+import { MobileWalletDirectPanel } from './MobileWalletDirectPanel';
 
 interface TicketPurchaseModalProps {
   prize: Prize | null;
@@ -452,13 +453,12 @@ export function TicketPurchaseModal({
     setTogglingOptionKey(key);
     setError('');
     try {
-      await savePaymentSettings(
-        {
-          ...paymentSettings,
-          [key]: nextEnabled,
-        },
+      await updatePaymentSettingFields(
+        { [key]: nextEnabled },
         user.uid,
-        user.email
+        user.email,
+        paymentSettings,
+        { verifyFromServer: true }
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update payment option.');
@@ -1703,7 +1703,14 @@ export function TicketPurchaseModal({
       return;
     }
 
-    const isExternalMultiGateway = activeMethod === 'cashmaal' || activeMethod === 'volzix';
+    const isCashmaalEasypaisaCheckout =
+      activeMethod === 'easypaisa' &&
+      paymentSettings.showSafepay === false &&
+      paymentSettings.showCashmaal === true &&
+      isMultiGatewayReady('cashmaal') &&
+      !manualFallback;
+    const isExternalMultiGateway =
+      activeMethod === 'cashmaal' || activeMethod === 'volzix' || isCashmaalEasypaisaCheckout;
 
     // Always attempt live Safepay session creation first when Safepay is enabled (even if the initial
     // background config probe timed out), so JazzCash/Easypaisa tests reach the Safepay server & history.
@@ -1730,17 +1737,24 @@ export function TicketPurchaseModal({
     setSubmitting(true);
     try {
       if (isExternalMultiGateway) {
-        const gatewayId = activeMethod as 'cashmaal' | 'volzix';
-        const gatewayLabel = gatewayId === 'cashmaal' ? 'CashMaal' : 'Volzix';
+        const gatewayId: 'cashmaal' | 'volzix' = isCashmaalEasypaisaCheckout
+          ? 'cashmaal'
+          : (activeMethod as 'cashmaal' | 'volzix');
+        const gatewayLabel = isCashmaalEasypaisaCheckout
+          ? 'Easypaisa (CashMaal)'
+          : gatewayId === 'cashmaal'
+            ? 'CashMaal'
+            : 'Volzix';
         const checkoutItemsSnapshot = activeItems.map((i) => ({
           prize: i.prize,
           quantity: i.quantity,
         }));
-        const idempotencyKey = `tkt_${user.uid.slice(0, 10)}_${gatewayId}_${checkoutItemsSnapshot.map((i) => `${i.prize.id}:${i.quantity}`).join('_')}_n${checkoutAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
+        const idempotencyKey = `tkt_${user.uid.slice(0, 10)}_${gatewayId}${isCashmaalEasypaisaCheckout ? '_epa' : ''}_${checkoutItemsSnapshot.map((i) => `${i.prize.id}:${i.quantity}`).join('_')}_n${checkoutAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
         const order = await createMultiGatewayCheckoutSession(gatewayId, {
           amountPkr: totalPkr,
           purpose: 'ticket',
           idempotencyKey,
+          ...(isCashmaalEasypaisaCheckout ? { payMethod: 'epa' as const } : {}),
           items: checkoutItemsSnapshot.map((i) => ({
             prizeId: i.prize.id,
             quantity: i.quantity,
@@ -2067,6 +2081,14 @@ export function TicketPurchaseModal({
     if (manualFallback) return false;
     if (targetMethod === 'cashmaal' || targetMethod === 'volzix') {
       return isMultiGatewayReady(targetMethod);
+    }
+    if (
+      targetMethod === 'easypaisa' &&
+      paymentSettings.showSafepay === false &&
+      paymentSettings.showCashmaal === true &&
+      isMultiGatewayReady('cashmaal')
+    ) {
+      return true;
     }
     const spId = mapToSafepayMethodId(targetMethod);
     if (!spId) return false;
@@ -2958,6 +2980,14 @@ export function TicketPurchaseModal({
                       })}
                     </div>
                   )}
+                  <MobileWalletDirectPanel
+                    amountPkr={totalPkr}
+                    defaultPhone={user?.phone || ''}
+                    isAuthenticated={Boolean(user)}
+                    isAdmin={isAdmin}
+                    purpose="ticket"
+                    onRequireAuth={onRequireAuth}
+                  />
                 </div>
                 )}
 
@@ -3145,10 +3175,18 @@ export function TicketPurchaseModal({
                     <div className="p-3.5 bg-white border border-zinc-200 rounded-xl text-[11px] text-zinc-700 space-y-1.5">
                       <div className="font-bold text-zinc-900">
                         {method === 'cashmaal' ? 'CashMaal' : 'Volzix'} Online PKR Gateway
+                        {method === 'cashmaal'
+                          ? ` (${publicGateways.find((g) => g.id === 'cashmaal')?.environment === 'production' ? 'Live' : 'Sandbox'})`
+                          : ''}
                       </div>
                       <div>
                         Complete your payment via {method === 'cashmaal' ? 'CashMaal' : 'Volzix'}. Tickets are verified and issued automatically after confirmation.
                       </div>
+                      {method === 'cashmaal' && (
+                        <div className="text-[10.5px] text-zinc-500">
+                          Official CashMaal checkout methods: Easypaisa (epa), JazzCash (jca), CashMaal Wallet (cm). Direct Visa/Mastercard card payments are not offered by CashMaal&apos;s Receive Money API.
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed space-y-1.5">
@@ -3186,6 +3224,11 @@ export function TicketPurchaseModal({
                         >
                           Switch back to Tap to Pay Auto Checkout
                         </button>
+                      </div>
+                    )}
+                    {paymentSettings.showSafepay === false && paymentSettings.showCashmaal === true && (
+                      <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 leading-snug">
+                        CashMaal&apos;s Receive Money API does not support direct Visa/Mastercard card checkout (it supports Easypaisa, JazzCash, and CashMaal Wallet). Use Easypaisa or CashMaal for automated gateway checkout, or enable SafePay for online card payments.
                       </div>
                     )}
                     <div className="flex items-center justify-between gap-2">

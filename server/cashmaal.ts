@@ -48,6 +48,38 @@ export interface CashmaalOrderRecordLike {
 
 export type CashmaalMappedIpnStatus = 'paid' | 'pending' | 'failed' | 'cancelled' | 'unknown';
 
+export type CashmaalPayMethodCode = '' | 'epa' | 'jca' | 'cm' | 'pm' | 'btc';
+
+const OFFICIAL_CASHMAAL_VERIFY_V2_URL = 'https://api.cmaal.com/verify_v2';
+
+/**
+ * Normalizes a CashMaal Receive Money API `pay_method` value strictly to
+ * official documented codes (`https://www.cashmaal.com/?i=api`):
+ * `epa` (Easypaisa), `jca` (JazzCash), `cm` (CashMaal balance),
+ * `pm` (Perfect Money), `btc` (Bitcoin), or blank `''` (user picks on CashMaal).
+ * Direct debit/credit card codes do not exist in CashMaal's Receive Money API.
+ */
+export function normalizeCashmaalPayMethod(raw: unknown): CashmaalPayMethodCode {
+  const norm = String(raw ?? '').trim().toLowerCase();
+  if (!norm) return '';
+  if (norm === 'epa' || norm === 'easypaisa') return 'epa';
+  if (norm === 'jca' || norm === 'jazzcash') return 'jca';
+  if (norm === 'cm' || norm === 'cashmaal' || norm === 'wallet') return 'cm';
+  if (norm === 'pm' || norm === 'perfectmoney' || norm === 'perfect_money') return 'pm';
+  if (norm === 'btc' || norm === 'bitcoin') return 'btc';
+  return '';
+}
+
+function resolveCashmaalVerifyV2Url(baseUrl: string, cmTid: string, webId: string): string {
+  const rawBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const isDefaultPayEndpoint =
+    !rawBase || /^https:\/\/(?:www\.)?(?:cashmaal|cmaal)\.com\/pay$/i.test(rawBase);
+  const endpoint = isDefaultPayEndpoint
+    ? OFFICIAL_CASHMAAL_VERIFY_V2_URL
+    : `${rawBase}/verify_v2.php`;
+  return `${endpoint}?CM_TID=${encodeURIComponent(cmTid)}&web_id=${encodeURIComponent(webId)}`;
+}
+
 export interface ProcessCashmaalIpnResult {
   httpStatus: number;
   body: string;
@@ -95,6 +127,56 @@ function parseBoolFlag(val: string | undefined): boolean | undefined {
   if (norm === 'true' || norm === '1' || norm === 'yes' || norm === 'on') return true;
   if (norm === 'false' || norm === '0' || norm === 'no' || norm === 'off') return false;
   return undefined;
+}
+
+export const SHARED_GKD_CASHMAAL_IPN_URL =
+  'https://ghar-ka-dastarkhwan.ai.studio/api/payments/cashmaal/ipn';
+
+function resolveCashmaalEnvMode(raw: string | undefined): 'production' | 'sandbox' {
+  const norm = String(raw || '').trim().toLowerCase();
+  if (norm === 'production' || norm === 'live') return 'production';
+  return 'sandbox';
+}
+
+function isValidHttpsOrLocalHttpUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    if (parsed.protocol === 'https:' || (isLocal && parsed.protocol === 'http:')) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the shared Ghar Ka Dastarkhwan CashMaal IPN endpoint.
+ * Never falls back to Qismat Draw's own /api/payments/cashmaal/ipn URL.
+ */
+export function resolveSharedCashmaalIpnUrl(
+  env: Record<string, string | undefined> = process.env
+): string {
+  const explicit = isRealConfiguredEnvValue(env.CASHMAAL_IPN_URL)
+    ? env.CASHMAAL_IPN_URL.trim()
+    : '';
+  if (explicit) {
+    const parsed = isValidHttpsOrLocalHttpUrl(explicit);
+    if (parsed) return parsed.toString();
+  }
+  const gkdBase = isRealConfiguredEnvValue(env.GHAR_KA_DASTARKHWAN_BASE_URL)
+    ? env.GHAR_KA_DASTARKHWAN_BASE_URL.trim()
+    : '';
+  if (gkdBase) {
+    const parsedBase = isValidHttpsOrLocalHttpUrl(gkdBase);
+    if (parsedBase) {
+      return `${parsedBase.origin}${parsedBase.pathname}`.replace(/\/+$/, '') + '/api/payments/cashmaal/ipn';
+    }
+  }
+  return SHARED_GKD_CASHMAAL_IPN_URL;
 }
 
 export function timingSafeEqualStr(a: string, b: string): boolean {
@@ -146,7 +228,7 @@ export function resolveCashmaalConfig(
     merchantId,
     baseUrl,
     enabledFlag,
-    envMode: 'production',
+    envMode: resolveCashmaalEnvMode(env.CASHMAAL_ENV),
     webIdConfigured,
     ipnKeyConfigured,
     secretKeyConfigured,
@@ -192,19 +274,21 @@ export function buildCashmaalCheckoutFields(params: {
   successUrl: string;
   cancelUrl: string;
   ipnUrl: string;
+  payMethod?: string;
 }): Record<string, string> {
   const cleanAmount = Number.isInteger(params.amountPkr)
     ? String(params.amountPkr)
     : params.amountPkr.toFixed(2);
+  const payMethod = normalizeCashmaalPayMethod(params.payMethod);
   return {
     cmd: '_xclick',
-    pay_method: '',
+    pay_method: payMethod,
     web_id: params.webId,
     amount: cleanAmount,
     currency: 'PKR',
     order_id: params.orderId.slice(0, 80),
     client_email: String(params.clientEmail || '').trim().slice(0, 160),
-    addi_info: String(params.description || 'QismatDraw Order').trim().slice(0, 80),
+    addi_info: String(params.tracker || params.description || 'QismatDraw Order').trim().slice(0, 80),
     succes_url: params.successUrl,
     cancel_url: params.cancelUrl,
     ipn_url: params.ipnUrl,
@@ -982,14 +1066,7 @@ export async function verifyCashmaalByCmTid(params: {
   }
 
   try {
-    const verifyBase = (
-      config.baseUrl && /^https?:\/\//i.test(config.baseUrl)
-        ? config.baseUrl.replace(/\/+$/, '')
-        : 'https://www.cashmaal.com/Pay'
-    );
-    const url = `${verifyBase}/verify_v2.php?CM_TID=${encodeURIComponent(
-      cmTid
-    )}&web_id=${encodeURIComponent(config.webId)}`;
+    const url = resolveCashmaalVerifyV2Url(config.baseUrl, cmTid, config.webId);
 
     const resp = await fetch(url, {
       method: 'GET',
@@ -1009,6 +1086,13 @@ export async function verifyCashmaalByCmTid(params: {
     }
     if (!parsed || typeof parsed !== 'object') {
       return { checked: true, changed: false };
+    }
+
+    // CashMaal verify_v2 returns {"status":"0","error":"Error! ..."} on invalid web_id or lookup errors.
+    // Never treat an API error response as a customer-cancelled payment.
+    const respError = String(parsed.error ?? '').trim();
+    if (respError) {
+      return { checked: true, changed: false, error: respError.slice(0, 220) };
     }
 
     const respOrderId = String(parsed.order_id ?? '').trim();

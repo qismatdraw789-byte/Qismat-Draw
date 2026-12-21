@@ -20,11 +20,42 @@
     --qd-brand-deep-end: #0B227A;
     --qd-status-bar: #0B227A;
     --qd-surface-bg: #FAFAF9;
+    --qd-text-color: #18181B;
+    --qd-text-muted: #52525B;
+    --qd-text-subtle: #71717A;
     --qd-price-color: #FF4D4D;
     --qd-price-on-light: #FF4D4D;
     --qd-price-font: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --qd-price-weight: 900;
     --qd-price-style: normal;
+    --qd-font-scale: 1;
+    --qd-mobile-scale: 1;
+    --qd-tablet-scale: 1;
+    --qd-responsive-scale: 1;
+    --qd-body-weight: 400;
+    --qd-ui-weight: 600;
+    --qd-heading-weight: 800;
+    --qd-heading-size: 24px;
+    --qd-subtitle-size: 16px;
+    --qd-paragraph-size: 14px;
+    --qd-button-size: 14px;
+    --qd-price-size: 15px;
+    --qd-label-size: 12px;
+    --qd-nav-size: 14px;
+    --qd-line-height: 1.5;
+    --qd-letter-spacing: 0em;
+  }
+
+  @media (max-width: 1023px) {
+    :root {
+      --qd-responsive-scale: var(--qd-tablet-scale, 1);
+    }
+  }
+
+  @media (max-width: 639px) {
+    :root {
+      --qd-responsive-scale: var(--qd-mobile-scale, 1);
+    }
   }
 
   html[data-app-font="outfit"] {
@@ -42,6 +73,42 @@
   html[data-app-font="condensed"] {
     --font-display: 'Oswald', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
+  }
+
+  html[data-app-font="inter"] {
+    --font-display: 'Inter', system-ui, -apple-system, sans-serif;
+    --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
+  }
+
+  html[data-app-font="poppins"] {
+    --font-display: 'Poppins', system-ui, -apple-system, sans-serif;
+    --font-body: 'Poppins', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
+  }
+
+  html[data-app-font="roboto"] {
+    --font-display: 'Roboto', system-ui, -apple-system, sans-serif;
+    --font-body: 'Roboto', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
+  }
+
+  html[data-app-font="montserrat"] {
+    --font-display: 'Montserrat', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
+  }
+
+  html[data-app-font="lato"] {
+    --font-display: 'Lato', system-ui, -apple-system, sans-serif;
+    --font-body: 'Lato', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
+  }
+
+  html[data-app-font="merriweather"] {
+    --font-display: 'Merriweather', Georgia, serif;
+    --font-body: 'Inter', system-ui, -apple-system, sans-serif;
     --font-sans: var(--font-body);
   }
 
@@ -69,6 +136,17 @@
     --font-sans: var(--font-body);
   }
 
+  html[lang="ur"][data-app-font="inter"],
+  html[lang="ur"][data-app-font="poppins"],
+  html[lang="ur"][data-app-font="roboto"],
+  html[lang="ur"][data-app-font="montserrat"],
+  html[lang="ur"][data-app-font="lato"],
+  html[lang="ur"][data-app-font="merriweather"] {
+    --font-display: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'Noto Sans Arabic', 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-body);
+  }
+
   html, body {
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
@@ -76,8 +154,11 @@
 
   body {
     font-family: var(--font-body);
-    background-color: #FAFAF9;
-    color: #18181B;
+    background-color: var(--qd-surface-bg);
+    color: var(--qd-text-color);
+    font-weight: var(--qd-body-weight);
+    line-height: var(--qd-line-height);
+    letter-spacing: var(--qd-letter-spacing);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
@@ -89,6 +170,169 @@
   .font-mono, .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Global Dynamic Theme & Typography Classes */
+.qd-themed-app {
+  color: var(--qd-text-color);
+  font-family: var(--font-body);
+  font-weight: var(--qd-body-weight);
+  line-height: var(--qd-line-height);
+  letter-spacing: var(--qd-letter-spacing);
+  --qd-eff-heading-size: calc(var(--qd-heading-size) * var(--qd-font-scale) * var(--qd-responsive-scale));
+  --qd-eff-subtitle-size: calc(var(--qd-subtitle-size) * var(--qd-font-scale) * var(--qd-responsive-scale));
+  --qd-eff-paragraph-size: calc(var(--qd-paragraph-size) * var(--qd-font-scale) * var(--qd-responsive-scale));
+  --qd-eff-button-size: calc(var(--qd-button-size) * var(--qd-font-scale) * var(--qd-responsive-scale));
+  --qd-eff-price-size: calc(var(--qd-price-size) * var(--qd-font-scale) * var(--qd-responsive-scale));
+  --qd-eff-label-size: calc(var(--qd-label-size) * var(--qd-font-scale) * var(--qd-responsive-scale));
+  --qd-eff-nav-size: calc(var(--qd-nav-size) * var(--qd-font-scale) * var(--qd-responsive-scale));
+}
+
+.qd-heading {
+  font-family: var(--font-display);
+  font-size: var(--qd-eff-heading-size, calc(var(--qd-heading-size) * var(--qd-font-scale) * var(--qd-responsive-scale)));
+  font-weight: var(--qd-heading-weight);
+  line-height: clamp(1.1, calc(var(--qd-line-height) * 0.85), 1.8);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-color);
+}
+
+.qd-heading-sm {
+  font-family: var(--font-display);
+  font-size: clamp(14px, calc(var(--qd-eff-heading-size, var(--qd-heading-size)) * 0.82), 36px);
+  font-weight: var(--qd-heading-weight);
+  line-height: clamp(1.12, calc(var(--qd-line-height) * 0.88), 1.8);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-color);
+}
+
+.qd-subtitle {
+  font-family: var(--font-display);
+  font-size: var(--qd-eff-subtitle-size, calc(var(--qd-subtitle-size) * var(--qd-font-scale) * var(--qd-responsive-scale)));
+  font-weight: var(--qd-ui-weight);
+  line-height: clamp(1.15, calc(var(--qd-line-height) * 0.92), 1.9);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-color);
+}
+
+.qd-paragraph {
+  font-family: var(--font-body);
+  font-size: var(--qd-eff-paragraph-size, calc(var(--qd-paragraph-size) * var(--qd-font-scale) * var(--qd-responsive-scale)));
+  font-weight: var(--qd-body-weight);
+  line-height: var(--qd-line-height);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-muted);
+}
+
+.qd-btn-text {
+  font-family: var(--font-body);
+  font-size: var(--qd-eff-button-size, calc(var(--qd-button-size) * var(--qd-font-scale) * var(--qd-responsive-scale)));
+  font-weight: var(--qd-ui-weight);
+  line-height: 1.25;
+  letter-spacing: var(--qd-letter-spacing);
+}
+
+.qd-btn-compact {
+  font-family: var(--font-body);
+  font-size: clamp(10px, calc(var(--qd-eff-button-size, var(--qd-button-size)) * 0.86), 20px);
+  font-weight: var(--qd-ui-weight);
+  line-height: 1.2;
+  letter-spacing: var(--qd-letter-spacing);
+}
+
+.qd-price-text {
+  font-size: var(--qd-eff-price-size, calc(var(--qd-price-size) * var(--qd-font-scale) * var(--qd-responsive-scale)));
+  font-family: var(--qd-price-font);
+  font-weight: var(--qd-price-weight);
+  font-style: var(--qd-price-style);
+  line-height: 1.1;
+}
+
+.qd-label {
+  font-family: var(--font-body);
+  font-size: var(--qd-eff-label-size, calc(var(--qd-label-size) * var(--qd-font-scale) * var(--qd-responsive-scale)));
+  font-weight: var(--qd-ui-weight);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-muted);
+}
+
+.qd-stat-num {
+  font-size: clamp(11px, calc(var(--qd-eff-label-size, var(--qd-label-size)) * 1.15), 22px);
+  font-weight: var(--qd-heading-weight);
+  line-height: 1.1;
+}
+
+.qd-nav-link {
+  font-family: var(--font-body);
+  font-size: var(--qd-eff-nav-size, calc(var(--qd-nav-size) * var(--qd-font-scale) * var(--qd-responsive-scale)));
+  font-weight: var(--qd-ui-weight);
+  letter-spacing: var(--qd-letter-spacing);
+}
+
+.qd-text-primary {
+  color: var(--qd-text-color);
+}
+
+.qd-text-muted {
+  color: var(--qd-text-muted);
+}
+
+.qd-text-subtle {
+  color: var(--qd-text-subtle);
+}
+
+.qd-accent {
+  color: var(--qd-accent);
+}
+
+/* Automatic cascade for general public content outside the Admin management controls */
+.qd-themed-app :is(h1, h2):not(.qd-admin-shell *):not(.qd-exempt-type) {
+  font-family: var(--font-display);
+  font-weight: var(--qd-heading-weight);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-color);
+}
+
+.qd-themed-app :where(h1, h2):not(.qd-admin-shell *):not(.qd-exempt-type) {
+  font-size: var(--qd-eff-heading-size);
+}
+
+.qd-themed-app :where(h3):not(.qd-admin-shell *):not(.qd-exempt-type) {
+  font-family: var(--font-display);
+  font-size: var(--qd-eff-subtitle-size);
+  font-weight: var(--qd-ui-weight);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-color);
+}
+
+.qd-themed-app :where(p):not(.qd-admin-shell *):not(.qd-exempt-type) {
+  font-family: var(--font-body);
+  font-size: var(--qd-eff-paragraph-size);
+  font-weight: var(--qd-body-weight);
+  line-height: var(--qd-line-height);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-muted);
+}
+
+.qd-themed-app :where(label):not(.qd-admin-shell *):not(.qd-exempt-type) {
+  font-family: var(--font-body);
+  font-size: var(--qd-eff-label-size);
+  font-weight: var(--qd-ui-weight);
+  letter-spacing: var(--qd-letter-spacing);
+  color: var(--qd-text-color);
+}
+
+/* Keep Admin Dashboard controls crisp & readable even when testing bold theme presets */
+.qd-admin-shell {
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  color: #18181B;
+  line-height: 1.5;
+  letter-spacing: 0em;
+  --qd-text-color: #18181B;
+  --qd-text-muted: #52525B;
+  --qd-text-subtle: #71717A;
+  --qd-line-height: 1.5;
+  --qd-letter-spacing: 0em;
 }
 
 .font-display {

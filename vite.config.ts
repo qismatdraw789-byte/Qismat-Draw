@@ -9,9 +9,9 @@ const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(async ({ command }) => {
   const mobileAppVersion =
-    (process.env.VITE_MOBILE_APP_VERSION || process.env.ANDROID_VERSION_NAME || '1.0.8')
+    (process.env.VITE_MOBILE_APP_VERSION || process.env.ANDROID_VERSION_NAME || '1.0.9')
       .trim()
-      .replace(/^v/i, '') || '1.0.8';
+      .replace(/^v/i, '') || '1.0.9';
   const appBuildId =
     (process.env.VITE_APP_BUILD_ID || '').trim() ||
     `${process.env.npm_package_version || mobileAppVersion}-${Date.now()}`;

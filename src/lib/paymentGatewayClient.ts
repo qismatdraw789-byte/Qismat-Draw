@@ -112,6 +112,7 @@ export interface CreateMultiGatewaySessionInput {
   prizeId?: string;
   prizeTitle?: string;
   ticketCount?: number;
+  payMethod?: 'epa' | 'jca' | 'cm' | 'pm' | 'btc' | '';
   returnOrigin?: string;
 }
 

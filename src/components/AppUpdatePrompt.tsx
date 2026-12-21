@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownToLine,
-  Bell,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -14,15 +13,15 @@ import {
 import type { AppReleaseSettings, PaymentSettings } from '../types/draw';
 import {
   APP_BUILD_ID,
-  applyWebAppUpdateSafely,
+  appendRequestedFilename,
+  compareSemver,
   computeUniversalUpdateState,
   fetchAppVersionInfo,
   fetchIosStoreLookup,
   fetchMobileAppConfig,
   getNativeCapacitorAppVersionAsync,
   markPendingUpdateVerification,
-  openAndroidPlayStorePage,
-  startGooglePlayInAppUpdateFlow,
+  resolveSafeUpdateUrl,
   startSameWindowApkUpdate,
   triggerPendingNativeApkInstall,
   type ApkDownloadProgress,
@@ -36,10 +35,6 @@ import {
 import {
   dispatchLocalAppNotification,
   getPushPermissionState,
-  openNativeAppNotificationSettings,
-  requestAppPushPermission,
-  subscribePushStateChanges,
-  type PushPermissionState,
 } from '../lib/pushNotificationService';
 import { upsertUserAppUpdateStatus } from '../lib/drawService';
 import {
@@ -105,13 +100,6 @@ export function AppUpdatePrompt({
   const [readyDirectUrl, setReadyDirectUrl] = useState('');
   const [readyFilename, setReadyFilename] = useState('');
   const [fallbackUrl, setFallbackUrl] = useState('');
-  const [pushState, setPushState] = useState<PushPermissionState>(() => getPushPermissionState());
-  const [enablingPush, setEnablingPush] = useState(false);
-  const [pushFeedback, setPushFeedback] = useState('');
-  const [pushActionHint, setPushActionHint] = useState<{
-    needsNewTab?: boolean;
-    needsAppSettings?: boolean;
-  }>({});
 
   const isNative = isRunningInsideNativeWrapper();
 
@@ -134,13 +122,9 @@ export function AppUpdatePrompt({
     });
     const onSwReady = () => setLocalSwReady(true);
     window.addEventListener('qismat:sw-update-available', onSwReady);
-    const unsubPush = subscribePushStateChanges((nextState) => {
-      setPushState(nextState);
-    });
     return () => {
       active = false;
       window.removeEventListener('qismat:sw-update-available', onSwReady);
-      unsubPush();
     };
   }, []);
 
@@ -220,22 +204,30 @@ export function AppUpdatePrompt({
     updateInfo.publishedReleaseId ||
     `${updateInfo.platform}:${updateInfo.latestVersion}:${updateInfo.webBuildChanged ? 'build' : 'ver'}`;
 
-  // Dispatch one device notification per newly published release when permission is granted
+  const isVerifiedApkUpgradeAvailable =
+    updateInfo.platform === 'android' &&
+    updateInfo.destination === 'verified_apk' &&
+    updateInfo.hasUpdate &&
+    (!updateInfo.hostedApkVersion ||
+      compareSemver(updateInfo.hostedApkVersion, updateInfo.installedVersion) > 0);
+
+  // Android APK updates only: dispatch at most one native Android notification per release.
+  // Never emit Website, iOS, or Google Play update notifications.
   useEffect(() => {
-    if (!updateInfo.hasUpdate || !releasePromptKey) return;
+    if (!isVerifiedApkUpgradeAvailable || !releasePromptKey) return;
     try {
       const lastNotified = window.localStorage.getItem(NOTIFIED_VERSION_STORAGE_KEY) || '';
       if (lastNotified === releasePromptKey) return;
       if (getPushPermissionState() === 'granted') {
         window.localStorage.setItem(NOTIFIED_VERSION_STORAGE_KEY, releasePromptKey);
-        const safeNotifUrl = updateInfo.isIosDevice
-          ? updateInfo.iosAppStoreUrl || '/'
-          : updateInfo.updatePageUrl || '/';
+        const safeNotifUrl =
+          updateInfo.directApkUrl ||
+          resolveSafeUpdateUrl('/downloads/qismatdraw.apk', paymentSettings.publicShareOrigin || publicShareOrigin, '/downloads/qismatdraw.apk');
         void dispatchLocalAppNotification({
           title: updateInfo.isMandatory
-            ? `Important Qismat Draw Update (v${updateInfo.latestVersion})`
-            : `A New Version of Qismat Draw Is Available! (v${updateInfo.latestVersion})`,
-          body: `${updateInfo.releaseNotes} Open the app to update safely.`,
+            ? `Important Android Update (v${updateInfo.latestVersion})`
+            : `Qismat Draw Android Update Available (v${updateInfo.latestVersion})`,
+          body: `${updateInfo.releaseNotes} Tap Update Now to install the verified APK.`,
           tag: `qismatdraw-app-update-${releasePromptKey}`,
           url: safeNotifUrl,
         });
@@ -244,17 +236,18 @@ export function AppUpdatePrompt({
       // Ignore storage/notification permission errors
     }
   }, [
-    updateInfo.hasUpdate,
+    isVerifiedApkUpgradeAvailable,
     updateInfo.latestVersion,
     updateInfo.isMandatory,
     updateInfo.releaseNotes,
-    updateInfo.isIosDevice,
-    updateInfo.iosAppStoreUrl,
-    updateInfo.updatePageUrl,
+    updateInfo.directApkUrl,
+    paymentSettings.publicShareOrigin,
+    publicShareOrigin,
     releasePromptKey,
   ]);
 
-  if (!updateInfo.hasUpdate) {
+  // Strictly verified Android APK updates ONLY — no Website, iOS, or Play Store popups.
+  if (!isVerifiedApkUpgradeAvailable) {
     return null;
   }
 
@@ -280,7 +273,7 @@ export function AppUpdatePrompt({
     });
   };
 
-  const handleTriggerUpdate = async () => {
+  const handleTriggerUpdate = async (isRetry = false) => {
     if (updating) return;
     if (isModalDismissed) {
       setDismissedTag('');
@@ -292,100 +285,7 @@ export function AppUpdatePrompt({
     setDownloadProgress(null);
 
     try {
-      // 1. Web / PWA safe update (Service Worker + CacheStorage purge + reload)
-      if (updateInfo.destination === 'web_sw_refresh') {
-        setResultMode('web_refreshing');
-        setStatusMessage('Updating application cache and loading the newest version...');
-        reportStatus('updating');
-        await applyWebAppUpdateSafely({
-          targetVersion: updateInfo.latestVersion,
-          targetBuildId: effectiveVersionInfo?.webBuildId,
-          publishedReleaseId: updateInfo.publishedReleaseId,
-        });
-        return;
-      }
-
-      // 2. iOS official App Store update (never Android APK)
-      if (updateInfo.destination === 'app_store') {
-        markPendingUpdateVerification({
-          targetVersion: updateInfo.latestVersion,
-          previousVersion: updateInfo.installedVersion,
-          platform: 'ios',
-          publishedReleaseId: updateInfo.publishedReleaseId,
-        });
-        reportStatus('updating');
-
-        const storeTarget = updateInfo.iosAppStoreUrl || updateInfo.updatePageUrl;
-        if (storeTarget) {
-          const opened = await openExternalUrlInBrowser(storeTarget);
-          if (opened) {
-            setResultMode('app_store_opened');
-            setFallbackUrl(storeTarget);
-            setStatusMessage(
-              updateInfo.iosAppStoreUrl
-                ? 'Opened Qismat Draw in the Apple App Store. Tap Update to install the latest iOS version.'
-                : 'Opened the iOS update instructions page in Safari.'
-            );
-          } else {
-            reportStatus('failed', 'Unable to open the Apple App Store automatically.');
-            setResultMode('error');
-            setFallbackUrl(storeTarget);
-            setStatusMessage(
-              'Tap the App Store button below to open the Qismat Draw update page on your iPhone.'
-            );
-          }
-        } else {
-          reportStatus('failed', 'App Store update URL is not configured.');
-          setResultMode('error');
-          setStatusMessage(
-            'The Apple App Store URL is not configured yet. Please check back shortly or contact support.'
-          );
-        }
-        return;
-      }
-
-      // 3. Android: Google Play In-App Updates where supported + official Play Store fallback
-      if (updateInfo.destination === 'play_in_app_or_store') {
-        markPendingUpdateVerification({
-          targetVersion: updateInfo.latestVersion,
-          previousVersion: updateInfo.installedVersion,
-          platform: 'android',
-          publishedReleaseId: updateInfo.publishedReleaseId,
-        });
-        reportStatus('updating');
-
-        const playInAppResult = await startGooglePlayInAppUpdateFlow(updateInfo.isMandatory);
-        if (playInAppResult === 'started') {
-          setResultMode('play_store_opened');
-          setStatusMessage(
-            `Google Play In-App Update started for v${updateInfo.latestVersion}. Follow the prompt on screen to complete the update.`
-          );
-          return;
-        }
-
-        const openedPlay = openAndroidPlayStorePage(updateInfo.playStoreUrl);
-        if (openedPlay) {
-          setResultMode('play_store_opened');
-          setFallbackUrl(updateInfo.playStoreUrl);
-          setStatusMessage(
-            `Opened Qismat Draw v${updateInfo.latestVersion} on Google Play Store. Tap Update to install the official verified release.`
-          );
-          return;
-        }
-
-        // If channel only permits Play Store, report error instead of falling back to APK
-        if (updateInfo.androidChannel === 'play_store') {
-          reportStatus('failed', 'Unable to open Google Play Store.');
-          setResultMode('error');
-          setFallbackUrl(updateInfo.playStoreUrl);
-          setStatusMessage(
-            'Could not open Google Play Store automatically. Tap Open Google Play Store below.'
-          );
-          return;
-        }
-      }
-
-      // 4. Android verified signed APK update (signature & package verified in MainActivity.java)
+      // Android verified signed APK update ONLY (no Google Play redirect, no Web popup)
       markPendingUpdateVerification({
         targetVersion: updateInfo.latestVersion,
         previousVersion: updateInfo.installedVersion,
@@ -394,7 +294,30 @@ export function AppUpdatePrompt({
       });
       reportStatus('updating');
 
-      const apkSize = mobileConfig?.androidApkSizeBytes || 0;
+      const apkSize = mobileConfig?.androidApkSizeBytes || effectiveVersionInfo?.androidApkSizeBytes || 0;
+      const expectedSha256 =
+        mobileConfig?.androidApkSha256 || effectiveVersionInfo?.androidApkSha256 || '';
+      const rawDirectApkUrl =
+        updateInfo.directApkUrl && !updateInfo.directApkUrl.endsWith('/')
+          ? updateInfo.directApkUrl
+          : resolveSafeUpdateUrl(
+              '/downloads/qismatdraw.apk',
+              paymentSettings.publicShareOrigin || publicShareOrigin,
+              '/downloads/qismatdraw.apk'
+            );
+      const effectiveApkUrl = isRetry
+        ? (() => {
+            try {
+              const u = new URL(rawDirectApkUrl);
+              u.searchParams.set('_r', String(Date.now()));
+              return u.toString();
+            } catch {
+              return `${rawDirectApkUrl}${rawDirectApkUrl.includes('?') ? '&' : '?'}_r=${Date.now()}`;
+            }
+          })()
+        : rawDirectApkUrl;
+      const targetFilename = `QismatDraw-v${updateInfo.latestVersion}.apk`;
+
       setDownloadProgress({
         receivedBytes: 0,
         totalBytes: apkSize,
@@ -407,11 +330,15 @@ export function AppUpdatePrompt({
           latestVersion: updateInfo.latestVersion,
           installedVersion: updateInfo.installedVersion,
           hostedApkVersion: updateInfo.hostedApkVersion,
-          updateUrl: updateInfo.updatePageUrl,
-          directApkUrl: updateInfo.directApkUrl,
-          hasCustomUpdateUrl: Boolean(appRelease?.androidApkUrl || paymentSettings.androidUpdateUrl),
+          updateUrl: rawDirectApkUrl,
+          directApkUrl: effectiveApkUrl,
+          hasCustomUpdateUrl: Boolean(
+            appRelease?.androidApkUrl ||
+              (paymentSettings.androidUpdateUrl &&
+                paymentSettings.androidUpdateUrl.trim() !== '/')
+          ),
           hasExternalUpdateUrl: Boolean(
-            updateInfo.directApkUrl && !updateInfo.directApkUrl.includes('/downloads/qismatdraw.apk')
+            rawDirectApkUrl && !rawDirectApkUrl.includes('/downloads/qismatdraw.apk')
           ),
           staleServerApkMismatch: updateInfo.staleServerApkMismatch,
           releaseNotes: updateInfo.releaseNotes,
@@ -419,6 +346,7 @@ export function AppUpdatePrompt({
         },
         isNative,
         fallbackTotalBytes: apkSize || undefined,
+        expectedSha256: expectedSha256 || undefined,
         keepBlobUrl: true,
         onProgress: (progress) => setDownloadProgress(progress),
         onPhaseChange: (phase, msg) => {
@@ -428,8 +356,13 @@ export function AppUpdatePrompt({
       });
 
       setResultMode(res.mode);
-      setFallbackUrl(res.fallbackUrl);
-      setReadyDirectUrl(res.directUrl || '');
+      const safeDirectApk = appendRequestedFilename(
+        res.directUrl || rawDirectApkUrl,
+        res.filename || targetFilename
+      );
+      setFallbackUrl(safeDirectApk);
+      setReadyDirectUrl(safeDirectApk);
+      setReadyFilename(res.filename || targetFilename);
 
       if (res.blobUrl) {
         if (readyBlobUrl && readyBlobUrl !== res.blobUrl) {
@@ -440,9 +373,6 @@ export function AppUpdatePrompt({
           }
         }
         setReadyBlobUrl(res.blobUrl);
-        setReadyFilename(res.filename);
-      } else if (res.directUrl) {
-        setReadyFilename(res.filename);
       }
 
       if (res.mode === 'native_installer_launched') {
@@ -458,14 +388,15 @@ export function AppUpdatePrompt({
           `Qismat Draw v${updateInfo.latestVersion} download started! Open the downloaded APK or tap Install below.`
         );
       } else if (res.mode === 'cookie_blocked') {
-        reportStatus('failed', 'Download requires opening directly in Chrome.');
-        setStatusMessage(
-          'Tap "Open Direct Download & Install" below to download and install the verified package in Chrome.'
-        );
+        const errMsg =
+          res.message ||
+          `Server did not return a valid APK binary from ${rawDirectApkUrl}. Tap "Open Direct Download & Install" below to download directly in Chrome.`;
+        reportStatus('failed', errMsg);
+        setStatusMessage(errMsg);
       } else {
         const errMsg =
           res.message ||
-          'Download or signature verification failed. Please retry or open Google Play / direct download.';
+          `APK download failed from ${rawDirectApkUrl}. Please check your connection and tap Retry Update Now or Open Direct Download & Install.`;
         reportStatus('failed', errMsg);
         setStatusMessage(errMsg);
       }
@@ -481,30 +412,6 @@ export function AppUpdatePrompt({
       window.sessionStorage.setItem(DISMISS_STORAGE_KEY, releasePromptKey);
     } catch {
       // Ignore storage errors
-    }
-  };
-
-  const handleEnableUpdateNotifications = async () => {
-    setEnablingPush(true);
-    setPushFeedback('');
-    setPushActionHint({});
-    try {
-      const res = await requestAppPushPermission();
-      setPushState(res.state);
-      setPushFeedback(res.message);
-      setPushActionHint({
-        needsNewTab: res.needsNewTab,
-        needsAppSettings: res.needsAppSettings,
-      });
-      if (res.ok) {
-        try {
-          window.localStorage.setItem(NOTIFIED_VERSION_STORAGE_KEY, releasePromptKey);
-        } catch {
-          // Ignore storage error
-        }
-      }
-    } finally {
-      setEnablingPush(false);
     }
   };
 
@@ -613,9 +520,11 @@ export function AppUpdatePrompt({
               <div className="flex items-center justify-between text-xs font-bold text-[var(--qd-accent)]">
                 <span className="inline-flex items-center gap-1.5">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--qd-accent)]" />
-                  {updatePhase === 'installing'
-                    ? 'Verifying signature & opening installer...'
-                    : `Downloading v${updateInfo.latestVersion}...`}
+                  {isWeb
+                    ? statusMessage || `Updating to v${updateInfo.latestVersion}...`
+                    : updatePhase === 'installing'
+                      ? 'Verifying signature & opening installer...'
+                      : `Downloading v${updateInfo.latestVersion}...`}
                 </span>
                 <span className="font-mono-tabular">
                   {percentValue !== null ? `${percentValue}%` : 'Working...'}
@@ -692,26 +601,27 @@ export function AppUpdatePrompt({
                   </a>
                 )}
 
-              {(resultMode === 'play_store_opened' ||
-                resultMode === 'app_store_opened' ||
-                resultMode === 'cookie_blocked' ||
-                resultMode === 'error') &&
-                fallbackUrl && (
-                  <button
-                    type="button"
-                    onClick={() => void openExternalUrlInBrowser(fallbackUrl)}
-                    className="w-full py-2 px-3 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>
-                      {isIosStore
-                        ? 'Open App Store Page'
-                        : isPlayStore
-                          ? 'Open Google Play Store'
-                          : 'Open Direct Download & Install'}
-                    </span>
-                  </button>
-                )}
+              {(resultMode === 'cookie_blocked' || resultMode === 'error') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const directTarget =
+                      readyDirectUrl ||
+                      fallbackUrl ||
+                      updateInfo.directApkUrl ||
+                      resolveSafeUpdateUrl(
+                        '/downloads/qismatdraw.apk',
+                        paymentSettings.publicShareOrigin || publicShareOrigin,
+                        '/downloads/qismatdraw.apk'
+                      );
+                    void openExternalUrlInBrowser(directTarget);
+                  }}
+                  className="w-full py-2 px-3 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open Direct Download &amp; Install</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -719,18 +629,18 @@ export function AppUpdatePrompt({
             <button
               type="button"
               disabled={updating}
-              onClick={() => void handleTriggerUpdate()}
+              onClick={() =>
+                void handleTriggerUpdate(resultMode === 'error' || resultMode === 'cookie_blocked')
+              }
               className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 shadow-md"
             >
               {updating ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
                   <span>
-                    {isWeb
-                      ? 'Updating & Refreshing...'
-                      : percentValue !== null
-                        ? `Downloading Update (${percentValue}%)...`
-                        : 'Preparing Update...'}
+                    {percentValue !== null
+                      ? `Downloading Update (${percentValue}%)...`
+                      : 'Preparing Update...'}
                   </span>
                 </>
               ) : (
@@ -759,47 +669,6 @@ export function AppUpdatePrompt({
               >
                 Later
               </button>
-            )}
-
-            {(pushState !== 'granted' || pushFeedback) && (
-              <div className="space-y-1.5">
-                {pushState !== 'granted' && (
-                  <button
-                    type="button"
-                    disabled={enablingPush}
-                    onClick={() => void handleEnableUpdateNotifications()}
-                    className="w-full py-2 px-3 rounded-xl text-[11px] font-semibold text-[var(--qd-accent)] hover:bg-[var(--qd-accent-soft)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    <Bell className="w-3.5 h-3.5" />
-                    {enablingPush ? 'Enabling...' : 'Turn on push alerts for new releases'}
-                  </button>
-                )}
-                {pushFeedback && (
-                  <p className="text-[11px] text-center font-medium text-zinc-600 px-2">
-                    {pushFeedback}
-                  </p>
-                )}
-                {pushActionHint.needsNewTab && (
-                  <button
-                    type="button"
-                    onClick={() => void openExternalUrlInBrowser(window.location.href)}
-                    className="w-full py-1.5 px-3 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-[11px] font-bold cursor-pointer"
-                  >
-                    Open in New Tab to Enable Alerts
-                  </button>
-                )}
-                {pushActionHint.needsAppSettings && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      openNativeAppNotificationSettings();
-                    }}
-                    className="w-full py-1.5 px-3 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
-                  >
-                    Open Notification Settings
-                  </button>
-                )}
-              </div>
             )}
           </div>
         </div>

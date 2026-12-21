@@ -308,7 +308,7 @@ export function AppDownloadOptions({
   const publicApkUrl = resolvePublicMobilePackageUrl(config.androidApkUrl, publicShareOrigin);
   const apkFilename = `QismatDraw-v${config.androidApkVersion}.apk`;
 
-  const handleDownloadAndroidApk = useCallback(async (preferDirectNavigation = false) => {
+  const handleDownloadAndroidApk = useCallback(async (preferDirectNavigation = false, isRetry = false) => {
     if (!config.androidApkUrl || apkDownloading) return;
 
     if (isInsideNativeApp) {
@@ -340,14 +340,19 @@ export function AppDownloadOptions({
     setApkStatus({ kind: 'idle', message: '' });
 
     try {
-      const candidates = Array.from(
-        new Set([config.androidApkUrl, publicApkUrl].filter(Boolean))
+      const rawCandidates = Array.from(
+        new Set([config.androidApkUrl, publicApkUrl].filter((u) => Boolean(u && u !== '/')))
       );
+      const bustParam = isRetry ? `_r=${Date.now()}` : '';
+      const candidates = bustParam
+        ? rawCandidates.map((u) => `${u}${u.includes('?') ? '&' : '?'}${bustParam}`)
+        : rawCandidates;
 
       const result = await downloadVerifiedApkFile({
         urls: candidates,
         filename: apkFilename,
         fallbackTotalBytes: config.androidApkSizeBytes,
+        expectedSha256: config.androidApkSha256 || undefined,
         keepBlobUrl: true,
         preferDirectNavigation,
         onProgress: (progress) => setDownloadProgress(progress),
@@ -377,13 +382,17 @@ export function AppDownloadOptions({
         return;
       }
 
+      const fallbackMessage = isRunningInIframe
+        ? 'This embedded preview window blocked the security cookie needed for file downloads. Tap "Open Download Page in New Tab" below to download the APK directly.'
+        : result.reason === 'in_app_browser' || device.isInAppBrowser
+          ? 'Your in-app browser blocked direct APK saving. Tap "Open in Chrome" below to download and install cleanly.'
+          : result.reason === 'checksum_mismatch'
+            ? 'The downloaded APK failed integrity verification. Please retry the download.'
+            : 'Could not finish downloading the APK. Check your connection and tap Retry Download.';
+
       setApkStatus({
         kind: 'warn',
-        message: isRunningInIframe
-          ? 'This embedded preview window blocked the security cookie needed for file downloads. Tap "Open Download Page in New Tab" below to download the APK directly.'
-          : result.reason === 'in_app_browser' || device.isInAppBrowser
-            ? 'Your in-app browser blocked direct APK saving. Tap "Open in Chrome" below to download and install cleanly.'
-            : 'Security cookie check intercepted the download in this browser window. Tap "Open Download Page in New Tab" below to authenticate and start the download.',
+        message: result.errorDetail || fallbackMessage,
       });
     } finally {
       setApkDownloading(false);
@@ -391,6 +400,7 @@ export function AppDownloadOptions({
   }, [
     apkDownloading,
     apkFilename,
+    config.androidApkSha256,
     config.androidApkSizeBytes,
     config.androidApkUrl,
     device.isInAppBrowser,
@@ -816,6 +826,15 @@ export function AppDownloadOptions({
                     )}
                     {apkStatus.kind === 'warn' && (
                       <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={apkDownloading}
+                          onClick={() => void handleDownloadAndroidApk(true, true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-65 text-white font-bold transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${apkDownloading ? 'animate-spin' : ''}`} />
+                          Retry Download
+                        </button>
                         <a
                           href={currentTabDownloadUrl}
                           target="_blank"

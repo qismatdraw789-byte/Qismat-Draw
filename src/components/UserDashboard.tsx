@@ -54,7 +54,7 @@ import {
   HISTORY_AUTO_CLEAR_DAYS,
   isBootstrappedAdminEmail,
   markNotificationRead,
-  savePaymentSettings,
+  updatePaymentSettingFields,
   submitWalletTopupRequest,
   updateDrawClaimStatus,
   updateUserProfile,
@@ -757,13 +757,12 @@ export function UserDashboard({
     setTogglingWalletMethodKey(key);
     setTopupNotice(null);
     try {
-      await savePaymentSettings(
-        {
-          ...paymentSettings,
-          [key]: nextEnabled,
-        },
+      await updatePaymentSettingFields(
+        { [key]: nextEnabled },
         user.uid,
-        user.email
+        user.email,
+        paymentSettings,
+        { verifyFromServer: true }
       );
     } catch (err) {
       setTopupNotice({
@@ -1832,17 +1831,28 @@ export function UserDashboard({
     amountNum: number,
     targetMethod: WalletTopupUiMethod
   ) => {
-    const isExternalMultiGateway = targetMethod === 'cashmaal' || targetMethod === 'volzix';
+    const isCashmaalEasypaisa =
+      targetMethod === 'easypaisa' &&
+      paymentSettings.showSafepay === false &&
+      paymentSettings.showCashmaal === true &&
+      isWalletMultiGatewayReady('cashmaal') &&
+      !manualTopupFallback;
+    const isExternalMultiGateway =
+      targetMethod === 'cashmaal' || targetMethod === 'volzix' || isCashmaalEasypaisa;
     const spMethodId = toSafepayTopupMethodId(targetMethod);
     if ((!isExternalMultiGateway && !spMethodId) || submittingTopupLockRef.current) return;
     submittingTopupLockRef.current = true;
     setSubmittingTopup(true);
     try {
-      const idempotencyKey = `wtop_${user.uid}_${isExternalMultiGateway ? targetMethod : spMethodId}_${amountNum}_n${walletAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
+      const targetGatewayId: 'cashmaal' | 'volzix' = isCashmaalEasypaisa
+        ? 'cashmaal'
+        : (targetMethod as 'cashmaal' | 'volzix');
+      const idempotencyKey = `wtop_${user.uid}_${isExternalMultiGateway ? `${targetGatewayId}${isCashmaalEasypaisa ? '_epa' : ''}` : spMethodId}_${amountNum}_n${walletAttemptNonceRef.current}_${Math.floor(Date.now() / 15000)}`.slice(0, 96);
       const order = isExternalMultiGateway
-        ? await createMultiGatewayCheckoutSession(targetMethod, {
+        ? await createMultiGatewayCheckoutSession(targetGatewayId, {
             purpose: 'wallet_topup',
             amountPkr: amountNum,
+            ...(isCashmaalEasypaisa ? { payMethod: 'epa' as const } : {}),
             userId: user.uid,
             userName: user.displayName,
             userEmail: user.email,
@@ -2108,6 +2118,17 @@ export function UserDashboard({
         text: `Opened Safepay ${displayLabel} Checkout in your secure browser. Return here after paying — your wallet balance updates automatically.`,
       });
       await openExternalUrlInBrowser(handoffUrl);
+      return;
+    }
+
+    if (
+      topupMethod === 'easypaisa' &&
+      paymentSettings.showSafepay === false &&
+      paymentSettings.showCashmaal === true &&
+      isWalletMultiGatewayReady('cashmaal') &&
+      !manualTopupFallback
+    ) {
+      await startTopupSafepayOrder(amountNum, topupMethod);
       return;
     }
 
@@ -2641,6 +2662,11 @@ export function UserDashboard({
                 </div>
               ) : visibleTopupMethods.length > 0 && topupMethod === 'card' ? (
                 <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-3">
+                  {paymentSettings.showSafepay === false && paymentSettings.showCashmaal === true && (
+                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 leading-snug">
+                      CashMaal&apos;s Receive Money API does not support direct Visa/Mastercard card checkout (only Easypaisa, JazzCash, and CashMaal Wallet). Use Easypaisa or CashMaal for automated gateway recharge, or enable SafePay for online card payments.
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-zinc-700 mb-1">

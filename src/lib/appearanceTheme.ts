@@ -1,5 +1,7 @@
 import type {
+  AppFontSizePreset,
   AppFontStylePreset,
+  AppFontWeightPreset,
   PaymentSettings,
   TicketPriceFontFamily,
   TicketPriceFontWeight,
@@ -8,11 +10,27 @@ import type {
 
 export const DEFAULT_TICKET_PRICE_COLOR = '#FF4D4D';
 export const DEFAULT_BUY_BUTTON_COLOR = '#312ECB';
+export const DEFAULT_TEXT_COLOR = '#18181B';
 export const DEFAULT_TICKET_PRICE_FONT_FAMILY: TicketPriceFontFamily = 'mono';
 export const DEFAULT_TICKET_PRICE_FONT_WEIGHT: TicketPriceFontWeight = 'black';
 export const DEFAULT_TICKET_PRICE_ITALIC = false;
 export const DEFAULT_TICKET_PRICE_SIZE: TicketPriceSize = 'normal';
 export const DEFAULT_APP_FONT_STYLE: AppFontStylePreset = 'default';
+export const DEFAULT_APP_FONT_SCALE: AppFontSizePreset = 'md';
+export const DEFAULT_APP_FONT_WEIGHT: AppFontWeightPreset = 'regular';
+export const DEFAULT_HEADING_FONT_SIZE_PX = 24;
+export const DEFAULT_SUBTITLE_FONT_SIZE_PX = 16;
+export const DEFAULT_PARAGRAPH_FONT_SIZE_PX = 14;
+export const DEFAULT_BUTTON_FONT_SIZE_PX = 14;
+export const DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX = 15;
+export const DEFAULT_LABEL_FONT_SIZE_PX = 12;
+export const DEFAULT_NAV_FONT_SIZE_PX = 14;
+export const DEFAULT_LINE_HEIGHT = 1.5;
+export const DEFAULT_LETTER_SPACING_EM = 0;
+export const DEFAULT_MOBILE_FONT_SCALE = 1;
+export const DEFAULT_TABLET_FONT_SCALE = 1;
+
+export const THEME_CACHE_SCHEMA_VERSION = 2;
 
 export const TICKET_PRICE_COLOR_PRESETS: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: '#FF4D4D', label: 'Bright Red (Default)' },
@@ -32,6 +50,16 @@ export const BUY_BUTTON_COLOR_PRESETS: ReadonlyArray<{ hex: string; label: strin
   { hex: '#DC2626', label: 'Crimson Red' },
   { hex: '#0369A1', label: 'Ocean Cobalt' },
   { hex: '#6D28D9', label: 'Imperial Violet' },
+];
+
+export const TEXT_COLOR_PRESETS: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#18181B', label: 'Charcoal Ink (Default)' },
+  { hex: '#0F172A', label: 'Deep Slate' },
+  { hex: '#04145E', label: 'Royal Navy' },
+  { hex: '#064E3B', label: 'Forest Emerald' },
+  { hex: '#4C1D95', label: 'Plum Indigo' },
+  { hex: '#7F1D1D', label: 'Garnet Ink' },
+  { hex: '#3F3F46', label: 'Warm Graphite' },
 ];
 
 export const TICKET_PRICE_FONT_FAMILY_OPTIONS: ReadonlyArray<{
@@ -68,27 +96,105 @@ export const APP_FONT_STYLE_OPTIONS: ReadonlyArray<{
   value: AppFontStylePreset;
   label: string;
   description: string;
+  headingFontCss: string;
+  bodyFontCss: string;
 }> = [
   {
     value: 'default',
     label: 'Classic Fintech',
     description: 'Plus Jakarta Sans headings · DM Sans body',
+    headingFontCss: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+    bodyFontCss: "'DM Sans', system-ui, -apple-system, sans-serif",
   },
   {
     value: 'outfit',
     label: 'Modern Geometric',
     description: 'Outfit headings · Plus Jakarta Sans body',
+    headingFontCss: "'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+    bodyFontCss: "'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif",
   },
   {
     value: 'editorial',
     label: 'Luxury Editorial',
     description: 'Playfair Display headings · DM Sans body',
+    headingFontCss: "'Playfair Display', Georgia, serif",
+    bodyFontCss: "'DM Sans', system-ui, -apple-system, sans-serif",
   },
   {
     value: 'condensed',
     label: 'High-Impact Poster',
     description: 'Oswald headings · Plus Jakarta Sans body',
+    headingFontCss: "'Oswald', 'Plus Jakarta Sans', system-ui, sans-serif",
+    bodyFontCss: "'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif",
   },
+  {
+    value: 'inter',
+    label: 'Inter Clean UI',
+    description: 'Inter headings · Inter body',
+    headingFontCss: "'Inter', system-ui, -apple-system, sans-serif",
+    bodyFontCss: "'Inter', system-ui, -apple-system, sans-serif",
+  },
+  {
+    value: 'poppins',
+    label: 'Poppins Rounded',
+    description: 'Poppins headings · Poppins body',
+    headingFontCss: "'Poppins', system-ui, -apple-system, sans-serif",
+    bodyFontCss: "'Poppins', system-ui, -apple-system, sans-serif",
+  },
+  {
+    value: 'roboto',
+    label: 'Roboto Native',
+    description: 'Roboto headings · Roboto body (Android crisp)',
+    headingFontCss: "'Roboto', system-ui, -apple-system, sans-serif",
+    bodyFontCss: "'Roboto', system-ui, -apple-system, sans-serif",
+  },
+  {
+    value: 'montserrat',
+    label: 'Montserrat Showcase',
+    description: 'Montserrat headings · DM Sans body',
+    headingFontCss: "'Montserrat', 'Plus Jakarta Sans', system-ui, sans-serif",
+    bodyFontCss: "'DM Sans', system-ui, -apple-system, sans-serif",
+  },
+  {
+    value: 'lato',
+    label: 'Lato Readable',
+    description: 'Lato headings · Lato body',
+    headingFontCss: "'Lato', system-ui, -apple-system, sans-serif",
+    bodyFontCss: "'Lato', system-ui, -apple-system, sans-serif",
+  },
+  {
+    value: 'merriweather',
+    label: 'Merriweather Classic',
+    description: 'Merriweather serif headings · Inter body',
+    headingFontCss: "'Merriweather', Georgia, serif",
+    bodyFontCss: "'Inter', system-ui, -apple-system, sans-serif",
+  },
+];
+
+export const APP_FONT_SIZE_PRESET_OPTIONS: ReadonlyArray<{
+  value: AppFontSizePreset;
+  label: string;
+  multiplier: number;
+  hint: string;
+}> = [
+  { value: 'xs', label: 'Very Small', multiplier: 0.86, hint: '86%' },
+  { value: 'sm', label: 'Small', multiplier: 0.93, hint: '93%' },
+  { value: 'md', label: 'Medium', multiplier: 1.0, hint: '100% (Default)' },
+  { value: 'lg', label: 'Large', multiplier: 1.1, hint: '110%' },
+  { value: 'xl', label: 'Extra Large', multiplier: 1.22, hint: '122%' },
+];
+
+export const APP_FONT_WEIGHT_OPTIONS: ReadonlyArray<{
+  value: AppFontWeightPreset;
+  label: string;
+  bodyWeight: number;
+  uiWeight: number;
+  headingWeight: number;
+}> = [
+  { value: 'light', label: 'Light (300)', bodyWeight: 300, uiWeight: 400, headingWeight: 500 },
+  { value: 'regular', label: 'Regular (400)', bodyWeight: 400, uiWeight: 600, headingWeight: 800 },
+  { value: 'medium', label: 'Medium (500)', bodyWeight: 500, uiWeight: 600, headingWeight: 700 },
+  { value: 'bold', label: 'Bold (700)', bodyWeight: 700, uiWeight: 700, headingWeight: 800 },
 ];
 
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
@@ -96,6 +202,20 @@ const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 export function normalizeHexColor(raw: unknown, fallback: string): string {
   const cleaned = typeof raw === 'string' ? raw.trim() : '';
   return HEX_COLOR_RE.test(cleaned) ? cleaned.toUpperCase() : fallback;
+}
+
+export function normalizeBoundedNumber(
+  raw: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  decimals = 2
+): number {
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.max(min, Math.min(max, num));
+  const factor = Math.pow(10, decimals);
+  return Math.round(clamped * factor) / factor;
 }
 
 export function normalizeTicketPriceFontFamily(raw: unknown): TicketPriceFontFamily {
@@ -123,33 +243,163 @@ export function normalizeTicketPriceSize(raw: unknown): TicketPriceSize {
 }
 
 export function normalizeAppFontStyle(raw: unknown): AppFontStylePreset {
-  if (raw === 'default' || raw === 'outfit' || raw === 'editorial' || raw === 'condensed') {
+  if (
+    raw === 'default' ||
+    raw === 'outfit' ||
+    raw === 'editorial' ||
+    raw === 'condensed' ||
+    raw === 'inter' ||
+    raw === 'poppins' ||
+    raw === 'roboto' ||
+    raw === 'montserrat' ||
+    raw === 'lato' ||
+    raw === 'merriweather'
+  ) {
     return raw;
   }
   return DEFAULT_APP_FONT_STYLE;
 }
 
+export function normalizeAppFontScale(raw: unknown): AppFontSizePreset {
+  if (raw === 'xs' || raw === 'sm' || raw === 'md' || raw === 'lg' || raw === 'xl') {
+    return raw;
+  }
+  return DEFAULT_APP_FONT_SCALE;
+}
+
+export function normalizeAppFontWeight(raw: unknown): AppFontWeightPreset {
+  if (raw === 'light' || raw === 'regular' || raw === 'medium' || raw === 'bold') {
+    return raw;
+  }
+  return DEFAULT_APP_FONT_WEIGHT;
+}
+
 export interface ResolvedAppearanceSettings {
   ticketPriceColor: string;
   buyButtonColor: string;
+  textColor: string;
   ticketPriceFontFamily: TicketPriceFontFamily;
   ticketPriceFontWeight: TicketPriceFontWeight;
   ticketPriceItalic: boolean;
   ticketPriceSize: TicketPriceSize;
   appFontStyle: AppFontStylePreset;
+  appFontScale: AppFontSizePreset;
+  appFontWeight: AppFontWeightPreset;
+  headingFontSizePx: number;
+  subtitleFontSizePx: number;
+  paragraphFontSizePx: number;
+  buttonFontSizePx: number;
+  buttonPriceTextSizePx: number;
+  labelFontSizePx: number;
+  navFontSizePx: number;
+  lineHeight: number;
+  letterSpacingEm: number;
+  mobileFontScale: number;
+  tabletFontScale: number;
+  themeRevision: number;
 }
 
 export function resolveAppearanceSettings(
   settings?: Partial<PaymentSettings> | null
 ): ResolvedAppearanceSettings {
+  const ticketPriceSize = normalizeTicketPriceSize(settings?.ticketPriceSize);
+  const rawPriceTextPx = settings?.buttonPriceTextSizePx;
+  const buttonPriceTextSizePx =
+    typeof rawPriceTextPx === 'number' && Number.isFinite(rawPriceTextPx)
+      ? normalizeBoundedNumber(rawPriceTextPx, DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX, 10, 30, 0)
+      : ticketPriceSize === 'large'
+        ? 18
+        : DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX;
+
   return {
     ticketPriceColor: normalizeHexColor(settings?.ticketPriceColor, DEFAULT_TICKET_PRICE_COLOR),
     buyButtonColor: normalizeHexColor(settings?.buyButtonColor, DEFAULT_BUY_BUTTON_COLOR),
+    textColor: normalizeHexColor(settings?.textColor, DEFAULT_TEXT_COLOR),
     ticketPriceFontFamily: normalizeTicketPriceFontFamily(settings?.ticketPriceFontFamily),
     ticketPriceFontWeight: normalizeTicketPriceFontWeight(settings?.ticketPriceFontWeight),
     ticketPriceItalic: settings?.ticketPriceItalic === true,
-    ticketPriceSize: normalizeTicketPriceSize(settings?.ticketPriceSize),
+    ticketPriceSize,
     appFontStyle: normalizeAppFontStyle(settings?.appFontStyle),
+    appFontScale: normalizeAppFontScale(settings?.appFontScale),
+    appFontWeight: normalizeAppFontWeight(settings?.appFontWeight),
+    headingFontSizePx: normalizeBoundedNumber(
+      settings?.headingFontSizePx,
+      DEFAULT_HEADING_FONT_SIZE_PX,
+      14,
+      48,
+      0
+    ),
+    subtitleFontSizePx: normalizeBoundedNumber(
+      settings?.subtitleFontSizePx,
+      DEFAULT_SUBTITLE_FONT_SIZE_PX,
+      12,
+      34,
+      0
+    ),
+    paragraphFontSizePx: normalizeBoundedNumber(
+      settings?.paragraphFontSizePx,
+      DEFAULT_PARAGRAPH_FONT_SIZE_PX,
+      10,
+      26,
+      0
+    ),
+    buttonFontSizePx: normalizeBoundedNumber(
+      settings?.buttonFontSizePx,
+      DEFAULT_BUTTON_FONT_SIZE_PX,
+      10,
+      26,
+      0
+    ),
+    buttonPriceTextSizePx,
+    labelFontSizePx: normalizeBoundedNumber(
+      settings?.labelFontSizePx,
+      DEFAULT_LABEL_FONT_SIZE_PX,
+      9,
+      22,
+      0
+    ),
+    navFontSizePx: normalizeBoundedNumber(
+      settings?.navFontSizePx,
+      DEFAULT_NAV_FONT_SIZE_PX,
+      10,
+      24,
+      0
+    ),
+    lineHeight: normalizeBoundedNumber(settings?.lineHeight, DEFAULT_LINE_HEIGHT, 1.0, 2.4, 2),
+    letterSpacingEm: normalizeBoundedNumber(
+      settings?.letterSpacingEm,
+      DEFAULT_LETTER_SPACING_EM,
+      -0.05,
+      0.25,
+      3
+    ),
+    mobileFontScale: normalizeBoundedNumber(
+      settings?.mobileFontScale,
+      DEFAULT_MOBILE_FONT_SCALE,
+      0.7,
+      1.4,
+      2
+    ),
+    tabletFontScale: normalizeBoundedNumber(
+      settings?.tabletFontScale,
+      DEFAULT_TABLET_FONT_SCALE,
+      0.75,
+      1.4,
+      2
+    ),
+    themeRevision: normalizeBoundedNumber(settings?.themeRevision, 0, 0, Number.MAX_SAFE_INTEGER, 0),
+  };
+}
+
+export function getAppFontCssPair(preset: AppFontStylePreset): {
+  headingFontCss: string;
+  bodyFontCss: string;
+} {
+  const matched =
+    APP_FONT_STYLE_OPTIONS.find((opt) => opt.value === preset) || APP_FONT_STYLE_OPTIONS[0];
+  return {
+    headingFontCss: matched.headingFontCss,
+    bodyFontCss: matched.bodyFontCss,
   };
 }
 
@@ -175,9 +425,8 @@ export function getTicketPriceClassName(appearance: ResolvedAppearanceSettings):
           : 'font-black';
 
   const italicClass = appearance.ticketPriceItalic ? 'italic' : 'not-italic';
-  const sizeClass = appearance.ticketPriceSize === 'large' ? 'text-sm sm:text-base' : '';
 
-  return [familyClass, weightClass, italicClass, sizeClass].filter(Boolean).join(' ');
+  return [familyClass, weightClass, italicClass, 'qd-price-text'].filter(Boolean).join(' ');
 }
 
 export function isLightHexColor(hex: string): boolean {
@@ -211,8 +460,8 @@ export function darkenHexColor(hex: string, amount = 0.16): string {
   return `#${toHexChannel(r * factor)}${toHexChannel(g * factor)}${toHexChannel(b * factor)}`;
 }
 
-export function hexToRgba(hex: string, alpha: number): string {
-  const [r, g, b] = parseHexRgb(hex);
+export function hexToRgba(hex: string, alpha: number, fallback = DEFAULT_BUY_BUTTON_COLOR): string {
+  const [r, g, b] = parseHexRgb(hex, fallback);
   const clamped = Math.max(0, Math.min(1, alpha));
   return `rgba(${r}, ${g}, ${b}, ${clamped})`;
 }
@@ -231,11 +480,31 @@ export interface DerivedThemeTokens {
   statusBarColor: string;
   statusBarIsLight: boolean;
   surfaceBg: string;
+  textColor: string;
+  textMutedColor: string;
+  textSubtleColor: string;
   ticketPriceColor: string;
   ticketPriceOnLight: string;
   ticketPriceFontCss: string;
   ticketPriceWeight: string;
   ticketPriceStyle: 'italic' | 'normal';
+  fontScaleMultiplier: number;
+  bodyWeight: number;
+  uiWeight: number;
+  headingWeight: number;
+  headingFontCss: string;
+  bodyFontCss: string;
+  headingSizePx: number;
+  subtitleSizePx: number;
+  paragraphSizePx: number;
+  buttonSizePx: number;
+  buttonPriceSizePx: number;
+  labelSizePx: number;
+  navSizePx: number;
+  lineHeight: number;
+  letterSpacingEm: number;
+  mobileFontScale: number;
+  tabletFontScale: number;
 }
 
 export function resolveDerivedThemeTokens(
@@ -280,6 +549,22 @@ export function resolveDerivedThemeTokens(
     ? accentInk
     : appearance.ticketPriceColor;
 
+  const isDefaultText = appearance.textColor.toUpperCase() === DEFAULT_TEXT_COLOR;
+  const textMutedColor = isDefaultText
+    ? '#52525B'
+    : hexToRgba(appearance.textColor, 0.76, DEFAULT_TEXT_COLOR);
+  const textSubtleColor = isDefaultText
+    ? '#71717A'
+    : hexToRgba(appearance.textColor, 0.58, DEFAULT_TEXT_COLOR);
+
+  const scalePreset =
+    APP_FONT_SIZE_PRESET_OPTIONS.find((opt) => opt.value === appearance.appFontScale) ||
+    APP_FONT_SIZE_PRESET_OPTIONS[2];
+  const weightPreset =
+    APP_FONT_WEIGHT_OPTIONS.find((opt) => opt.value === appearance.appFontWeight) ||
+    APP_FONT_WEIGHT_OPTIONS[1];
+  const fontPair = getAppFontCssPair(appearance.appFontStyle);
+
   return {
     buyButtonBg: appearance.buyButtonColor,
     buyButtonHoverBg,
@@ -294,29 +579,63 @@ export function resolveDerivedThemeTokens(
     statusBarColor,
     statusBarIsLight: isLightHexColor(statusBarColor),
     surfaceBg: '#FAFAF9',
+    textColor: appearance.textColor,
+    textMutedColor,
+    textSubtleColor,
     ticketPriceColor: appearance.ticketPriceColor,
     ticketPriceOnLight,
     ticketPriceFontCss,
     ticketPriceWeight,
     ticketPriceStyle: appearance.ticketPriceItalic ? 'italic' : 'normal',
+    fontScaleMultiplier: scalePreset.multiplier,
+    bodyWeight: weightPreset.bodyWeight,
+    uiWeight: weightPreset.uiWeight,
+    headingWeight: weightPreset.headingWeight,
+    headingFontCss: fontPair.headingFontCss,
+    bodyFontCss: fontPair.bodyFontCss,
+    headingSizePx: appearance.headingFontSizePx,
+    subtitleSizePx: appearance.subtitleFontSizePx,
+    paragraphSizePx: appearance.paragraphFontSizePx,
+    buttonSizePx: appearance.buttonFontSizePx,
+    buttonPriceSizePx: appearance.buttonPriceTextSizePx,
+    labelSizePx: appearance.labelFontSizePx,
+    navSizePx: appearance.navFontSizePx,
+    lineHeight: appearance.lineHeight,
+    letterSpacingEm: appearance.letterSpacingEm,
+    mobileFontScale: appearance.mobileFontScale,
+    tabletFontScale: appearance.tabletFontScale,
   };
 }
 
 const CACHED_APPEARANCE_STORAGE_KEY = 'qismatdraw_cached_appearance_v1';
 
-export function loadCachedAppearanceSettings(): Partial<PaymentSettings> | null {
+export type CachedAppearancePayload = Partial<PaymentSettings> & {
+  updatedAtMs?: number;
+  cacheSchemaVersion?: number;
+};
+
+export function loadCachedAppearanceSettings(): CachedAppearancePayload | null {
   if (typeof window === 'undefined') return null;
+  let localCandidate: CachedAppearancePayload | null = null;
+  let nativeCandidate: CachedAppearancePayload | null = null;
+
   try {
     const raw = window.localStorage.getItem(CACHED_APPEARANCE_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PaymentSettings>;
+      const parsed = JSON.parse(raw) as CachedAppearancePayload;
       if (parsed && typeof parsed === 'object') {
-        return resolveAppearanceSettings(parsed);
+        const resolved = resolveAppearanceSettings(parsed);
+        const updatedAtMs =
+          typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
+            ? parsed.updatedAtMs
+            : resolved.themeRevision;
+        localCandidate = { ...resolved, updatedAtMs };
       }
     }
   } catch {
     // Ignore localStorage read errors
   }
+
   try {
     const nativeRaw = (
       window as unknown as {
@@ -324,24 +643,48 @@ export function loadCachedAppearanceSettings(): Partial<PaymentSettings> | null 
       }
     ).QismatNativeUpdater?.getCachedThemeConfig?.();
     if (nativeRaw && typeof nativeRaw === 'string') {
-      const parsedNative = JSON.parse(nativeRaw) as Partial<PaymentSettings>;
+      const parsedNative = JSON.parse(nativeRaw) as CachedAppearancePayload;
       if (parsedNative && typeof parsedNative === 'object') {
-        return resolveAppearanceSettings(parsedNative);
+        const resolved = resolveAppearanceSettings(parsedNative);
+        const updatedAtMs =
+          typeof parsedNative.updatedAtMs === 'number' && Number.isFinite(parsedNative.updatedAtMs)
+            ? parsedNative.updatedAtMs
+            : resolved.themeRevision;
+        nativeCandidate = { ...resolved, updatedAtMs };
       }
     }
   } catch {
     // Ignore native theme bridge errors
   }
-  return null;
+
+  if (localCandidate && nativeCandidate) {
+    const localRev = Math.max(localCandidate.updatedAtMs || 0, localCandidate.themeRevision || 0);
+    const nativeRev = Math.max(nativeCandidate.updatedAtMs || 0, nativeCandidate.themeRevision || 0);
+    return nativeRev > localRev ? nativeCandidate : localCandidate;
+  }
+
+  return localCandidate || nativeCandidate;
 }
 
 export function saveCachedAppearanceSettings(
-  settings?: Partial<PaymentSettings> | null
+  settings?: (Partial<PaymentSettings> & { updatedAtMs?: number }) | null,
+  updatedAtMsOverride?: number
 ): void {
   if (typeof window === 'undefined' || !settings) return;
   try {
     const resolved = resolveAppearanceSettings(settings);
-    window.localStorage.setItem(CACHED_APPEARANCE_STORAGE_KEY, JSON.stringify(resolved));
+    const tsFromObj =
+      typeof updatedAtMsOverride === 'number' && Number.isFinite(updatedAtMsOverride)
+        ? updatedAtMsOverride
+        : typeof settings.updatedAtMs === 'number' && Number.isFinite(settings.updatedAtMs)
+          ? settings.updatedAtMs
+          : resolved.themeRevision;
+    const payload = {
+      ...resolved,
+      updatedAtMs: tsFromObj || 0,
+      cacheSchemaVersion: THEME_CACHE_SCHEMA_VERSION,
+    };
+    window.localStorage.setItem(CACHED_APPEARANCE_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or private browsing errors
   }
@@ -376,12 +719,56 @@ export interface ApplyAppearanceMeta {
 
 let lastNativeThemeSignature = '';
 
+export function buildThemeCssVariableRecord(
+  appearance: ResolvedAppearanceSettings
+): Record<string, string> {
+  const tokens = resolveDerivedThemeTokens(appearance);
+  return {
+    '--qd-buy-btn': tokens.buyButtonBg,
+    '--qd-buy-btn-hover': tokens.buyButtonHoverBg,
+    '--qd-buy-btn-text': tokens.buyButtonText,
+    '--qd-accent': tokens.accentInk,
+    '--qd-accent-soft': tokens.accentSoft,
+    '--qd-accent-soft-hover': tokens.accentSoftHover,
+    '--qd-accent-border': tokens.accentBorder,
+    '--qd-accent-shadow': tokens.accentShadow,
+    '--qd-brand-deep': tokens.brandDeepBg,
+    '--qd-brand-deep-end': tokens.brandDeepEndBg,
+    '--qd-status-bar': tokens.statusBarColor,
+    '--qd-surface-bg': tokens.surfaceBg,
+    '--qd-text-color': tokens.textColor,
+    '--qd-text-muted': tokens.textMutedColor,
+    '--qd-text-subtle': tokens.textSubtleColor,
+    '--qd-price-color': tokens.ticketPriceColor,
+    '--qd-price-on-light': tokens.ticketPriceOnLight,
+    '--qd-price-font': tokens.ticketPriceFontCss,
+    '--qd-price-weight': tokens.ticketPriceWeight,
+    '--qd-price-style': tokens.ticketPriceStyle,
+    '--qd-font-scale': String(tokens.fontScaleMultiplier),
+    '--qd-mobile-scale': String(tokens.mobileFontScale),
+    '--qd-tablet-scale': String(tokens.tabletFontScale),
+    '--qd-body-weight': String(tokens.bodyWeight),
+    '--qd-ui-weight': String(tokens.uiWeight),
+    '--qd-heading-weight': String(tokens.headingWeight),
+    '--qd-heading-size': `${tokens.headingSizePx}px`,
+    '--qd-subtitle-size': `${tokens.subtitleSizePx}px`,
+    '--qd-paragraph-size': `${tokens.paragraphSizePx}px`,
+    '--qd-button-size': `${tokens.buttonSizePx}px`,
+    '--qd-price-size': `${tokens.buttonPriceSizePx}px`,
+    '--qd-label-size': `${tokens.labelSizePx}px`,
+    '--qd-nav-size': `${tokens.navSizePx}px`,
+    '--qd-line-height': String(tokens.lineHeight),
+    '--qd-letter-spacing': `${tokens.letterSpacingEm}em`,
+  };
+}
+
 export function applyAppearanceToDocument(
   settings?: Partial<PaymentSettings> | null,
   meta?: ApplyAppearanceMeta
 ): ResolvedAppearanceSettings {
   const appearance = resolveAppearanceSettings(settings);
   const tokens = resolveDerivedThemeTokens(appearance);
+  const cssVars = buildThemeCssVariableRecord(appearance);
 
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
@@ -391,23 +778,9 @@ export function applyAppearanceToDocument(
       root.dataset.appFont = appearance.appFontStyle;
     }
 
-    root.style.setProperty('--qd-buy-btn', tokens.buyButtonBg);
-    root.style.setProperty('--qd-buy-btn-hover', tokens.buyButtonHoverBg);
-    root.style.setProperty('--qd-buy-btn-text', tokens.buyButtonText);
-    root.style.setProperty('--qd-accent', tokens.accentInk);
-    root.style.setProperty('--qd-accent-soft', tokens.accentSoft);
-    root.style.setProperty('--qd-accent-soft-hover', tokens.accentSoftHover);
-    root.style.setProperty('--qd-accent-border', tokens.accentBorder);
-    root.style.setProperty('--qd-accent-shadow', tokens.accentShadow);
-    root.style.setProperty('--qd-brand-deep', tokens.brandDeepBg);
-    root.style.setProperty('--qd-brand-deep-end', tokens.brandDeepEndBg);
-    root.style.setProperty('--qd-status-bar', tokens.statusBarColor);
-    root.style.setProperty('--qd-surface-bg', tokens.surfaceBg);
-    root.style.setProperty('--qd-price-color', tokens.ticketPriceColor);
-    root.style.setProperty('--qd-price-on-light', tokens.ticketPriceOnLight);
-    root.style.setProperty('--qd-price-font', tokens.ticketPriceFontCss);
-    root.style.setProperty('--qd-price-weight', tokens.ticketPriceWeight);
-    root.style.setProperty('--qd-price-style', tokens.ticketPriceStyle);
+    for (const [k, v] of Object.entries(cssVars)) {
+      root.style.setProperty(k, v);
+    }
 
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
@@ -427,9 +800,6 @@ export function applyAppearanceToDocument(
             };
           };
         };
-        QismatNativeUpdater?: {
-          syncThemeConfig?: (themeJson: string) => boolean;
-        };
       }
     ).Capacitor;
 
@@ -446,13 +816,15 @@ export function applyAppearanceToDocument(
       }
     }
 
+    const effectiveUpdatedAtMs = Math.max(meta?.updatedAtMs || 0, appearance.themeRevision || 0);
     const nativePayload = {
       ...appearance,
       statusBarColor: tokens.statusBarColor,
       statusBarIsLight: tokens.statusBarIsLight,
       surfaceColor: tokens.surfaceBg,
       brandDeepBg: tokens.brandDeepBg,
-      updatedAtMs: meta?.updatedAtMs || 0,
+      updatedAtMs: effectiveUpdatedAtMs,
+      cacheSchemaVersion: THEME_CACHE_SCHEMA_VERSION,
       ...(meta?.firestoreRestUrl ? { firestoreRestUrl: meta.firestoreRestUrl } : {}),
       ...(meta?.appearanceApiUrl ? { appearanceApiUrl: meta.appearanceApiUrl } : {}),
     };
@@ -519,21 +891,40 @@ export function parseFirestoreAppearanceDoc(
       : typeof record.updateTime === 'string'
         ? record.updateTime
         : '';
-  const updatedAtMs = updatedIso ? Date.parse(updatedIso) : 0;
+  const parsedMs = updatedIso ? Date.parse(updatedIso) : 0;
+  const themeRevision = pickNum('themeRevision');
+  const updatedAtMs = Math.max(
+    Number.isFinite(parsedMs) ? parsedMs : 0,
+    typeof themeRevision === 'number' && Number.isFinite(themeRevision) ? themeRevision : 0
+  );
 
   return {
     ticketPriceColor: pickStr('ticketPriceColor'),
     buyButtonColor: pickStr('buyButtonColor'),
+    textColor: pickStr('textColor'),
     ticketPriceFontFamily: pickStr('ticketPriceFontFamily') as TicketPriceFontFamily | undefined,
     ticketPriceFontWeight: pickStr('ticketPriceFontWeight') as TicketPriceFontWeight | undefined,
     ticketPriceItalic: pickBool('ticketPriceItalic'),
     ticketPriceSize: pickStr('ticketPriceSize') as TicketPriceSize | undefined,
     appFontStyle: pickStr('appFontStyle') as AppFontStylePreset | undefined,
+    appFontScale: pickStr('appFontScale') as AppFontSizePreset | undefined,
+    appFontWeight: pickStr('appFontWeight') as AppFontWeightPreset | undefined,
+    headingFontSizePx: pickNum('headingFontSizePx'),
+    subtitleFontSizePx: pickNum('subtitleFontSizePx'),
+    paragraphFontSizePx: pickNum('paragraphFontSizePx'),
+    buttonFontSizePx: pickNum('buttonFontSizePx'),
+    buttonPriceTextSizePx: pickNum('buttonPriceTextSizePx'),
+    labelFontSizePx: pickNum('labelFontSizePx'),
+    navFontSizePx: pickNum('navFontSizePx'),
+    lineHeight: pickNum('lineHeight'),
+    letterSpacingEm: pickNum('letterSpacingEm'),
+    mobileFontScale: pickNum('mobileFontScale'),
+    tabletFontScale: pickNum('tabletFontScale'),
+    themeRevision,
     prizeCurrencyEnabled: pickBool('prizeCurrencyEnabled'),
     prizeCurrencyCode: pickStr('prizeCurrencyCode'),
     prizeCurrencyCustomRate: pickNum('prizeCurrencyCustomRate'),
     showAllCountryCurrencies: pickBool('showAllCountryCurrencies'),
-    updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : 0,
+    updatedAtMs,
   };
 }
-

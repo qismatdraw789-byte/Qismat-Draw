@@ -50,9 +50,12 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -366,10 +369,179 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private static final String DEFAULT_BUY_BUTTON_HEX = "#312ECB";
+    private static final String DEFAULT_STATUS_BAR_HEX = "#0B227A";
+    private static final String DEFAULT_BRAND_DEEP_HEX = "#04145E";
+
+    private static final String[] THEME_STRING_KEYS = new String[] {
+        "ticketPriceColor",
+        "buyButtonColor",
+        "textColor",
+        "ticketPriceFontFamily",
+        "ticketPriceFontWeight",
+        "ticketPriceSize",
+        "appFontStyle",
+        "appFontScale",
+        "appFontWeight",
+    };
+
+    private static final String[] THEME_NUMBER_KEYS = new String[] {
+        "headingFontSizePx",
+        "subtitleFontSizePx",
+        "paragraphFontSizePx",
+        "buttonFontSizePx",
+        "buttonPriceTextSizePx",
+        "labelFontSizePx",
+        "navFontSizePx",
+        "lineHeight",
+        "letterSpacingEm",
+        "mobileFontScale",
+        "tabletFontScale",
+        "themeRevision",
+    };
+
     private static String readFirestoreStringField(JSONObject fields, String key) {
         if (fields == null) return "";
         JSONObject field = fields.optJSONObject(key);
         return field == null ? "" : field.optString("stringValue", "");
+    }
+
+    private static Boolean readFirestoreBoolField(JSONObject fields, String key) {
+        if (fields == null) return null;
+        JSONObject field = fields.optJSONObject(key);
+        if (field == null || !field.has("booleanValue")) return null;
+        return field.optBoolean("booleanValue", false);
+    }
+
+    private static Double readFirestoreNumberField(JSONObject fields, String key) {
+        if (fields == null) return null;
+        JSONObject field = fields.optJSONObject(key);
+        if (field == null) return null;
+        if (field.has("doubleValue")) {
+            double v = field.optDouble("doubleValue", Double.NaN);
+            return (!Double.isNaN(v) && !Double.isInfinite(v)) ? v : null;
+        }
+        if (field.has("integerValue")) {
+            try {
+                return Double.parseDouble(field.optString("integerValue", "").trim());
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static long parseIsoTimestampMs(String rawIso) {
+        if (rawIso == null || rawIso.trim().isEmpty()) return 0L;
+        String cleaned = rawIso.trim();
+        try {
+            // Trim fractional seconds to milliseconds if present (e.g. .123456789Z -> .123Z)
+            if (cleaned.endsWith("Z")) {
+                String noZ = cleaned.substring(0, cleaned.length() - 1);
+                int dotIdx = noZ.indexOf('.');
+                if (dotIdx >= 0) {
+                    String frac = noZ.substring(dotIdx + 1);
+                    if (frac.length() > 3) frac = frac.substring(0, 3);
+                    while (frac.length() < 3) frac = frac + "0";
+                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    Date d = sdf.parse(noZ.substring(0, dotIdx) + "." + frac + "Z");
+                    return d != null ? d.getTime() : 0L;
+                } else {
+                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    Date d = sdf.parse(cleaned);
+                    return d != null ? d.getTime() : 0L;
+                }
+            }
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+        return 0L;
+    }
+
+    private static long extractRevisionMs(JSONObject obj) {
+        if (obj == null) return 0L;
+        long updatedAt = obj.optLong("updatedAtMs", 0L);
+        long revision = obj.optLong("themeRevision", 0L);
+        return Math.max(updatedAt, revision);
+    }
+
+    private static JSONObject enrichDerivedNativeThemeFields(JSONObject target) {
+        if (target == null) return new JSONObject();
+        try {
+            String btnHex = target.optString("buyButtonColor", "").trim().toUpperCase(Locale.US);
+            if (parseOptionalHexColor(btnHex) != null) {
+                boolean isDefaultBtn = DEFAULT_BUY_BUTTON_HEX.equals(btnHex);
+                String statusBarHex = isDefaultBtn ? DEFAULT_STATUS_BAR_HEX : btnHex;
+                target.put("statusBarColor", statusBarHex);
+                Integer parsedStatusBar = parseOptionalHexColor(statusBarHex);
+                if (parsedStatusBar != null) {
+                    target.put("statusBarIsLight", isLightColorInt(parsedStatusBar));
+                }
+                String deep = isDefaultBtn ? DEFAULT_BRAND_DEEP_HEX : darkenHexColorString(btnHex, 0.56);
+                if (!deep.isEmpty()) target.put("brandDeepBg", deep);
+            }
+            target.put("cacheSchemaVersion", 2);
+        } catch (Throwable ignored) {
+            // Non-blocking enrichment
+        }
+        return target;
+    }
+
+    private static JSONObject copyNormalizedThemeObject(JSONObject source) {
+        JSONObject out = new JSONObject();
+        if (source == null) return out;
+        try {
+            for (String k : THEME_STRING_KEYS) {
+                if (source.has(k)) {
+                    String val = source.optString(k, "").trim();
+                    if (!val.isEmpty()) out.put(k, val);
+                }
+            }
+            if (source.has("ticketPriceItalic")) {
+                out.put("ticketPriceItalic", source.optBoolean("ticketPriceItalic", false));
+            }
+            for (String k : THEME_NUMBER_KEYS) {
+                if (source.has(k)) {
+                    double v = source.optDouble(k, Double.NaN);
+                    if (!Double.isNaN(v) && !Double.isInfinite(v)) {
+                        if ("themeRevision".equals(k)) {
+                            out.put(k, Math.round(v));
+                        } else {
+                            out.put(k, v);
+                        }
+                    }
+                }
+            }
+            long updatedMs = extractRevisionMs(source);
+            if (updatedMs > 0L) {
+                out.put("updatedAtMs", updatedMs);
+                if (!out.has("themeRevision") || out.optLong("themeRevision", 0L) < updatedMs) {
+                    out.put("themeRevision", updatedMs);
+                }
+            }
+            if (source.has("surfaceColor")) {
+                String surf = source.optString("surfaceColor", "").trim();
+                if (parseOptionalHexColor(surf) != null) out.put("surfaceColor", surf.toUpperCase(Locale.US));
+            }
+            enrichDerivedNativeThemeFields(out);
+        } catch (Throwable ignored) {
+            // Return partially populated object
+        }
+        return out;
+    }
+
+    private void clearWebViewCacheOnUiThread() {
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        runOnUiThread(() -> {
+            try {
+                webView.clearCache(true);
+            } catch (Throwable ignored) {
+                // Non-blocking cache clear
+            }
+        });
     }
 
     private void fetchLatestThemeFromServerAsync() {
@@ -383,82 +555,95 @@ public class MainActivity extends BridgeActivity {
                 JSONObject existing = (cachedJson != null && !cachedJson.isEmpty())
                     ? new JSONObject(cachedJson)
                     : new JSONObject();
+                long existingRev = extractRevisionMs(existing);
 
-                JSONObject remote = null;
+                JSONObject apiCandidate = null;
                 if (apiUrl != null && !apiUrl.isEmpty()) {
                     String body = fetchJsonStringSync(apiUrl);
                     if (body != null && !body.isEmpty()) {
                         JSONObject payload = new JSONObject(body);
                         JSONObject appearanceObj = payload.optJSONObject("appearance");
                         if (appearanceObj != null) {
-                            remote = appearanceObj;
-                            if (!remote.has("updatedAtMs") && payload.has("updatedAtMs")) {
-                                remote.put("updatedAtMs", payload.optLong("updatedAtMs", 0L));
+                            long payloadUpdatedMs = Math.max(
+                                payload.optLong("updatedAtMs", 0L),
+                                payload.optLong("themeRevision", 0L)
+                            );
+                            if (extractRevisionMs(appearanceObj) < payloadUpdatedMs) {
+                                appearanceObj.put("updatedAtMs", payloadUpdatedMs);
                             }
+                            apiCandidate = copyNormalizedThemeObject(appearanceObj);
                         }
                     }
                 }
-                if (remote == null && firestoreUrl != null && !firestoreUrl.isEmpty()) {
+
+                JSONObject firestoreCandidate = null;
+                if (firestoreUrl != null && !firestoreUrl.isEmpty()) {
                     String body = fetchJsonStringSync(firestoreUrl);
                     if (body != null && !body.isEmpty()) {
                         JSONObject doc = new JSONObject(body);
                         JSONObject fields = doc.optJSONObject("fields");
                         if (fields != null) {
                             JSONObject parsed = new JSONObject();
-                            String pColor = readFirestoreStringField(fields, "ticketPriceColor");
-                            String bColor = readFirestoreStringField(fields, "buyButtonColor");
-                            String pFam = readFirestoreStringField(fields, "ticketPriceFontFamily");
-                            String pWgt = readFirestoreStringField(fields, "ticketPriceFontWeight");
-                            String pSize = readFirestoreStringField(fields, "ticketPriceSize");
-                            String fStyle = readFirestoreStringField(fields, "appFontStyle");
-                            if (!pColor.isEmpty()) parsed.put("ticketPriceColor", pColor);
-                            if (!bColor.isEmpty()) parsed.put("buyButtonColor", bColor);
-                            if (!pFam.isEmpty()) parsed.put("ticketPriceFontFamily", pFam);
-                            if (!pWgt.isEmpty()) parsed.put("ticketPriceFontWeight", pWgt);
-                            if (!pSize.isEmpty()) parsed.put("ticketPriceSize", pSize);
-                            if (!fStyle.isEmpty()) parsed.put("appFontStyle", fStyle);
-                            JSONObject italicField = fields.optJSONObject("ticketPriceItalic");
-                            if (italicField != null && italicField.has("booleanValue")) {
-                                parsed.put("ticketPriceItalic", italicField.optBoolean("booleanValue", false));
+                            for (String k : THEME_STRING_KEYS) {
+                                String val = readFirestoreStringField(fields, k);
+                                if (!val.isEmpty()) parsed.put(k, val);
                             }
-                            remote = parsed;
+                            Boolean italicVal = readFirestoreBoolField(fields, "ticketPriceItalic");
+                            if (italicVal != null) {
+                                parsed.put("ticketPriceItalic", italicVal);
+                            }
+                            for (String k : THEME_NUMBER_KEYS) {
+                                Double numVal = readFirestoreNumberField(fields, k);
+                                if (numVal != null && !Double.isNaN(numVal) && !Double.isInfinite(numVal)) {
+                                    if ("themeRevision".equals(k)) {
+                                        parsed.put(k, Math.round(numVal));
+                                    } else {
+                                        parsed.put(k, numVal);
+                                    }
+                                }
+                            }
+                            long tsMs = parseIsoTimestampMs(doc.optString("updateTime", ""));
+                            JSONObject updatedField = fields.optJSONObject("updatedAt");
+                            if (updatedField != null && updatedField.has("timestampValue")) {
+                                long fieldMs = parseIsoTimestampMs(updatedField.optString("timestampValue", ""));
+                                if (fieldMs > tsMs) tsMs = fieldMs;
+                            }
+                            long docRev = Math.max(tsMs, parsed.optLong("themeRevision", 0L));
+                            if (docRev > 0L) {
+                                parsed.put("updatedAtMs", docRev);
+                                if (!parsed.has("themeRevision") || parsed.optLong("themeRevision", 0L) < docRev) {
+                                    parsed.put("themeRevision", docRev);
+                                }
+                            }
+                            firestoreCandidate = copyNormalizedThemeObject(parsed);
                         }
                     }
                 }
 
+                JSONObject remote = null;
+                if (apiCandidate != null && firestoreCandidate != null) {
+                    remote = extractRevisionMs(firestoreCandidate) >= extractRevisionMs(apiCandidate)
+                        ? firestoreCandidate
+                        : apiCandidate;
+                } else {
+                    remote = firestoreCandidate != null ? firestoreCandidate : apiCandidate;
+                }
+
                 if (remote != null) {
-                    String[] keys = new String[] {
-                        "ticketPriceColor",
-                        "buyButtonColor",
-                        "ticketPriceFontFamily",
-                        "ticketPriceFontWeight",
-                        "ticketPriceSize",
-                        "appFontStyle",
-                    };
-                    for (String k : keys) {
-                        String val = remote.optString(k, "");
-                        if (!val.isEmpty()) existing.put(k, val);
-                    }
-                    if (remote.has("ticketPriceItalic")) {
-                        existing.put("ticketPriceItalic", remote.optBoolean("ticketPriceItalic", false));
-                    }
-                    if (remote.has("updatedAtMs") && remote.optLong("updatedAtMs", 0L) > 0L) {
-                        existing.put("updatedAtMs", remote.optLong("updatedAtMs", 0L));
-                    }
-                    String btnHex = existing.optString("buyButtonColor", "");
-                    if (parseOptionalHexColor(btnHex) != null) {
-                        existing.put("statusBarColor", btnHex.toUpperCase(Locale.US));
-                        Integer parsedBtn = parseOptionalHexColor(btnHex);
-                        if (parsedBtn != null) {
-                            existing.put("statusBarIsLight", isLightColorInt(parsedBtn));
+                    long remoteRev = extractRevisionMs(remote);
+                    boolean isNewerRevision = remoteRev > existingRev;
+                    // Replace stale cache when server/Firestore is at least as new (or has no existing cache)
+                    if (existingRev == 0L || remoteRev >= existingRev) {
+                        JSONObject nextObj = copyNormalizedThemeObject(remote);
+                        String nextJson = nextObj.toString();
+                        boolean changed = !nextJson.equals(cachedJson);
+                        prefs.edit().putString(THEME_PREFS_KEY_JSON, nextJson).apply();
+                        if (isNewerRevision || changed) {
+                            clearWebViewCacheOnUiThread();
                         }
-                        String deep = darkenHexColorString(btnHex, 0.56);
-                        if (!deep.isEmpty()) existing.put("brandDeepBg", deep);
+                        applyNativeThemeFromJson(nextJson);
+                        dispatchNativeThemeSyncedToWebView(nextJson);
                     }
-                    String mergedJson = existing.toString();
-                    prefs.edit().putString(THEME_PREFS_KEY_JSON, mergedJson).apply();
-                    applyNativeThemeFromJson(mergedJson);
-                    dispatchNativeThemeSyncedToWebView(mergedJson);
                 }
             } catch (Throwable ignored) {
                 // Non-blocking background sync
@@ -757,8 +942,14 @@ public class MainActivity extends BridgeActivity {
             if (themeJson == null || themeJson.trim().isEmpty()) return false;
             try {
                 JSONObject json = new JSONObject(themeJson);
+                JSONObject normalized = copyNormalizedThemeObject(json);
                 SharedPreferences prefs = getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE);
-                SharedPreferences.Editor editor = prefs.edit().putString(THEME_PREFS_KEY_JSON, json.toString());
+                String previousJson = prefs.getString(THEME_PREFS_KEY_JSON, "");
+                long prevRev = (previousJson != null && !previousJson.isEmpty())
+                    ? extractRevisionMs(new JSONObject(previousJson))
+                    : 0L;
+                long incomingRev = extractRevisionMs(normalized);
+                SharedPreferences.Editor editor = prefs.edit();
                 String apiUrl = json.optString("appearanceApiUrl", "").trim();
                 String firestoreUrl = json.optString("firestoreRestUrl", "").trim();
                 if (apiUrl.startsWith("https://")) {
@@ -767,8 +958,17 @@ public class MainActivity extends BridgeActivity {
                 if (firestoreUrl.startsWith("https://")) {
                     editor.putString(THEME_PREFS_KEY_FIRESTORE_URL, firestoreUrl);
                 }
-                editor.apply();
-                applyNativeThemeFromJson(json.toString());
+                if (prevRev == 0L || incomingRev >= prevRev) {
+                    String nextStr = normalized.toString();
+                    editor.putString(THEME_PREFS_KEY_JSON, nextStr);
+                    editor.apply();
+                    if (incomingRev > prevRev) {
+                        clearWebViewCacheOnUiThread();
+                    }
+                    applyNativeThemeFromJson(nextStr);
+                } else {
+                    editor.apply();
+                }
                 return true;
             } catch (Throwable err) {
                 return false;
@@ -1326,8 +1526,32 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
 
+        private String computeFileSha256Hex(File file) {
+            try (InputStream fis = new BufferedInputStream(new java.io.FileInputStream(file))) {
+                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    md.update(buf, 0, n);
+                }
+                byte[] digest = md.digest();
+                StringBuilder sb = new StringBuilder(digest.length * 2);
+                for (byte b : digest) {
+                    sb.append(String.format("%02x", b & 0xff));
+                }
+                return sb.toString();
+            } catch (Throwable err) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public boolean downloadAndInstall(String rawApkUrl, String rawVersion) {
+            return downloadAndInstallVerified(rawApkUrl, rawVersion, "");
+        }
+
+        @JavascriptInterface
+        public boolean downloadAndInstallVerified(String rawApkUrl, String rawVersion, String rawExpectedSha256) {
             if (rawApkUrl == null || rawApkUrl.trim().isEmpty()) {
                 emitUpdateEvent("error", 0, 0, 0, "Missing APK download URL.");
                 return false;
@@ -1338,6 +1562,7 @@ public class MainActivity extends BridgeActivity {
 
             final String safeVersion = (rawVersion == null ? "latest" : rawVersion.replaceAll("[^0-9A-Za-z._-]", ""));
             final String startUrl = rawApkUrl.trim();
+            final String expectedSha = rawExpectedSha256 == null ? "" : rawExpectedSha256.trim().toLowerCase();
 
             updateExecutor.execute(() -> {
                 HttpURLConnection conn = null;
@@ -1409,16 +1634,16 @@ public class MainActivity extends BridgeActivity {
                         }
                         if (code != HttpURLConnection.HTTP_OK) {
                             if (code == 401 || code == 403) {
-                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Server requires browser session verification.");
+                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "HTTP " + code + ": Server requires browser session verification for " + currentUrl);
                                 return;
                             }
-                            throw new IllegalStateException("HTTP " + code);
+                            throw new IllegalStateException("Download failed with HTTP " + code + " from " + currentUrl);
                         }
                         break;
                     }
 
                     if (conn == null) {
-                        throw new IllegalStateException("Too many redirects while downloading APK.");
+                        throw new IllegalStateException("Too many redirects while downloading APK from " + startUrl);
                     }
 
                     String resolvedUrlAfterConnect = conn.getURL() != null ? conn.getURL().toString() : currentUrl;
@@ -1429,7 +1654,7 @@ public class MainActivity extends BridgeActivity {
                         contentType.contains("application/json") ||
                         contentType.contains("text/plain")
                     ) {
-                        emitUpdateEvent("cookie_blocked", 0, 0, 0, "Server returned HTML instead of APK package.");
+                        emitUpdateEvent("cookie_blocked", 0, 0, 0, "Expected APK binary but server returned Content-Type '" + contentType + "' from " + resolvedUrlAfterConnect);
                         return;
                     }
 
@@ -1490,7 +1715,13 @@ public class MainActivity extends BridgeActivity {
                     }
 
                     if (!magicChecked || receivedBytes < 50_000 || (totalBytes > 0 && receivedBytes < totalBytes)) {
-                        emitUpdateEvent("error", 0, receivedBytes, Math.max(totalBytes, 0), "Incomplete APK download.");
+                        emitUpdateEvent(
+                            "error",
+                            0,
+                            receivedBytes,
+                            Math.max(totalBytes, 0),
+                            "Incomplete APK download: received " + receivedBytes + " of " + (totalBytes > 0 ? totalBytes : 0) + " bytes."
+                        );
                         return;
                     }
 
@@ -1498,6 +1729,23 @@ public class MainActivity extends BridgeActivity {
                         copyFileStream(partFile, finalFile);
                         //noinspection ResultOfMethodCallIgnored
                         partFile.delete();
+                    }
+
+                    if (!expectedSha.isEmpty()) {
+                        String actualSha = computeFileSha256Hex(finalFile);
+                        if (actualSha.isEmpty() || !expectedSha.equals(actualSha)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            finalFile.delete();
+                            pendingInstallApk = null;
+                            emitUpdateEvent(
+                                "error",
+                                0,
+                                receivedBytes,
+                                Math.max(totalBytes, 0),
+                                "APK SHA-256 verification failed (expected " + expectedSha.substring(0, Math.min(12, expectedSha.length())) + ", got " + actualSha.substring(0, Math.min(12, actualSha.length())) + ")."
+                            );
+                            return;
+                        }
                     }
 
                     if (!isVerifiedApkPackage(finalFile)) {
@@ -1509,7 +1757,7 @@ public class MainActivity extends BridgeActivity {
                             0,
                             0,
                             0,
-                            "APK signature verification failed. Unverified package blocked for your security."
+                            "APK signature or package ID verification failed. Unverified package blocked for your security."
                         );
                         return;
                     }

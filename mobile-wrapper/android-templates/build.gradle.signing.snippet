@@ -21,8 +21,21 @@ signingConfigs {
 }
 buildTypes {
     release {
-        signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+        if (hasReleaseKeystore) {
+            signingConfig signingConfigs.release
+        }
         minifyEnabled false
         proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    }
+}
+
+// Fail fast instead of silently falling back to debug or unsigned release output
+tasks.configureEach { task ->
+    if ((task.name == 'assembleRelease' || task.name == 'bundleRelease') && !hasReleaseKeystore) {
+        task.doFirst {
+            throw new GradleException(
+                "Missing original Android release signing credentials (ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Refusing to fall back to debug signing."
+            )
+        }
     }
 }

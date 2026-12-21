@@ -166,6 +166,7 @@ import {
   savePublicShareOriginSetting,
   seedStarterCatalogIfEmpty,
   submitWalletTopupRequest,
+  updatePaymentSettingFields,
   updateUserProfile,
   uploadWinnerMediaFile,
   upsertUserAppUpdateStatus,
@@ -384,14 +385,23 @@ export default function App() {
   const [winnerMedia, setWinnerMedia] = useState<WinnerMediaItem[]>([]);
   const [publicConfirmedTickets, setPublicConfirmedTickets] = useState<Ticket[]>([]);
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(() => {
+    const cached = loadCachedAppearanceSettings();
     const initial: PaymentSettings = {
       ...DEFAULT_PAYMENT_SETTINGS,
-      ...(loadCachedAppearanceSettings() || {}),
+      ...(cached || {}),
     };
-    applyAppearanceToDocument(initial);
+    applyAppearanceToDocument(initial, {
+      updatedAtMs: Math.max(cached?.updatedAtMs || 0, cached?.themeRevision || 0),
+    });
     return initial;
   });
-  const latestThemeUpdatedAtMsRef = useRef<number>(0);
+  const latestThemeUpdatedAtMsRef = useRef<number>(
+    (() => {
+      const cached = loadCachedAppearanceSettings();
+      return Math.max(cached?.updatedAtMs || 0, cached?.themeRevision || 0);
+    })()
+  );
+  const latestPaymentSettingsUpdatedAtMsRef = useRef<number>(0);
   const refreshLiveAppearanceRef = useRef<((force?: boolean) => void) | null>(null);
   const refreshLiveCatalogRef = useRef<((force?: boolean) => void) | null>(null);
   const [rawFirestoreAndroidVersion, setRawFirestoreAndroidVersion] = useState<string | null>(null);
@@ -2404,26 +2414,70 @@ export default function App() {
     );
 
     const applyIncomingPaymentSettings = (rawData: PaymentSettings, updatedMsHint = 0) => {
-      const docUpdatedMs =
+      const firestoreUpdatedMs =
         typeof (rawData as { updatedAt?: { toMillis?: () => number } })?.updatedAt?.toMillis === 'function'
           ? (rawData as { updatedAt: { toMillis: () => number } }).updatedAt.toMillis()
           : updatedMsHint;
-      if (docUpdatedMs > 0) {
-        if (docUpdatedMs < latestThemeUpdatedAtMsRef.current) {
+      const revMs =
+        typeof rawData.themeRevision === 'number' && Number.isFinite(rawData.themeRevision)
+          ? rawData.themeRevision
+          : 0;
+      // Only guard full Firestore payment settings against strictly older Firestore writes,
+      // never against theme-poll timestamps from /api/public/appearance or localStorage cache.
+      if (firestoreUpdatedMs > 0) {
+        if (firestoreUpdatedMs < latestPaymentSettingsUpdatedAtMsRef.current) {
           return;
         }
-        latestThemeUpdatedAtMsRef.current = docUpdatedMs;
+        latestPaymentSettingsUpdatedAtMsRef.current = firestoreUpdatedMs;
+      }
+      const themeEffectiveMs = Math.max(firestoreUpdatedMs || 0, revMs);
+      const keepNewerTheme =
+        themeEffectiveMs > 0 && themeEffectiveMs < latestThemeUpdatedAtMsRef.current;
+      if (!keepNewerTheme && themeEffectiveMs > latestThemeUpdatedAtMsRef.current) {
+        latestThemeUpdatedAtMsRef.current = themeEffectiveMs;
       }
       setRawFirestoreAndroidVersion(
         typeof rawData.androidLatestVersion === 'string' ? rawData.androidLatestVersion : ''
       );
-      const mergedSettings: PaymentSettings = {
-        ...DEFAULT_PAYMENT_SETTINGS,
-        ...rawData,
-      };
-      setPaymentSettings(mergedSettings);
-      saveCachedAppearanceSettings(mergedSettings);
-      const fromFirestoreOrigin = normalizeCustomPublicOrigin(mergedSettings.publicShareOrigin);
+      setPaymentSettings((prev) => {
+        const mergedSettings: PaymentSettings = keepNewerTheme
+          ? {
+              ...DEFAULT_PAYMENT_SETTINGS,
+              ...rawData,
+              ticketPriceColor: prev.ticketPriceColor,
+              buyButtonColor: prev.buyButtonColor,
+              textColor: prev.textColor,
+              ticketPriceFontFamily: prev.ticketPriceFontFamily,
+              ticketPriceFontWeight: prev.ticketPriceFontWeight,
+              ticketPriceItalic: prev.ticketPriceItalic,
+              ticketPriceSize: prev.ticketPriceSize,
+              appFontStyle: prev.appFontStyle,
+              appFontScale: prev.appFontScale,
+              appFontWeight: prev.appFontWeight,
+              headingFontSizePx: prev.headingFontSizePx,
+              subtitleFontSizePx: prev.subtitleFontSizePx,
+              paragraphFontSizePx: prev.paragraphFontSizePx,
+              buttonFontSizePx: prev.buttonFontSizePx,
+              buttonPriceTextSizePx: prev.buttonPriceTextSizePx,
+              labelFontSizePx: prev.labelFontSizePx,
+              navFontSizePx: prev.navFontSizePx,
+              lineHeight: prev.lineHeight,
+              letterSpacingEm: prev.letterSpacingEm,
+              mobileFontScale: prev.mobileFontScale,
+              tabletFontScale: prev.tabletFontScale,
+              themeRevision: prev.themeRevision,
+            }
+          : {
+              ...DEFAULT_PAYMENT_SETTINGS,
+              ...rawData,
+            };
+        saveCachedAppearanceSettings(
+          mergedSettings,
+          keepNewerTheme ? latestThemeUpdatedAtMsRef.current : themeEffectiveMs
+        );
+        return mergedSettings;
+      });
+      const fromFirestoreOrigin = normalizeCustomPublicOrigin(rawData.publicShareOrigin);
       if (fromFirestoreOrigin) {
         try {
           const h = new URL(fromFirestoreOrigin).hostname.toLowerCase();
@@ -2442,38 +2496,64 @@ export default function App() {
     ) => {
       if (!active || !appearanceData) return;
       const { updatedAtMs = 0, ...partial } = appearanceData;
-      if (updatedAtMs > 0 && updatedAtMs < latestThemeUpdatedAtMsRef.current) {
+      const effectiveMs = Math.max(
+        updatedAtMs || 0,
+        typeof partial.themeRevision === 'number' && Number.isFinite(partial.themeRevision)
+          ? partial.themeRevision
+          : 0
+      );
+      if (effectiveMs > 0 && effectiveMs < latestThemeUpdatedAtMsRef.current) {
         return;
       }
-      if (updatedAtMs > latestThemeUpdatedAtMsRef.current) {
-        latestThemeUpdatedAtMsRef.current = updatedAtMs;
+      if (effectiveMs > latestThemeUpdatedAtMsRef.current) {
+        latestThemeUpdatedAtMsRef.current = effectiveMs;
       }
       setPaymentSettings((prev) => {
+        const patch: Partial<PaymentSettings> = {};
+        const appearanceKeys: Array<keyof PaymentSettings> = [
+          'ticketPriceColor',
+          'buyButtonColor',
+          'textColor',
+          'ticketPriceFontFamily',
+          'ticketPriceFontWeight',
+          'ticketPriceItalic',
+          'ticketPriceSize',
+          'appFontStyle',
+          'appFontScale',
+          'appFontWeight',
+          'headingFontSizePx',
+          'subtitleFontSizePx',
+          'paragraphFontSizePx',
+          'buttonFontSizePx',
+          'buttonPriceTextSizePx',
+          'labelFontSizePx',
+          'navFontSizePx',
+          'lineHeight',
+          'letterSpacingEm',
+          'mobileFontScale',
+          'tabletFontScale',
+          'themeRevision',
+          'prizeCurrencyEnabled',
+          'prizeCurrencyCode',
+          'prizeCurrencyCustomRate',
+          'showAllCountryCurrencies',
+        ];
+        let changed = false;
+        for (const key of appearanceKeys) {
+          const nextVal = partial[key];
+          if (nextVal !== undefined && prev[key] !== nextVal) {
+            (patch as Record<string, unknown>)[key] = nextVal;
+            changed = true;
+          }
+        }
+        if (!changed) {
+          return prev;
+        }
         const next: PaymentSettings = {
           ...prev,
-          ...(partial.ticketPriceColor !== undefined ? { ticketPriceColor: partial.ticketPriceColor } : {}),
-          ...(partial.buyButtonColor !== undefined ? { buyButtonColor: partial.buyButtonColor } : {}),
-          ...(partial.ticketPriceFontFamily !== undefined
-            ? { ticketPriceFontFamily: partial.ticketPriceFontFamily }
-            : {}),
-          ...(partial.ticketPriceFontWeight !== undefined
-            ? { ticketPriceFontWeight: partial.ticketPriceFontWeight }
-            : {}),
-          ...(partial.ticketPriceItalic !== undefined ? { ticketPriceItalic: partial.ticketPriceItalic } : {}),
-          ...(partial.ticketPriceSize !== undefined ? { ticketPriceSize: partial.ticketPriceSize } : {}),
-          ...(partial.appFontStyle !== undefined ? { appFontStyle: partial.appFontStyle } : {}),
-          ...(partial.prizeCurrencyEnabled !== undefined
-            ? { prizeCurrencyEnabled: partial.prizeCurrencyEnabled }
-            : {}),
-          ...(partial.prizeCurrencyCode !== undefined ? { prizeCurrencyCode: partial.prizeCurrencyCode } : {}),
-          ...(partial.prizeCurrencyCustomRate !== undefined
-            ? { prizeCurrencyCustomRate: partial.prizeCurrencyCustomRate }
-            : {}),
-          ...(partial.showAllCountryCurrencies !== undefined
-            ? { showAllCountryCurrencies: partial.showAllCountryCurrencies }
-            : {}),
+          ...patch,
         };
-        saveCachedAppearanceSettings(next);
+        saveCachedAppearanceSettings(next, effectiveMs);
         return next;
       });
     };
@@ -2697,11 +2777,26 @@ export default function App() {
   }, [
     paymentSettings.ticketPriceColor,
     paymentSettings.buyButtonColor,
+    paymentSettings.textColor,
     paymentSettings.ticketPriceFontFamily,
     paymentSettings.ticketPriceFontWeight,
     paymentSettings.ticketPriceItalic,
     paymentSettings.ticketPriceSize,
     paymentSettings.appFontStyle,
+    paymentSettings.appFontScale,
+    paymentSettings.appFontWeight,
+    paymentSettings.headingFontSizePx,
+    paymentSettings.subtitleFontSizePx,
+    paymentSettings.paragraphFontSizePx,
+    paymentSettings.buttonFontSizePx,
+    paymentSettings.buttonPriceTextSizePx,
+    paymentSettings.labelFontSizePx,
+    paymentSettings.navFontSizePx,
+    paymentSettings.lineHeight,
+    paymentSettings.letterSpacingEm,
+    paymentSettings.mobileFontScale,
+    paymentSettings.tabletFontScale,
+    paymentSettings.themeRevision,
     publicShareOrigin,
   ]);
 
@@ -2773,7 +2868,8 @@ export default function App() {
         compareSemver(rawFirestoreAndroidVersion, navServerApkVersion) > 0
     );
 
-    const hasUpdateUrl = Boolean((paymentSettings.androidUpdateUrl || '').trim());
+    const rawUpdateUrl = (paymentSettings.androidUpdateUrl || '').trim();
+    const hasUpdateUrl = Boolean(rawUpdateUrl && rawUpdateUrl !== '/');
     const needsBumpUp =
       !rawFirestoreAndroidVersion ||
       compareSemver(publishableVersion, rawFirestoreAndroidVersion) > 0 ||
@@ -2797,16 +2893,16 @@ export default function App() {
     syncedReleaseVersionRef.current = syncToken;
 
     const nextUpdateUrl =
-      (paymentSettings.androidUpdateUrl || '').trim() ||
+      (rawUpdateUrl && rawUpdateUrl !== '/' ? rawUpdateUrl : '') ||
       resolveSafeUpdateUrl('/download?autodownload=1', paymentSettings.publicShareOrigin || publicShareOrigin);
-    void savePaymentSettings(
+    void updatePaymentSettingFields(
       {
-        ...paymentSettings,
         androidLatestVersion: nextVersion,
         androidUpdateUrl: nextUpdateUrl,
       },
       userProfile.uid,
-      userProfile.email
+      userProfile.email,
+      paymentSettings
     ).catch(() => {
       // Non-blocking: admin can still update manually from Admin Dashboard
     });
@@ -5215,7 +5311,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F4F4F7] text-zinc-900 pb-20 md:pb-0">
+    <div className="qd-themed-app min-h-screen flex flex-col bg-[#F4F4F7] pb-20 md:pb-0">
       <NativeSplashOverlay />
       <TopNav
         currentView={view}
@@ -5315,7 +5411,7 @@ export default function App() {
                 setLiveNowAlert(null);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="px-3 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+              className="qd-btn-compact px-3 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 font-extrabold cursor-pointer whitespace-nowrap"
             >
               Watch Live
             </button>
@@ -5335,13 +5431,13 @@ export default function App() {
         {updateSuccessBanner && (
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3 shadow-xs">
-              <div className="flex items-start gap-2.5 text-xs sm:text-sm text-emerald-950">
+              <div className="flex items-start gap-2.5 text-emerald-950 min-w-0">
                 <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-700 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-extrabold">
+                <div className="min-w-0">
+                  <div className="qd-heading-sm text-emerald-950">
                     Update Successful · v{updateSuccessBanner.version}
                   </div>
-                  <div className="text-xs text-emerald-900 mt-0.5">
+                  <div className="qd-paragraph text-emerald-900 mt-0.5 break-words">
                     {updateSuccessBanner.message}
                   </div>
                 </div>
@@ -5361,11 +5457,11 @@ export default function App() {
         {snapshotError && (
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5">
             <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5 text-xs text-red-900">
+              <div className="flex items-start gap-2.5 text-red-900 min-w-0">
                 <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-bold">Live Sync Notice</div>
-                  <div className="mt-0.5 break-all">
+                <div className="min-w-0">
+                  <div className="qd-heading-sm text-red-900">Live Sync Notice</div>
+                  <div className="qd-paragraph text-red-900 mt-0.5 break-words">
                     A realtime database listener reported an error. You can dismiss or reload to reconnect.
                   </div>
                 </div>
@@ -5374,10 +5470,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => window.location.reload()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-700 text-white text-xs font-bold hover:bg-red-800 cursor-pointer"
+                  className="qd-btn-compact inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-700 text-white hover:bg-red-800 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Reconnect
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                  <span>Reconnect</span>
                 </button>
                 <button
                   type="button"
@@ -5427,19 +5523,19 @@ export default function App() {
               <div className="bg-gradient-to-r from-zinc-950 via-rose-950 to-zinc-950 border-b border-rose-500/30 text-white">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider shrink-0">
+                    <span className="qd-label inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-extrabold uppercase tracking-wider shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                       {upcomingScheduledEntry.userTicketCount > 0
                         ? 'YOUR DRAW COUNTDOWN'
                         : 'SCHEDULED DRAW'}
                     </span>
-                    <span className="text-xs sm:text-sm font-bold text-white truncate">
+                    <span className="qd-paragraph font-bold text-white truncate">
                       {scheduledPrize.title}
                     </span>
-                    <span className="text-xs font-mono-tabular text-amber-300 font-semibold">
+                    <span className="qd-label font-mono-tabular text-amber-300 font-semibold">
                       · <CountdownTimer targetIso={scheduledPrize.drawScheduledAt} compact />
                     </span>
-                    <span className="hidden sm:inline text-[11px] text-zinc-300">
+                    <span className="qd-label hidden sm:inline text-zinc-300">
                       · {formatPktDateTime(scheduledPrize.drawScheduledAt)}
                     </span>
                   </div>
@@ -5450,9 +5546,9 @@ export default function App() {
                       setView('live-draws');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                    className="qd-btn-compact inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                   >
-                    <Radio className="w-3.5 h-3.5 text-rose-700" />
+                    <Radio className="w-3.5 h-3.5 text-rose-700 shrink-0" />
                     <span>View Draw</span>
                   </button>
                 </div>
@@ -5489,21 +5585,21 @@ export default function App() {
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-white text-[11px] font-extrabold uppercase tracking-wider shrink-0 ${
+                    className={`qd-label inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-white font-extrabold uppercase tracking-wider shrink-0 ${
                       isRevealedBroadcast ? 'bg-emerald-600' : 'bg-rose-600'
                     }`}
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                     {isRevealedBroadcast ? 'WINNER ANNOUNCED' : 'LIVE NOW'}
                   </span>
-                  <span className="text-xs sm:text-sm font-bold text-white truncate">
+                  <span className="qd-paragraph font-bold text-white truncate">
                     {liveTitle}
                   </span>
-                  <span className="text-xs font-mono-tabular text-amber-300 font-semibold">
+                  <span className="qd-label font-mono-tabular text-amber-300 font-semibold">
                     · {livePhaseLabel}
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-mono-tabular text-zinc-200 shrink-0">
-                    <Users className="w-3 h-3 text-emerald-400" />
+                  <span className="qd-label inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 font-mono-tabular text-zinc-200 shrink-0">
+                    <Users className="w-3 h-3 text-emerald-400 shrink-0" />
                     {Math.max(1, liveViewerCount)} Online
                   </span>
                 </div>
@@ -5525,7 +5621,7 @@ export default function App() {
                     setView('live-draws');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                  className="qd-btn-compact inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                 >
                   {isRevealedBroadcast ? (
                     <>
@@ -5553,10 +5649,10 @@ export default function App() {
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <div>
-                  <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 font-display">
+                  <h2 className="qd-heading font-display">
                     {t('home.activeCampaigns')}
                   </h2>
-                  <p className="text-xs sm:text-sm text-zinc-600 mt-0.5">
+                  <p className="qd-paragraph mt-0.5">
                     {startingFromPricePkr !== null
                       ? `${t('home.ticketsStartingFrom')} ${formatMoney(startingFromPricePkr)} · `
                       : ''}
@@ -5580,10 +5676,10 @@ export default function App() {
                       <button
                         key={cat}
                         onClick={() => setCategoryFilter(cat)}
-                        className={`px-3.5 py-1.5 text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`qd-btn-compact px-3.5 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           categoryFilter === cat
                             ? 'bg-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)]'
-                            : 'text-zinc-600 hover:text-zinc-900'
+                            : 'text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)]'
                         }`}
                       >
                         {translateCategory(cat)}
@@ -5620,10 +5716,10 @@ export default function App() {
                 </div>
               ) : filteredPrizes.length === 0 ? (
                 <div className="bg-white border border-zinc-200 rounded-3xl p-10 text-center space-y-4">
-                  <h3 className="text-lg font-bold text-zinc-900">
+                  <h3 className="qd-subtitle">
                     Campaign Catalog Ready to Publish
                   </h3>
-                  <p className="text-sm text-zinc-600 max-w-lg mx-auto">
+                  <p className="qd-paragraph max-w-lg mx-auto">
                     {isAdmin
                       ? 'Publish the starter PKR campaigns to open ticket purchases.'
                       : 'Sign in with the administrator account to publish the starter PKR campaigns.'}
@@ -5634,7 +5730,7 @@ export default function App() {
                         userProfile &&
                         seedStarterCatalogIfEmpty(userProfile.uid, userProfile.email)
                       }
-                      className="px-6 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-full cursor-pointer"
+                      className="qd-btn-text px-6 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] rounded-full cursor-pointer"
                     >
                       Publish Starter Campaigns
                     </button>
@@ -5644,7 +5740,7 @@ export default function App() {
                         setAuthModalMode('login');
                         setAuthModalOpen(true);
                       }}
-                      className="px-6 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-sm font-bold rounded-full cursor-pointer"
+                      className="qd-btn-text px-6 py-3 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] rounded-full cursor-pointer"
                     >
                       Sign In to Continue
                     </button>
@@ -5679,7 +5775,7 @@ export default function App() {
                       ))}
                     </div>
                   ) : (
-                    <div className="bg-white border border-zinc-200 rounded-2xl p-6 text-center text-sm text-zinc-600">
+                    <div className="qd-paragraph bg-white border border-zinc-200 rounded-2xl p-6 text-center">
                       {soldOutPendingDrawPrizes.length > 0
                         ? 'All campaigns in this category are currently sold out or completed. See the sections below.'
                         : 'All campaigns in this category have completed draws. See the Winner Prizes section below.'}
@@ -5700,21 +5796,21 @@ export default function App() {
                         <div className="bg-rose-50/40 border border-rose-200/80 rounded-3xl p-5 sm:p-6 space-y-5">
                           <div className="flex items-start justify-between gap-3">
                             <div>
-                              <h3 className="text-lg sm:text-xl font-extrabold text-zinc-900 font-display flex items-center gap-2">
+                              <h3 className="qd-heading-sm font-display flex items-center gap-2">
                                 <span className="w-2.5 h-2.5 rounded-full bg-[#F43F5E] shrink-0" />
                                 <span>Sold Out Prizes</span>
-                                <span className="text-xs font-mono-tabular font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-[#F43F5E]">
+                                <span className="qd-label font-mono-tabular px-2.5 py-0.5 rounded-full bg-rose-100 text-[#F43F5E]">
                                   {soldOutPendingDrawPrizes.length}
                                 </span>
                               </h3>
-                              <p className="text-xs text-zinc-600 mt-1">
+                              <p className="qd-paragraph mt-1">
                                 100% sold campaigns counting down to their live draw.
                               </p>
                             </div>
                             <button
                               type="button"
                               onClick={() => setView('live-draws')}
-                              className="text-xs font-bold text-[#F43F5E] hover:underline whitespace-nowrap shrink-0 cursor-pointer pt-1"
+                              className="qd-btn-compact text-[#F43F5E] hover:underline whitespace-nowrap shrink-0 cursor-pointer pt-1"
                             >
                               Open Draws
                             </button>
@@ -5751,21 +5847,21 @@ export default function App() {
                         <div className="bg-emerald-50/45 border border-emerald-200/80 rounded-3xl p-5 sm:p-6 space-y-5">
                           <div className="flex items-start justify-between gap-3">
                             <div>
-                              <h3 className="text-lg sm:text-xl font-extrabold text-zinc-900 font-display flex items-center gap-2">
+                              <h3 className="qd-heading-sm font-display flex items-center gap-2">
                                 <Trophy className="w-5 h-5 text-emerald-700 shrink-0" />
                                 <span>Winner Prizes</span>
-                                <span className="text-xs font-mono-tabular font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                <span className="qd-label font-mono-tabular px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
                                   {winnerAnnouncedPrizes.length}
                                 </span>
                               </h3>
-                              <p className="text-xs text-zinc-600 mt-1">
+                              <p className="qd-paragraph mt-1">
                                 Completed draws showing official winner name &amp; ticket number.
                               </p>
                             </div>
                             <button
                               type="button"
                               onClick={() => setView('winners')}
-                              className="text-xs font-bold text-emerald-800 hover:underline whitespace-nowrap shrink-0 cursor-pointer pt-1"
+                              className="qd-btn-compact text-emerald-800 hover:underline whitespace-nowrap shrink-0 cursor-pointer pt-1"
                             >
                               All Winners
                             </button>
@@ -5813,20 +5909,20 @@ export default function App() {
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-extrabold text-zinc-900 font-display flex items-center gap-2">
+                  <h2 className="qd-heading-sm font-display flex items-center gap-2">
                     <Trophy className="w-5 h-5 text-[#F43F5E]" />
                     Completed Winners
                   </h2>
                   <button
                     onClick={() => setView('winners')}
-                    className="text-xs font-bold text-[var(--qd-accent)] hover:underline cursor-pointer"
+                    className="qd-btn-compact text-[var(--qd-accent)] hover:underline cursor-pointer"
                   >
                     All Winners & Proofs
                   </button>
                 </div>
 
                 {draws.length === 0 ? (
-                  <div className="bg-white border border-zinc-200 rounded-2xl p-6 text-sm text-zinc-600">
+                  <div className="qd-paragraph bg-white border border-zinc-200 rounded-2xl p-6">
                     Completed draw winners, winning ticket serial numbers, and permanent SHA-256 verification proofs are archived here after every live draw.
                   </div>
                 ) : (
@@ -5866,19 +5962,19 @@ export default function App() {
                             </span>
                           </div>
                           <div className="min-w-0 flex-1 space-y-1">
-                            <div className="text-sm font-bold text-zinc-900 font-display truncate">
+                            <div className="qd-subtitle font-display truncate">
                               {d.prizeTitle}
                             </div>
-                            <div className="text-xs font-mono-tabular font-semibold text-emerald-800">
+                            <div className="qd-label font-mono-tabular text-emerald-800">
                               Prize Value: {formatMoney(d.prizeValuePkr)}
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100">
-                              <div className="text-xs text-zinc-600 truncate">
+                              <div className="qd-label text-[var(--qd-text-muted)] truncate">
                                 Winner:{' '}
-                                <strong className="text-zinc-900">{d.winnerDisplayName}</strong>
+                                <strong className="text-[var(--qd-text-color)]">{d.winnerDisplayName}</strong>
                               </div>
                               <div className="inline-flex items-center gap-1.5 shrink-0">
-                                <span className="font-mono-tabular text-xs font-extrabold text-[var(--qd-accent)]">
+                                <span className="qd-label font-mono-tabular font-extrabold text-[var(--qd-accent)]">
                                   {d.winningTicketNumber}
                                 </span>
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
@@ -5897,24 +5993,24 @@ export default function App() {
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-10">
               <div className="bg-white border border-zinc-200 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1 max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--qd-accent)]">
-                    <ShieldCheck className="w-4 h-4" />
+                  <div className="qd-label inline-flex items-center gap-1.5 font-bold text-[var(--qd-accent)]">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
                     Worldwide Cards · Zero Overselling · Immutable Draw Proofs
                   </div>
-                  <p className="text-xs sm:text-sm text-zinc-600">
+                  <p className="qd-paragraph">
                     Every ticket serial number is atomically locked, international card and PKR wallet payments are verified before draw entry, and completed results cannot be altered.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   <button
                     onClick={() => handleNavigate('faq')}
-                    className="px-5 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-bold rounded-full whitespace-nowrap shrink-0 cursor-pointer"
+                    className="qd-btn-compact px-5 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-[var(--qd-text-color)] rounded-full whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Customer Support
                   </button>
                   <button
                     onClick={() => setView('rules')}
-                    className="px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-full whitespace-nowrap shrink-0 cursor-pointer"
+                    className="qd-btn-compact px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] rounded-full whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Official Rules &amp; Terms
                   </button>
@@ -6161,18 +6257,18 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-zinc-200 bg-white mt-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-4 text-xs text-zinc-500">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-4 text-[var(--qd-text-muted)]">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="flex flex-col items-start gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <BrandLogo size="sm" showWordmark />
-                <span>
+                <span className="qd-label text-[var(--qd-text-muted)]">
                   · {t('footer.pricesIn')} {activeCurrencyCode} · {t('footer.globalCards')}
                 </span>
                 <button
                   type="button"
                   onClick={() => setAboutModalOpen(true)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold font-mono-tabular cursor-pointer transition-colors ${
+                  className={`qd-label inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono-tabular cursor-pointer transition-colors ${
                     navAppUpdateState.hasUpdate
                       ? 'bg-[#FF2A6D]/10 text-[#C9184A] border border-[#FF2A6D]/30 hover:bg-[#FF2A6D]/20'
                       : 'bg-[var(--qd-accent-soft)] text-[var(--qd-accent)] border border-[var(--qd-accent-border)] hover:bg-[var(--qd-accent-soft-hover)]'
@@ -6180,7 +6276,7 @@ export default function App() {
                 >
                   <span>v{navAppUpdateState.installedVersion}</span>
                   {INSTALLED_MOBILE_APP_VERSION !== navAppUpdateState.installedVersion && (
-                    <span className="text-[10px] font-semibold text-zinc-600">
+                    <span className="text-[10px] font-semibold text-[var(--qd-text-muted)]">
                       (Web v{INSTALLED_MOBILE_APP_VERSION})
                     </span>
                   )}
@@ -6194,44 +6290,44 @@ export default function App() {
               <FooterWebShare publicShareOrigin={publicShareOrigin} />
             </div>
             <div className="flex flex-wrap items-center gap-5">
-              <button onClick={() => handleNavigate('home')} className="hover:text-zinc-900 cursor-pointer">
+              <button onClick={() => handleNavigate('home')} className="qd-nav-link text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)] cursor-pointer">
                 {t('nav.win')}
               </button>
-              <button onClick={() => handleNavigate('live-draws')} className="hover:text-zinc-900 cursor-pointer">
+              <button onClick={() => handleNavigate('live-draws')} className="qd-nav-link text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)] cursor-pointer">
                 {t('nav.draws')}
               </button>
-              <button onClick={() => handleNavigate('winners')} className="hover:text-zinc-900 cursor-pointer">
+              <button onClick={() => handleNavigate('winners')} className="qd-nav-link text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)] cursor-pointer">
                 {t('nav.winners')}
               </button>
-              <button onClick={() => handleNavigate('faq')} className="hover:text-zinc-900 cursor-pointer">
+              <button onClick={() => handleNavigate('faq')} className="qd-nav-link text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)] cursor-pointer">
                 {t('nav.supportFaq')}
               </button>
-              <button onClick={() => handleNavigate('rules')} className="hover:text-zinc-900 cursor-pointer">
+              <button onClick={() => handleNavigate('rules')} className="qd-nav-link text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)] cursor-pointer">
                 {t('footer.rulesRefund')}
               </button>
-              <button onClick={() => handleNavigate('download')} className="hover:text-[var(--qd-accent)] font-semibold cursor-pointer">
+              <button onClick={() => handleNavigate('download')} className="qd-nav-link text-[var(--qd-accent)] hover:underline font-semibold cursor-pointer">
                 {t('footer.mobileAppDownload')}
               </button>
-              <button onClick={() => setAboutModalOpen(true)} className="hover:text-zinc-900 cursor-pointer">
+              <button onClick={() => setAboutModalOpen(true)} className="qd-nav-link text-[var(--qd-text-muted)] hover:text-[var(--qd-text-color)] cursor-pointer">
                 {t('nav.about')}
               </button>
               <PWAInstallButton variant="footer" />
             </div>
           </div>
 
-          <div className="pt-4 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-zinc-700">{t('footer.customerSupport')}</span>
+          <div className="pt-4 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span className="qd-label font-semibold text-[var(--qd-text-color)]">{t('footer.customerSupport')}</span>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <a
                 href={SUPPORT_EMAIL_HREF}
-                className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-[var(--qd-accent)] transition-colors"
+                className="qd-label inline-flex items-center gap-1.5 font-medium text-[var(--qd-text-color)] hover:text-[var(--qd-accent)] transition-colors"
               >
                 <Mail className="w-3.5 h-3.5 text-[var(--qd-accent)]" />
                 {SUPPORT_EMAIL}
               </a>
               <a
                 href={SUPPORT_PHONE_HREF}
-                className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-emerald-800 tabular-nums transition-colors"
+                className="qd-label inline-flex items-center gap-1.5 font-medium text-[var(--qd-text-color)] hover:text-emerald-800 tabular-nums transition-colors"
               >
                 <Phone className="w-3.5 h-3.5 text-emerald-700" />
                 {SUPPORT_PHONE_DISPLAY}

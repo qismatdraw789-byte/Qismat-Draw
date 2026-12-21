@@ -1,0 +1,14 @@
+{
+  "updatedAtMs": 1797867836257,
+  "ticketPriceColor": "#FF4D4D",
+  "buyButtonColor": "#312ECB",
+  "ticketPriceFontFamily": "mono",
+  "ticketPriceFontWeight": "black",
+  "ticketPriceItalic": false,
+  "ticketPriceSize": "large",
+  "appFontStyle": "default",
+  "prizeCurrencyEnabled": false,
+  "prizeCurrencyCode": "PKR",
+  "prizeCurrencyCustomRate": 0,
+  "showAllCountryCurrencies": false
+}

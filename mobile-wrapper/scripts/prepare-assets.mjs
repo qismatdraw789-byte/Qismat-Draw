@@ -26,8 +26,17 @@ copyRequired('pwa-maskable-512x512.png', 'icon-foreground.png');
 copyRequired('splash-screen.jpg', 'splash.jpg');
 copyRequired('splash-screen.jpg', 'splash-dark.jpg');
 
-const hasAndroid = fs.existsSync(path.join(wrapperDir, 'android'));
-const hasIos = fs.existsSync(path.join(wrapperDir, 'ios'));
+const requestedPlatform = (
+  process.env.CAP_ASSETS_PLATFORM ||
+  (process.argv.includes('--android') ? 'android' : process.argv.includes('--ios') ? 'ios' : 'all')
+)
+  .trim()
+  .toLowerCase();
+const includeAndroid = requestedPlatform === 'all' || requestedPlatform === 'android';
+const includeIos = requestedPlatform === 'all' || requestedPlatform === 'ios';
+
+const hasAndroid = includeAndroid && fs.existsSync(path.join(wrapperDir, 'android'));
+const hasIos = includeIos && fs.existsSync(path.join(wrapperDir, 'ios'));
 const platformFlags = [
   hasAndroid ? '--android' : '',
   hasIos ? '--ios' : '',
@@ -37,10 +46,19 @@ const platformFlags = [
 
 if (platformFlags) {
   console.log(`Generating native icons and splash screens (${platformFlags}) via @capacitor/assets...`);
-  execSync(
-    `npx capacitor-assets generate ${platformFlags} --iconBackgroundColor "#04145E" --iconBackgroundColorDark "#04145E" --splashBackgroundColor "#04145E" --splashBackgroundColorDark "#04145E"`,
-    { cwd: wrapperDir, stdio: 'inherit' }
-  );
+  try {
+    execSync(
+      `npx capacitor-assets generate ${platformFlags} --iconBackgroundColor "#04145E" --iconBackgroundColorDark "#04145E" --splashBackgroundColor "#04145E" --splashBackgroundColorDark "#04145E"`,
+      { cwd: wrapperDir, stdio: 'inherit' }
+    );
+  } catch (err) {
+    console.error(
+      `Error: @capacitor/assets failed while generating (${platformFlags}) resources: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    process.exit(1);
+  }
 
   if (hasAndroid) {
     const anydpiDir = path.join(wrapperDir, 'android/app/src/main/res/mipmap-anydpi-v26');

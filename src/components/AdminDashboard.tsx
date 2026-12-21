@@ -16,6 +16,7 @@ import {
   Link2,
   Mail,
   Minus,
+  Monitor,
   Palette,
   Phone,
   Plus,
@@ -26,6 +27,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
+  Tablet,
   Ticket as TicketIcon,
   Trash2,
   Trophy,
@@ -36,19 +39,41 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  APP_FONT_SIZE_PRESET_OPTIONS,
   APP_FONT_STYLE_OPTIONS,
+  APP_FONT_WEIGHT_OPTIONS,
+  applyAppearanceToDocument,
+  buildThemeCssVariableRecord,
   BUY_BUTTON_COLOR_PRESETS,
+  DEFAULT_APP_FONT_SCALE,
   DEFAULT_APP_FONT_STYLE,
+  DEFAULT_APP_FONT_WEIGHT,
+  DEFAULT_BUTTON_FONT_SIZE_PX,
+  DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX,
   DEFAULT_BUY_BUTTON_COLOR,
+  DEFAULT_HEADING_FONT_SIZE_PX,
+  DEFAULT_LABEL_FONT_SIZE_PX,
+  DEFAULT_LETTER_SPACING_EM,
+  DEFAULT_LINE_HEIGHT,
+  DEFAULT_MOBILE_FONT_SCALE,
+  DEFAULT_NAV_FONT_SIZE_PX,
+  DEFAULT_PARAGRAPH_FONT_SIZE_PX,
+  DEFAULT_SUBTITLE_FONT_SIZE_PX,
+  DEFAULT_TABLET_FONT_SCALE,
+  DEFAULT_TEXT_COLOR,
   DEFAULT_TICKET_PRICE_COLOR,
   DEFAULT_TICKET_PRICE_FONT_FAMILY,
   DEFAULT_TICKET_PRICE_FONT_WEIGHT,
   DEFAULT_TICKET_PRICE_ITALIC,
   DEFAULT_TICKET_PRICE_SIZE,
+  getAppFontCssPair,
   getTicketPriceClassName,
   isLightHexColor,
+  normalizeBoundedNumber,
   normalizeHexColor,
   resolveAppearanceSettings,
+  saveCachedAppearanceSettings,
+  TEXT_COLOR_PRESETS,
   TICKET_PRICE_COLOR_PRESETS,
   TICKET_PRICE_FONT_FAMILY_OPTIONS,
   TICKET_PRICE_FONT_WEIGHT_OPTIONS,
@@ -101,12 +126,14 @@ import {
   restoreAllActiveSoldTicketsByAdmin,
   restoreSoldTicketByAdmin,
   saveMaintenanceSettings,
-  savePaymentSettings,
   seedStarterCatalogIfEmpty,
   sendAppUpdateNotificationToUsers,
   sendCustomBroadcastNotification,
   setPrizeDisabledByAdmin,
+  updateAccountsCurrencySettings,
+  updateAppearanceSettings,
   updateDrawClaimStatus,
+  updatePaymentSettingFields,
 } from '../lib/drawService';
 import {
   compareSemver,
@@ -140,8 +167,10 @@ import {
 import { fetchPublicPaymentGateways } from '../lib/paymentGatewayClient';
 import {
   fetchGharKaDastarkhwanIntegrationStatus,
+  fetchPaymentWebhookLogs,
   retryGharKaDastarkhwanWebhookEvent,
   type GharKaDastarkhwanIntegrationSummary,
+  type PaymentWebhookAuditSummary,
 } from '../lib/gharKaDastarkhwanClient';
 import { auth, formatUserFriendlyFirebaseError } from '../lib/firebase';
 import { AdminWinnerDetailsPanel } from './AdminWinnerDetailsPanel';
@@ -400,6 +429,7 @@ export function AdminDashboard({
   );
   const [confirmPaymentsSafepayClearScope, setConfirmPaymentsSafepayClearScope] =
     useState<SafepayClearScope | null>(null);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'tablet' | 'android' | 'iphone'>('desktop');
 
   // Payment Gateway, Currency & Appearance Settings Form
   const [gwForm, setGwForm] = useState<Omit<PaymentSettings, 'updatedAt'>>({
@@ -427,6 +457,24 @@ export function AdminDashboard({
     ...resolveAppearanceSettings(paymentSettings),
   });
 
+  const pendingOptionOverridesRef = useRef<Partial<Record<
+    | 'showSafepay'
+    | 'showCashmaal'
+    | 'showVolzix'
+    | 'showWallet'
+    | 'showCard'
+    | 'showGooglePay'
+    | 'showEasypaisa'
+    | 'showJazzcash'
+    | 'showBankTransfer'
+    | 'showRaast',
+    boolean
+  >>>({});
+  const [paymentOptionNotice, setPaymentOptionNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   useEffect(() => {
     setGwForm({
       ...DEFAULT_PAYMENT_SETTINGS,
@@ -441,6 +489,7 @@ export function AdminDashboard({
       showSafepay: paymentSettings.showSafepay !== false,
       showCashmaal: paymentSettings.showCashmaal === true,
       showVolzix: paymentSettings.showVolzix === true,
+      ...pendingOptionOverridesRef.current,
       cardSettlementBank: '',
       cardSettlementHolder: '',
       cardSettlementIban: '',
@@ -493,6 +542,8 @@ export function AdminDashboard({
     version: string;
     sizeBytes: number;
     url: string;
+    available: boolean;
+    sha256: string;
   } | null>(null);
   const [adminVersionInfo, setAdminVersionInfo] = useState<AppVersionApiResponse | null>(
     appVersionInfo
@@ -607,6 +658,8 @@ export function AdminDashboard({
           version: normalizeAppVersion(cfgRes.value.androidApkVersion),
           sizeBytes: cfgRes.value.androidApkSizeBytes || 0,
           url: cfgRes.value.androidApkUrl || '',
+          available: Boolean(cfgRes.value.androidApkAvailable),
+          sha256: cfgRes.value.androidApkSha256 || '',
         });
       }
       if (verRes.status === 'fulfilled' && verRes.value) {
@@ -632,13 +685,26 @@ export function AdminDashboard({
   const [gkIntegrationLoading, setGkIntegrationLoading] = useState(false);
   const [gkIntegrationError, setGkIntegrationError] = useState('');
   const [gkRetryingPaymentId, setGkRetryingPaymentId] = useState<string | null>(null);
+  const [paymentWebhookSummary, setPaymentWebhookSummary] =
+    useState<PaymentWebhookAuditSummary | null>(null);
+  const [paymentWebhookError, setPaymentWebhookError] = useState('');
 
   const loadGharKaDastarkhwanStatus = async () => {
     setGkIntegrationLoading(true);
     setGkIntegrationError('');
+    setPaymentWebhookError('');
     try {
-      const summary = await fetchGharKaDastarkhwanIntegrationStatus();
+      const [summary, webhookSummary] = await Promise.all([
+        fetchGharKaDastarkhwanIntegrationStatus(),
+        fetchPaymentWebhookLogs().catch((wErr) => {
+          setPaymentWebhookError(
+            wErr instanceof Error ? wErr.message : 'Unable to load payment webhook logs.'
+          );
+          return null;
+        }),
+      ]);
       setGkIntegrationStatus(summary);
+      if (webhookSummary) setPaymentWebhookSummary(webhookSummary);
     } catch (err) {
       setGkIntegrationError(
         err instanceof Error ? err.message : 'Unable to load Ghar Ka Dastarkhwan integration status.'
@@ -1588,22 +1654,85 @@ export function AdminDashboard({
     }
   };
 
-  const handlePublishAppRelease = async (sendNotifications: boolean) => {
-    const cleanLatest = normalizeAppVersion(releaseForm.latestVersion);
-    if (!cleanLatest) {
-      setFeedback('Enter a valid Latest Version (for example 1.0.9) before publishing.');
-      return;
+  const getAutoDetectedLatestVersion = (): string => {
+    const candidates = [
+      normalizeAppVersion(adminVersionInfo?.webVersion || ''),
+      normalizeAppVersion(hostedApkMeta?.version || ''),
+      normalizeAppVersion(adminIosLookup?.found ? adminIosLookup.version || '' : ''),
+      normalizeAppVersion(appRelease?.latestVersion || ''),
+      normalizeAppVersion(releaseForm.latestVersion || ''),
+      normalizeAppVersion(getInstalledMobileAppVersion()),
+    ].filter(Boolean);
+    let best = candidates[0] || DEFAULT_APP_RELEASE_SETTINGS.latestVersion;
+    for (const v of candidates) {
+      if (compareSemver(v, best) > 0) best = v;
     }
-    setBusyId(sendNotifications ? 'publish_and_notify' : 'publish_release');
+    return best;
+  };
+
+  const handlePublishAppRelease = async (sendNotifications = true) => {
+    const cleanLatest = getAutoDetectedLatestVersion();
+    const effectiveNotes =
+      releaseForm.releaseNotes.trim() ||
+      'Performance, reliability, and security improvements across Qismat Draw.';
+    setBusyId('publish_and_notify');
     setFeedback('');
     try {
+      // Verify the actual hosted APK before advertising any Android release version.
+      const liveCfg = await fetchMobileAppConfig(true);
+      const hostedVer = normalizeAppVersion(liveCfg.androidApkVersion || '');
+      const hostedUrl =
+        liveCfg.androidApkUrl && liveCfg.androidApkUrl !== '/'
+          ? liveCfg.androidApkUrl
+          : '/downloads/qismatdraw.apk';
+
+      setHostedApkMeta({
+        version: hostedVer,
+        sizeBytes: liveCfg.androidApkSizeBytes || 0,
+        url: hostedUrl,
+        available: Boolean(liveCfg.androidApkAvailable),
+        sha256: liveCfg.androidApkSha256 || '',
+      });
+
+      if (!liveCfg.androidApkAvailable || !hostedVer || !liveCfg.androidApkUrl || liveCfg.androidApkUrl === '/') {
+        setFeedback(
+          'Cannot publish Android update: no verified APK is currently available at /downloads/qismatdraw.apk.'
+        );
+        return;
+      }
+
+      try {
+        const headResp = await fetch(hostedUrl, { method: 'HEAD', cache: 'no-store' });
+        const ct = (headResp.headers.get('content-type') || '').toLowerCase();
+        if (!headResp.ok || ct.includes('text/html') || ct.includes('application/json')) {
+          setFeedback(
+            `Cannot publish Android update: download URL ${hostedUrl} did not return a valid APK (HTTP ${headResp.status}${ct ? `, ${ct}` : ''}).`
+          );
+          return;
+        }
+      } catch {
+        setFeedback(
+          `Cannot publish Android update: could not verify download URL ${hostedUrl}. Check server connectivity and try again.`
+        );
+        return;
+      }
+
+      if (compareSemver(cleanLatest, hostedVer) > 0) {
+        setFeedback(
+          `Publish blocked: hosted Android APK is still v${hostedVer}, so v${cleanLatest} cannot be advertised yet. Build and sign v${cleanLatest} with the original release keystore, upload it to /downloads/qismatdraw.apk, and verify it before publishing.`
+        );
+        return;
+      }
+
       const published = await publishAppRelease(
         {
           ...releaseForm,
           latestVersion: cleanLatest,
-          androidVersion: normalizeAppVersion(releaseForm.androidVersion) || cleanLatest,
-          iosVersion: normalizeAppVersion(releaseForm.iosVersion) || cleanLatest,
-          webVersion: normalizeAppVersion(releaseForm.webVersion) || cleanLatest,
+          androidVersion: hostedVer,
+          androidApkUrl: hostedUrl,
+          iosVersion: cleanLatest,
+          webVersion: cleanLatest,
+          releaseNotes: effectiveNotes,
           minSupportedVersion: normalizeAppVersion(releaseForm.minSupportedVersion) || '1.0.0',
         },
         admin.uid,
@@ -1614,7 +1743,10 @@ export function AdminDashboard({
       setGwForm((prev) => ({
         ...prev,
         androidLatestVersion: published.androidVersion,
-        androidUpdateUrl: published.androidApkUrl || prev.androidUpdateUrl || '',
+        androidUpdateUrl:
+          published.androidApkUrl && published.androidApkUrl !== '/'
+            ? published.androidApkUrl
+            : hostedUrl,
         androidUpdateNotes: published.releaseNotes.slice(0, 300),
         forceAndroidUpdate: published.mandatory,
       }));
@@ -1623,9 +1755,20 @@ export function AdminDashboard({
       let pushRes = { sentCount: 0, registeredDevices: 0, pushConfigured: false };
 
       if (sendNotifications) {
-        if (customers.length > 0) {
+        const eligibleUserIds = customers
+          .map((c) => c.uid)
+          .filter((uid) => {
+            const userDevices = appUpdateStatuses.filter((s) => s.userId === uid);
+            if (userDevices.length === 0) return true;
+            return userDevices.some(
+              (s) =>
+                !s.installedVersion ||
+                compareSemver(s.installedVersion, published.latestVersion) < 0
+            );
+          });
+        if (eligibleUserIds.length > 0) {
           inAppNotified = await sendAppUpdateNotificationToUsers({
-            userIds: customers.map((c) => c.uid),
+            userIds: eligibleUserIds,
             latestVersion: published.latestVersion,
             releaseId: published.publishedReleaseId,
             releaseNotes: published.releaseNotes,
@@ -1678,18 +1821,63 @@ export function AdminDashboard({
         normalizeAppVersion(releaseForm.latestVersion) ||
         normalizeAppVersion(gwForm.androidLatestVersion);
 
+      const rawApkUrl = releaseForm.androidApkUrl || gwForm.androidUpdateUrl || '';
+      const safeApkUrl = rawApkUrl === '/' ? '' : rawApkUrl;
+      const requestedAndroidVersion =
+        normalizeAppVersion(releaseForm.androidVersion) ||
+        nextVersion ||
+        gwForm.androidLatestVersion;
+      const hostedVerForSave = hostedApkMeta?.available
+        ? normalizeAppVersion(hostedApkMeta.version)
+        : '';
+      const safeAndroidVersion =
+        hostedVerForSave &&
+        requestedAndroidVersion &&
+        compareSemver(requestedAndroidVersion, hostedVerForSave) > 0
+          ? hostedVerForSave
+          : requestedAndroidVersion;
+
       const syncedGwForm = {
         ...gwForm,
-        androidLatestVersion:
-          normalizeAppVersion(releaseForm.androidVersion) ||
-          nextVersion ||
-          gwForm.androidLatestVersion,
-        androidUpdateUrl: releaseForm.androidApkUrl || gwForm.androidUpdateUrl || '',
+        androidLatestVersion: safeAndroidVersion,
+        androidUpdateUrl: safeApkUrl,
         androidUpdateNotes: releaseForm.releaseNotes.slice(0, 300) || gwForm.androidUpdateNotes,
         forceAndroidUpdate: releaseForm.mandatory,
       };
       setGwForm(syncedGwForm);
-      await savePaymentSettings(syncedGwForm, admin.uid, admin.email);
+      await updateAccountsCurrencySettings(
+        {
+          bankName: syncedGwForm.bankName,
+          bankAccountTitle: syncedGwForm.bankAccountTitle,
+          bankAccountNumber: syncedGwForm.bankAccountNumber,
+          bankIban: syncedGwForm.bankIban,
+          easypaisaTitle: syncedGwForm.easypaisaTitle,
+          easypaisaNumber: syncedGwForm.easypaisaNumber,
+          jazzcashTitle: syncedGwForm.jazzcashTitle,
+          jazzcashNumber: syncedGwForm.jazzcashNumber,
+          raastId: syncedGwForm.raastId,
+          raastTitle: syncedGwForm.raastTitle,
+          prizeCurrencyEnabled: syncedGwForm.prizeCurrencyEnabled,
+          prizeCurrencyCode: syncedGwForm.prizeCurrencyCode,
+          prizeCurrencyCustomRate: syncedGwForm.prizeCurrencyCustomRate,
+          showAllCountryCurrencies: syncedGwForm.showAllCountryCurrencies,
+          publicShareOrigin: syncedGwForm.publicShareOrigin,
+        },
+        admin.uid,
+        admin.email,
+        syncedGwForm
+      );
+      await updatePaymentSettingFields(
+        {
+          androidLatestVersion: syncedGwForm.androidLatestVersion,
+          androidUpdateUrl: syncedGwForm.androidUpdateUrl,
+          androidUpdateNotes: syncedGwForm.androidUpdateNotes,
+          forceAndroidUpdate: syncedGwForm.forceAndroidUpdate,
+        },
+        admin.uid,
+        admin.email,
+        syncedGwForm
+      );
 
       let publishedReleaseId = appRelease?.publishedReleaseId;
       if (nextVersion) {
@@ -1697,7 +1885,8 @@ export function AdminDashboard({
           {
             ...releaseForm,
             latestVersion: nextVersion,
-            androidVersion: normalizeAppVersion(releaseForm.androidVersion) || nextVersion,
+            androidVersion: safeAndroidVersion || nextVersion,
+            androidApkUrl: safeApkUrl,
             iosVersion: normalizeAppVersion(releaseForm.iosVersion) || nextVersion,
             webVersion: normalizeAppVersion(releaseForm.webVersion) || nextVersion,
             minSupportedVersion: normalizeAppVersion(releaseForm.minSupportedVersion) || '1.0.0',
@@ -1762,30 +1951,58 @@ export function AdminDashboard({
     label: string,
     nextValue: boolean
   ) => {
-    const previousForm = gwForm;
-    const nextForm = { ...gwForm, [field]: nextValue };
-    setGwForm(nextForm);
+    const previousValue = gwForm[field];
+    const snapshotForFallback = { ...gwForm, [field]: nextValue };
+    pendingOptionOverridesRef.current = {
+      ...pendingOptionOverridesRef.current,
+      [field]: nextValue,
+    };
+    setGwForm((prev) => ({ ...prev, [field]: nextValue }));
     setBusyId(`toggle_${field}`);
     setFeedback('');
+    setPaymentOptionNotice(null);
     try {
-      await savePaymentSettings(nextForm, admin.uid, admin.email);
-      setFeedback(
-        `${label} is now ${nextValue ? 'ON (visible to customers)' : 'OFF (hidden from customers)'}.`
+      const verified = await updatePaymentSettingFields(
+        { [field]: nextValue },
+        admin.uid,
+        admin.email,
+        snapshotForFallback,
+        { verifyFromServer: true }
       );
+      const persistedValue =
+        typeof verified[field] === 'boolean' ? Boolean(verified[field]) : nextValue;
+      delete pendingOptionOverridesRef.current[field];
+      setGwForm((prev) => ({ ...prev, [field]: persistedValue }));
+      const msg = `${label} is now ${persistedValue ? 'ON (saved & visible to customers)' : 'OFF (saved & hidden from customers)'}.`;
+      setFeedback(msg);
+      setPaymentOptionNotice({ kind: 'success', text: msg });
     } catch (err) {
-      setGwForm(previousForm);
-      setFeedback(err instanceof Error ? err.message : `Unable to update ${label} option.`);
+      delete pendingOptionOverridesRef.current[field];
+      setGwForm((prev) => ({ ...prev, [field]: previousValue }));
+      const msg = err instanceof Error ? err.message : `Unable to update ${label} option.`;
+      setFeedback(`Error: ${msg}`);
+      setPaymentOptionNotice({ kind: 'error', text: msg });
     } finally {
       setBusyId('');
     }
   };
 
   const handleSetAllCheckoutPaymentOptions = async (mode: 'all_on' | 'recommended') => {
-    const previousForm = gwForm;
-    const nextForm =
+    const previousFlags = {
+      showSafepay: gwForm.showSafepay,
+      showCashmaal: gwForm.showCashmaal,
+      showVolzix: gwForm.showVolzix,
+      showWallet: gwForm.showWallet,
+      showCard: gwForm.showCard,
+      showGooglePay: gwForm.showGooglePay,
+      showEasypaisa: gwForm.showEasypaisa,
+      showJazzcash: gwForm.showJazzcash,
+      showBankTransfer: gwForm.showBankTransfer,
+      showRaast: gwForm.showRaast,
+    };
+    const nextFlags =
       mode === 'all_on'
         ? {
-            ...gwForm,
             showSafepay: true,
             showCashmaal: true,
             showVolzix: true,
@@ -1798,7 +2015,6 @@ export function AdminDashboard({
             showRaast: true,
           }
         : {
-            ...gwForm,
             showSafepay: true,
             showCashmaal: false,
             showVolzix: false,
@@ -1810,21 +2026,61 @@ export function AdminDashboard({
             showBankTransfer: true,
             showRaast: true,
           };
-    setGwForm(nextForm);
+    pendingOptionOverridesRef.current = { ...nextFlags };
+    const snapshotForFallback = { ...gwForm, ...nextFlags };
+    setGwForm((prev) => ({ ...prev, ...nextFlags }));
     setBusyId(`batch_${mode}`);
     setFeedback('');
+    setPaymentOptionNotice(null);
     try {
-      await savePaymentSettings(nextForm, admin.uid, admin.email);
-      setFeedback(
-        mode === 'all_on'
-          ? 'All checkout and wallet payment options turned ON.'
-          : 'Reset payment options to recommended defaults (SafePay + Wallet + Local Methods).'
+      await updatePaymentSettingFields(
+        nextFlags,
+        admin.uid,
+        admin.email,
+        snapshotForFallback,
+        { verifyFromServer: true }
       );
+      pendingOptionOverridesRef.current = {};
+      const msg =
+        mode === 'all_on'
+          ? 'All checkout and wallet payment options turned ON and verified in database.'
+          : 'Reset payment options to recommended defaults (SafePay + Wallet + Local Methods).';
+      setFeedback(msg);
+      setPaymentOptionNotice({ kind: 'success', text: msg });
     } catch (err) {
-      setGwForm(previousForm);
-      setFeedback(err instanceof Error ? err.message : 'Unable to update payment options.');
+      pendingOptionOverridesRef.current = {};
+      setGwForm((prev) => ({ ...prev, ...previousFlags }));
+      const msg = err instanceof Error ? err.message : 'Unable to update payment options.';
+      setFeedback(`Error: ${msg}`);
+      setPaymentOptionNotice({ kind: 'error', text: msg });
     } finally {
       setBusyId('');
+    }
+  };
+
+  const syncAppearanceToBackend = async (
+    payload: Omit<PaymentSettings, 'updatedAt'>,
+    revisionMs: number
+  ): Promise<boolean> => {
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => '');
+      if (!token) return false;
+      const resp = await fetch('/api/appearance', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Firebase-Auth': token,
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ...resolveAppearanceSettings({ ...payload, themeRevision: revisionMs }),
+          themeRevision: revisionMs,
+          updatedAtMs: revisionMs,
+        }),
+      });
+      return resp.ok;
+    } catch {
+      return false;
     }
   };
 
@@ -1833,13 +2089,23 @@ export function AdminDashboard({
     setBusyId('appearance');
     setFeedback('');
     try {
-      const normalized = {
+      const revisionMs = Date.now();
+      const resolved = resolveAppearanceSettings({ ...gwForm, themeRevision: revisionMs });
+      const normalized: Omit<PaymentSettings, 'updatedAt'> = {
         ...gwForm,
-        ...resolveAppearanceSettings(gwForm),
+        ...resolved,
+        themeRevision: revisionMs,
       };
       setGwForm(normalized);
-      await savePaymentSettings(normalized, admin.uid, admin.email);
-      setFeedback('Colors and font styles saved and applied live for all users.');
+      await updateAppearanceSettings(normalized, admin.uid, admin.email, normalized);
+      saveCachedAppearanceSettings({ ...normalized, updatedAtMs: revisionMs }, revisionMs);
+      applyAppearanceToDocument(normalized, { updatedAtMs: revisionMs });
+      const syncedBackend = await syncAppearanceToBackend(normalized, revisionMs);
+      setFeedback(
+        syncedBackend
+          ? 'Theme colors and typography saved and synced live to Website & Android app.'
+          : 'Theme colors and typography saved live to Firestore. Backend cache will sync shortly.'
+      );
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Unable to save theme colors and fonts.');
     } finally {
@@ -1850,22 +2116,42 @@ export function AdminDashboard({
   const handleResetAppearanceDefaults = async () => {
     setBusyId('appearance_reset');
     setFeedback('');
+    const previousForm = gwForm;
+    const revisionMs = Date.now();
     const resetForm: Omit<PaymentSettings, 'updatedAt'> = {
       ...gwForm,
       ticketPriceColor: DEFAULT_TICKET_PRICE_COLOR,
       buyButtonColor: DEFAULT_BUY_BUTTON_COLOR,
+      textColor: DEFAULT_TEXT_COLOR,
       ticketPriceFontFamily: DEFAULT_TICKET_PRICE_FONT_FAMILY,
       ticketPriceFontWeight: DEFAULT_TICKET_PRICE_FONT_WEIGHT,
       ticketPriceItalic: DEFAULT_TICKET_PRICE_ITALIC,
       ticketPriceSize: DEFAULT_TICKET_PRICE_SIZE,
       appFontStyle: DEFAULT_APP_FONT_STYLE,
+      appFontScale: DEFAULT_APP_FONT_SCALE,
+      appFontWeight: DEFAULT_APP_FONT_WEIGHT,
+      headingFontSizePx: DEFAULT_HEADING_FONT_SIZE_PX,
+      subtitleFontSizePx: DEFAULT_SUBTITLE_FONT_SIZE_PX,
+      paragraphFontSizePx: DEFAULT_PARAGRAPH_FONT_SIZE_PX,
+      buttonFontSizePx: DEFAULT_BUTTON_FONT_SIZE_PX,
+      buttonPriceTextSizePx: DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX,
+      labelFontSizePx: DEFAULT_LABEL_FONT_SIZE_PX,
+      navFontSizePx: DEFAULT_NAV_FONT_SIZE_PX,
+      lineHeight: DEFAULT_LINE_HEIGHT,
+      letterSpacingEm: DEFAULT_LETTER_SPACING_EM,
+      mobileFontScale: DEFAULT_MOBILE_FONT_SCALE,
+      tabletFontScale: DEFAULT_TABLET_FONT_SCALE,
+      themeRevision: revisionMs,
     };
     setGwForm(resetForm);
     try {
-      await savePaymentSettings(resetForm, admin.uid, admin.email);
-      setFeedback('Theme colors and font styles reset to default (Bold Red Ticket Price).');
+      await updateAppearanceSettings(resetForm, admin.uid, admin.email, resetForm);
+      saveCachedAppearanceSettings({ ...resetForm, updatedAtMs: revisionMs }, revisionMs);
+      applyAppearanceToDocument(resetForm, { updatedAtMs: revisionMs });
+      await syncAppearanceToBackend(resetForm, revisionMs);
+      setFeedback('Theme colors and typography reset to defaults across Website & Android app.');
     } catch (err) {
-      setGwForm(gwForm);
+      setGwForm(previousForm);
       setFeedback(err instanceof Error ? err.message : 'Unable to reset theme settings.');
     } finally {
       setBusyId('');
@@ -2313,7 +2599,12 @@ export function AdminDashboard({
     setBusyId('toggle_prize_currency');
     setFeedback('');
     try {
-      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      await updateAccountsCurrencySettings(
+        { prizeCurrencyEnabled: nextEnabled },
+        admin.uid,
+        admin.email,
+        nextForm
+      );
       const code = (nextForm.prizeCurrencyCode || 'PKR').toUpperCase();
       setFeedback(
         nextEnabled
@@ -2335,7 +2626,12 @@ export function AdminDashboard({
     setBusyId('toggle_all_currencies');
     setFeedback('');
     try {
-      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      await updateAccountsCurrencySettings(
+        { showAllCountryCurrencies: nextShow },
+        admin.uid,
+        admin.email,
+        nextForm
+      );
       setFeedback(
         nextShow
           ? 'All Countries Currency Option turned ON for customers.'
@@ -2363,7 +2659,12 @@ export function AdminDashboard({
     setBusyId('save_currency_code');
     setFeedback('');
     try {
-      await savePaymentSettings(nextForm, admin.uid, admin.email);
+      await updateAccountsCurrencySettings(
+        { prizeCurrencyCode: cleanCode, prizeCurrencyCustomRate: nextCustomRate },
+        admin.uid,
+        admin.email,
+        nextForm
+      );
       const opt = getCurrencyOption(cleanCode);
       setFeedback(
         `Prize currency updated to ${opt.code} — ${opt.country} (${opt.name})${
@@ -2464,7 +2765,7 @@ export function AdminDashboard({
   };
 
   return (
-    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+    <section className="qd-admin-shell max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold text-emerald-800 mb-1">Administrator Operations</p>
@@ -2718,7 +3019,13 @@ export function AdminDashboard({
       </div>
 
       {feedback && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900">
+        <div
+          className={`p-3.5 rounded-lg border text-xs font-medium ${
+            /^(error|unable|missing|failed|enter )/i.test(feedback.trim())
+              ? 'bg-red-50 border-red-200 text-red-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
           {feedback}
         </div>
       )}
@@ -5109,6 +5416,18 @@ export function AdminDashboard({
               </div>
             </div>
 
+            {paymentOptionNotice && (
+              <div
+                className={`p-3 rounded-lg border text-xs font-medium ${
+                  paymentOptionNotice.kind === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                {paymentOptionNotice.text}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
               {(
                 [
@@ -5367,411 +5686,204 @@ export function AdminDashboard({
             </div>
           </div>
 
-          {/* Central Universal App Update Management (Android · iOS · Web) */}
+          {/* Simplified Automatic App Update System (Android · iOS · Web) */}
           <div className="pt-4 border-t border-zinc-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-zinc-900">
-                  Smart Automatic App Update Manager (Android · iOS · Web)
-                </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Publish a new release once to notify Android, iOS, and Web users automatically with duplicate-safe alerts and live version verification.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={checkingReleaseMeta}
-                onClick={() => void refreshLiveReleaseDiagnostics()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-800 cursor-pointer disabled:opacity-60 shrink-0"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${checkingReleaseMeta ? 'animate-spin' : ''}`} />
-                {checkingReleaseMeta ? 'Checking...' : 'Check Live Stores & Server'}
-              </button>
-            </div>
+            {(() => {
+              const detectedVersion = getAutoDetectedLatestVersion();
+              const publishedVersion =
+                normalizeAppVersion(appRelease?.latestVersion || '') || detectedVersion;
+              const isPublishedUpToDate =
+                Boolean(appRelease?.publishedReleaseId) &&
+                compareSemver(publishedVersion, detectedVersion) >= 0;
+              const totalDevices = appUpdateStatuses.length;
+              const updatedCount = appUpdateStatuses.filter(
+                (s) => s.status === 'updated' || s.status === 'up_to_date'
+              ).length;
+              const pendingCount = appUpdateStatuses.filter(
+                (s) => s.status === 'update_available' || s.status === 'updating'
+              ).length;
+              const failedCount = appUpdateStatuses.filter(
+                (s) => s.status === 'failed'
+              ).length;
+              const installPct =
+                totalDevices > 0 ? Math.round((updatedCount / totalDevices) * 100) : 0;
 
-            {/* Live Server / Binary / App Store Status Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
-                <div className="text-[11px] font-semibold text-zinc-500">Website Live Build</div>
-                <div className="font-mono-tabular font-bold text-zinc-900">
-                  v{adminVersionInfo?.webVersion || getInstalledMobileAppVersion()}
-                </div>
-                <div className="text-[10px] font-mono-tabular text-zinc-500 truncate">
-                  Build: {adminVersionInfo?.webBuildId || 'Local dev'}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
-                <div className="text-[11px] font-semibold text-zinc-500">Hosted Server APK</div>
-                <div className="font-mono-tabular font-bold text-zinc-900">
-                  {hostedApkMeta?.version ? `v${hostedApkMeta.version}` : 'Not uploaded'}
-                </div>
-                <div className="text-[10px] text-zinc-500">
-                  {hostedApkMeta && hostedApkMeta.sizeBytes > 0
-                    ? `${(hostedApkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB verified ZIP/APK`
-                    : 'Play Store or verified external APK URL'}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
-                <div className="text-[11px] font-semibold text-zinc-500">Apple App Store Lookup</div>
-                <div className="font-mono-tabular font-bold text-zinc-900">
-                  {adminIosLookup?.found && adminIosLookup.version
-                    ? `v${adminIosLookup.version}`
-                    : 'Not live on App Store yet'}
-                </div>
-                <div className="text-[10px] text-zinc-500 truncate">
-                  {releaseForm.iosAppStoreUrl ? 'Custom App Store URL configured' : 'app.qismatdraw.mobile'}
-                </div>
-              </div>
-            </div>
-
-            {hostedApkMeta?.version &&
-              normalizeAppVersion(releaseForm.androidVersion) &&
-              compareSemver(releaseForm.androidVersion, hostedApkMeta.version) > 0 &&
-              isSelfHostedDefaultUpdateUrl(releaseForm.androidApkUrl) &&
-              releaseForm.androidChannel !== 'play_store' && (
-                <div className="space-y-2 rounded-lg bg-[var(--qd-accent-soft)] border border-[var(--qd-accent-border)] p-3 text-xs text-zinc-900">
-                  <p className="text-[11px] font-medium">
-                    Hosted APK binary on server is{' '}
-                    <strong className="font-mono-tabular">v{hostedApkMeta.version}</strong> while Android target is{' '}
-                    <strong className="font-mono-tabular">v{releaseForm.androidVersion}</strong>. If using self-hosted APK instead of Google Play Store, upload the new APK or sync Android version to v{hostedApkMeta.version}.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setReleaseForm((prev) => ({
-                        ...prev,
-                        androidVersion: hostedApkMeta.version,
-                      }))
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] text-[var(--qd-buy-btn-text)] text-[11px] font-bold cursor-pointer"
-                  >
-                    Sync Android Target to Hosted APK (v{hostedApkMeta.version})
-                  </button>
-                </div>
-              )}
-
-            {/* Master Version + Sync Button */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Latest Master Version
-                </label>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={releaseForm.latestVersion}
-                  onChange={(e) => {
-                    const clean = e.target.value.replace(/[^0-9.]/g, '').slice(0, 24);
-                    setReleaseForm((prev) => ({ ...prev, latestVersion: clean }));
-                  }}
-                  placeholder="e.g. 1.0.9"
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Minimum Supported Version
-                </label>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={releaseForm.minSupportedVersion}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      minSupportedVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
-                    }))
-                  }
-                  placeholder="e.g. 1.0.0"
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const clean = normalizeAppVersion(releaseForm.latestVersion);
-                  if (!clean) return;
-                  setReleaseForm((prev) => ({
-                    ...prev,
-                    androidVersion: clean,
-                    iosVersion: clean,
-                    webVersion: clean,
-                  }));
-                }}
-                className="px-3.5 py-2 rounded-lg border border-[var(--qd-accent-border)] bg-[var(--qd-accent-soft)] hover:bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)] text-xs font-bold cursor-pointer"
-              >
-                Apply v{releaseForm.latestVersion || '1.0.8'} to Android, iOS &amp; Web
-              </button>
-            </div>
-
-            {/* Individual Platform Versions */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Android Version
-                </label>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={releaseForm.androidVersion}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      androidVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
-                    }))
-                  }
-                  placeholder="e.g. 1.0.9"
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  iOS Version
-                </label>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={releaseForm.iosVersion}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      iosVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
-                    }))
-                  }
-                  placeholder="e.g. 1.0.9"
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Web Version
-                </label>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={releaseForm.webVersion}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      webVersion: e.target.value.replace(/[^0-9.]/g, '').slice(0, 24),
-                    }))
-                  }
-                  placeholder="e.g. 1.0.9"
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-zinc-300 rounded-lg"
-                />
-              </div>
-            </div>
-
-            {/* Store Channels & Verified Links */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Android Delivery Channel
-                </label>
-                <select
-                  value={releaseForm.androidChannel}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      androidChannel: e.target.value as AndroidUpdateChannel,
-                    }))
-                  }
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white"
-                >
-                  <option value="play_store_or_apk">
-                    Google Play Store (with Verified Signed APK Fallback)
-                  </option>
-                  <option value="play_store">Google Play Store Only (Recommended for Store)</option>
-                  <option value="verified_apk">Verified Signature APK Direct Update Only</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Google Play Store URL
-                </label>
-                <input
-                  type="url"
-                  maxLength={300}
-                  value={releaseForm.androidPlayStoreUrl}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      androidPlayStoreUrl: e.target.value.slice(0, 300),
-                    }))
-                  }
-                  placeholder="https://play.google.com/store/apps/details?id=app.qismatdraw.mobile"
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Apple App Store URL (iOS)
-                </label>
-                <input
-                  type="url"
-                  maxLength={300}
-                  value={releaseForm.iosAppStoreUrl}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      iosAppStoreUrl: e.target.value.slice(0, 300),
-                    }))
-                  }
-                  placeholder="https://apps.apple.com/app/id..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  Verified Android APK URL (Optional Fallback)
-                </label>
-                <input
-                  type="url"
-                  maxLength={300}
-                  value={releaseForm.androidApkUrl}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({
-                      ...prev,
-                      androidApkUrl: e.target.value.slice(0, 300),
-                    }))
-                  }
-                  placeholder="/download?autodownload=1"
-                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                What&apos;s New / Release Notes (Shown in Update Modal &amp; Push Alerts)
-              </label>
-              <textarea
-                rows={2}
-                maxLength={1000}
-                value={releaseForm.releaseNotes}
-                onChange={(e) =>
-                  setReleaseForm((prev) => ({
-                    ...prev,
-                    releaseNotes: e.target.value.slice(0, 1000),
-                  }))
-                }
-                placeholder="e.g. Faster live draw streaming, SafePay checkout fixes, and security improvements."
-                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={releaseForm.mandatory}
-                  onChange={(e) =>
-                    setReleaseForm((prev) => ({ ...prev, mandatory: e.target.checked }))
-                  }
-                  className="rounded border-zinc-300 text-[var(--qd-accent)]"
-                />
-                <span>
-                  <strong>Mandatory security update</strong> (hides &ldquo;Later&rdquo; button until users upgrade)
-                </span>
-              </label>
-              <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={notifyUsersOnUpdateSave}
-                  onChange={(e) => setNotifyUsersOnUpdateSave(e.target.checked)}
-                  className="rounded border-zinc-300 text-[var(--qd-accent)]"
-                />
-                <span>
-                  <strong>Notify all users automatically on publish</strong> (sends duplicate-safe in-app + push alerts)
-                </span>
-              </label>
-            </div>
-
-            {/* Device Verification Status Telemetry */}
-            {appUpdateStatuses.length > 0 && (
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-zinc-900">
-                    Installed Version Verification ({appUpdateStatuses.length} device session(s))
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                      Up-to-Date / Verified:{' '}
-                      {
-                        appUpdateStatuses.filter(
-                          (s) => s.status === 'updated' || s.status === 'up_to_date'
-                        ).length
-                      }
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[var(--qd-accent-soft-hover)] text-[var(--qd-accent)]">
-                      Pending:{' '}
-                      {
-                        appUpdateStatuses.filter(
-                          (s) => s.status === 'update_available' || s.status === 'updating'
-                        ).length
-                      }
-                    </span>
-                    {appUpdateStatuses.some((s) => s.status === 'failed') && (
-                      <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700">
-                        Failed: {appUpdateStatuses.filter((s) => s.status === 'failed').length}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="max-h-36 overflow-y-auto divide-y divide-zinc-200/70 bg-white rounded-lg border border-zinc-200">
-                  {appUpdateStatuses.slice(0, 12).map((st) => (
-                    <div
-                      key={st.id}
-                      className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+              return (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-zinc-900">
+                        Automatic App Update Manager
+                      </h3>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        One click detects the latest build, syncs Android, iOS &amp; Web, and notifies all users automatically.
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                        isPublishedUpToDate
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-900'
+                      }`}
                     >
-                      <div className="min-w-0 truncate text-zinc-700">
-                        <span className="font-bold uppercase text-zinc-900 mr-1.5">
-                          {st.platform}
-                        </span>
-                        <span>{st.userEmail || st.userId}</span>
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          isPublishedUpToDate ? 'bg-emerald-600' : 'bg-amber-500'
+                        }`}
+                      />
+                      {isPublishedUpToDate
+                        ? `Live: v${publishedVersion}`
+                        : `Ready to Publish: v${detectedVersion}`}
+                    </span>
+                  </div>
+
+                  {/* Auto-Synced Platform Summary (read-only) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
+                      <div className="text-[11px] font-semibold text-zinc-500">Web / PWA</div>
+                      <div className="font-mono-tabular font-bold text-zinc-900">
+                        v{adminVersionInfo?.webVersion || detectedVersion}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0 font-mono-tabular">
-                        <span className="text-zinc-600">
-                          v{st.installedVersion} → v{st.targetVersion}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded font-bold uppercase text-[10px] ${
-                            st.status === 'updated' || st.status === 'up_to_date'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : st.status === 'failed'
-                                ? 'bg-red-100 text-red-700'
-                                : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {st.status.replace('_', ' ')}
-                        </span>
+                      <div className="text-[10px] text-zinc-500 truncate">
+                        Auto-activates via Service Worker &amp; reloads safely
                       </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+                    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
+                      <div className="text-[11px] font-semibold text-zinc-500">Android</div>
+                      <div className="font-mono-tabular font-bold text-zinc-900">
+                        v{hostedApkMeta?.version || detectedVersion}
+                      </div>
+                      <div className="text-[10px] text-zinc-500">
+                        Google Play In-App Update or verified signed APK
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
+                      <div className="text-[11px] font-semibold text-zinc-500">iOS</div>
+                      <div className="font-mono-tabular font-bold text-zinc-900">
+                        v{(adminIosLookup?.found && adminIosLookup.version) || detectedVersion}
+                      </div>
+                      <div className="text-[10px] text-zinc-500">
+                        Official Apple App Store update flow
+                      </div>
+                    </div>
+                  </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={busyId === 'gateways' || busyId === 'publish_release' || busyId === 'publish_and_notify'}
-              onClick={() => void handlePublishAppRelease(notifyUsersOnUpdateSave)}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-semibold rounded-lg cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              {busyId === 'publish_and_notify' || busyId === 'publish_release'
-                ? 'Publishing Release...'
-                : `Publish Release v${releaseForm.latestVersion || '1.0.8'} & Notify (${customers.length})`}
-            </button>
-            <button
-              type="submit"
-              disabled={busyId === 'gateways' || busyId === 'publish_release' || busyId === 'publish_and_notify'}
-              className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
-            >
-              {busyId === 'gateways' ? 'Saving...' : 'Save Settings & App Config'}
-            </button>
+                  {/* Optional Release Notes */}
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                      Release Notes <span className="font-normal text-zinc-400">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={releaseForm.releaseNotes}
+                      onChange={(e) =>
+                        setReleaseForm((prev) => ({
+                          ...prev,
+                          releaseNotes: e.target.value.slice(0, 300),
+                        }))
+                      }
+                      placeholder="Short summary shown to users (auto-filled if left blank)"
+                      className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg"
+                    />
+                  </div>
+
+                  {/* Publication & Installation Progress */}
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-zinc-900">
+                        Update Rollout &amp; Installation Progress
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-zinc-700">
+                        {totalDevices > 0
+                          ? `${updatedCount}/${totalDevices} updated (${installPct}%)`
+                          : 'Waiting for device check-ins'}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-zinc-200 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 transition-all duration-300"
+                        style={{ width: `${totalDevices > 0 ? Math.max(4, installPct) : 0}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                        Installed: {updatedCount}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        Pending: {pendingCount}
+                      </span>
+                      {failedCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                          Failed: {failedCount}
+                        </span>
+                      )}
+                      <span className="text-zinc-500 font-normal ml-auto">
+                        All user accounts, tickets &amp; wallets are preserved.
+                      </span>
+                    </div>
+                    {totalDevices > 0 && (
+                      <div className="max-h-32 overflow-y-auto divide-y divide-zinc-200/70 bg-white rounded-lg border border-zinc-200">
+                        {appUpdateStatuses.slice(0, 10).map((st) => (
+                          <div
+                            key={st.id}
+                            className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0 truncate text-zinc-700">
+                              <span className="font-bold uppercase text-zinc-900 mr-1.5">
+                                {st.platform}
+                              </span>
+                              <span>{st.userEmail || st.userId}</span>
+                            </div>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-bold uppercase text-[10px] shrink-0 ${
+                                st.status === 'updated' || st.status === 'up_to_date'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : st.status === 'failed'
+                                    ? 'bg-red-100 text-red-700'
+                                    : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {st.status.replace('_', ' ')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Single Primary Action: Publish New Update (+ Gateway Form Save) */}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={
+                        busyId === 'gateways' ||
+                        busyId === 'publish_release' ||
+                        busyId === 'publish_and_notify'
+                      }
+                      onClick={() => void handlePublishAppRelease(true)}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-lg cursor-pointer shadow-xs"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      {busyId === 'publish_and_notify' || busyId === 'publish_release'
+                        ? 'Publishing Update...'
+                        : 'Publish New Update'}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={
+                        busyId === 'gateways' ||
+                        busyId === 'publish_release' ||
+                        busyId === 'publish_and_notify'
+                      }
+                      className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      {busyId === 'gateways' ? 'Saving...' : 'Save Payment Settings'}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* Ghar Ka Dastarkhwan Integration Status & Webhook Delivery Log */}
@@ -5974,36 +6086,288 @@ export function AdminDashboard({
               </>
             )}
           </div>
+
+          {/* Payment Webhook Verification, Intent Registration & Retry Logs */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 bg-zinc-50/60 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-zinc-900">
+                  Shared CashMaal Router &amp; Gateway Webhook Logs
+                </div>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Read-only audit log for CashMaal intent registrations, forwarded IPN webhooks, SafePay, and Volzix verification results. Secret values are never displayed.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={gkIntegrationLoading}
+                onClick={() => void loadGharKaDastarkhwanStatus()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-800 cursor-pointer disabled:opacity-60 self-start sm:self-auto shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${gkIntegrationLoading ? 'animate-spin' : ''}`} />
+                Refresh Logs
+              </button>
+            </div>
+
+            {paymentWebhookError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                {paymentWebhookError}
+              </div>
+            )}
+
+            {paymentWebhookSummary && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-lg bg-white border border-zinc-200 text-[11px] space-y-1">
+                    <div className="font-semibold text-zinc-500">Shared Router Config</div>
+                    <div>
+                      Base URL:{' '}
+                      <strong className={paymentWebhookSummary.config.baseUrlConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                        {paymentWebhookSummary.config.baseUrlConfigured
+                          ? paymentWebhookSummary.config.baseUrlHost
+                          : 'Missing'}
+                      </strong>
+                    </div>
+                    <div>
+                      Registration:{' '}
+                      <strong className={paymentWebhookSummary.config.registrationConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                        {paymentWebhookSummary.config.registrationConfigured ? 'Ready' : 'Env Setup Needed'}
+                      </strong>
+                    </div>
+                    <div>
+                      Inbound Webhook:{' '}
+                      <strong className={paymentWebhookSummary.config.inboundConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                        {paymentWebhookSummary.config.inboundConfigured ? 'Protected (Hidden)' : 'Env Setup Needed'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-white border border-zinc-200 text-[11px] space-y-1">
+                    <div className="font-semibold text-zinc-500">Secrets Status (Hidden)</div>
+                    <div>GKD API Key: <strong>{paymentWebhookSummary.config.gkdApiKeyConfigured ? 'Set' : 'Missing'}</strong></div>
+                    <div>GKD Webhook Secret: <strong>{paymentWebhookSummary.config.gkdWebhookSecretConfigured ? 'Set' : 'Missing'}</strong></div>
+                    <div>QD Webhook / API Secrets: <strong>{paymentWebhookSummary.config.qismatWebhookSecretConfigured ? 'Set' : 'Unset'} / {paymentWebhookSummary.config.qismatApiSecretConfigured ? 'Set' : 'Unset'}</strong></div>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-white border border-zinc-200 text-[11px]">
+                    <div className="font-semibold text-zinc-500 mb-1.5">Verification Counts</div>
+                    <div className="flex flex-wrap gap-1.5 font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        Paid: {paymentWebhookSummary.counts.paid}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                        Tickets: {paymentWebhookSummary.counts.ticketsIssued}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200">
+                        Dupes: {paymentWebhookSummary.counts.duplicates}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-red-50 text-red-800 border border-red-200">
+                        Rejected: {paymentWebhookSummary.counts.rejected}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {paymentWebhookSummary.logs.length === 0 ? (
+                  <div className="p-4 rounded-lg bg-white border border-zinc-200 text-xs text-zinc-500 text-center">
+                    No webhook verification or registration logs recorded yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto bg-white border border-zinc-200 rounded-lg">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-zinc-200 bg-zinc-50 text-[11px] text-zinc-600 uppercase tracking-wide">
+                          <th className="py-2 px-3 font-semibold">Gateway / Env</th>
+                          <th className="py-2 px-3 font-semibold">Tx Ref / Event</th>
+                          <th className="py-2 px-3 font-semibold">Status</th>
+                          <th className="py-2 px-3 font-semibold">Verification</th>
+                          <th className="py-2 px-3 font-semibold">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {paymentWebhookSummary.logs.slice(0, 50).map((entry) => (
+                          <tr key={entry.id} className="hover:bg-zinc-50/70">
+                            <td className="py-2 px-3 align-top">
+                              <div className="font-semibold uppercase text-zinc-900">{entry.gateway}</div>
+                              <div className="text-[10px] text-zinc-500 uppercase">{entry.environment}</div>
+                            </td>
+                            <td className="py-2 px-3 align-top">
+                              <div className="font-mono-tabular font-semibold text-zinc-900">
+                                {entry.txRef || '—'}
+                              </div>
+                              <div className="text-[10px] text-zinc-500 truncate max-w-[180px]">
+                                {entry.eventId || entry.eventType}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 align-top">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                  entry.status === 'paid' || entry.status === 'registered'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : entry.status === 'rejected' || entry.status === 'failed' || entry.status === 'error'
+                                      ? 'bg-red-100 text-red-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {entry.status}
+                              </span>
+                              <div className="text-[10px] text-zinc-500 mt-0.5">
+                                HTTP {entry.httpStatus} · #{entry.attempts}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 align-top">
+                              <div className="text-[11px] font-semibold text-zinc-800">
+                                {entry.verified ? 'Verified' : 'Unverified'}
+                              </div>
+                              <div className="text-[10px] text-zinc-500">
+                                {entry.verificationMethod}
+                                {entry.ticketIssued ? ' · Ticket Issued' : ''}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 align-top max-w-[240px]">
+                              <div className="text-[10px] text-zinc-500">{formatPktDateTime(entry.createdAt)}</div>
+                              {entry.error ? (
+                                <div className="text-[10px] text-red-700 break-words mt-0.5">{entry.error}</div>
+                              ) : entry.amountPkr > 0 ? (
+                                <div className="text-[10px] text-zinc-700 font-mono-tabular mt-0.5">
+                                  {entry.currency} {Number(entry.amountPkr).toLocaleString('en-PK')}
+                                </div>
+                              ) : null}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </form>
       )}
 
-      {/* 4B. Theme Colors & Font Styles */}
+      {/* 4B. Theme Colors & Complete Typography Control System */}
       {tab === 'appearance' && (() => {
         const previewAppearance = resolveAppearanceSettings(gwForm);
         const previewPriceClass = getTicketPriceClassName(previewAppearance);
         const previewBtnIsLight = isLightHexColor(previewAppearance.buyButtonColor);
-        const previewHeadingFontStyle =
-          previewAppearance.appFontStyle === 'outfit'
-            ? { fontFamily: "'Outfit', sans-serif" }
-            : previewAppearance.appFontStyle === 'editorial'
-              ? { fontFamily: "'Playfair Display', Georgia, serif" }
-              : previewAppearance.appFontStyle === 'condensed'
-                ? { fontFamily: "'Oswald', sans-serif" }
-                : { fontFamily: "'Plus Jakarta Sans', sans-serif" };
+        const previewCssVars = buildThemeCssVariableRecord(previewAppearance);
+        const previewFonts = getAppFontCssPair(previewAppearance.appFontStyle);
+        const activeScalePreset =
+          APP_FONT_SIZE_PRESET_OPTIONS.find((opt) => opt.value === previewAppearance.appFontScale) ||
+          APP_FONT_SIZE_PRESET_OPTIONS[2];
+        const activeWeightPreset =
+          APP_FONT_WEIGHT_OPTIONS.find((opt) => opt.value === previewAppearance.appFontWeight) ||
+          APP_FONT_WEIGHT_OPTIONS[1];
+        const isPhonePreview = previewViewport === 'android' || previewViewport === 'iphone';
+        const viewportMultiplier = isPhonePreview
+          ? previewAppearance.mobileFontScale
+          : previewViewport === 'tablet'
+            ? previewAppearance.tabletFontScale
+            : 1;
+        const effectiveMult = activeScalePreset.multiplier * viewportMultiplier;
+        const previewScalePx = (px: number) => `${Math.round(px * effectiveMult * 10) / 10}px`;
+        const previewCompactBtnPx = () =>
+          `${Math.max(10, Math.min(20, Math.round(previewAppearance.buttonFontSizePx * 0.86 * effectiveMult * 10) / 10))}px`;
+        const previewStatNumPx = () =>
+          `${Math.max(11, Math.min(22, Math.round(previewAppearance.labelFontSizePx * 1.15 * effectiveMult * 10) / 10))}px`;
+        const previewHeadingSmPx = () =>
+          `${Math.max(14, Math.min(36, Math.round(previewAppearance.headingFontSizePx * 0.82 * effectiveMult * 10) / 10))}px`;
+        const previewMaxWidthClass =
+          previewViewport === 'iphone'
+            ? 'max-w-[375px]'
+            : previewViewport === 'android'
+              ? 'max-w-[390px]'
+              : previewViewport === 'tablet'
+                ? 'max-w-[768px]'
+                : 'max-w-full';
+
+        const sizeControls: ReadonlyArray<{
+          key:
+            | 'headingFontSizePx'
+            | 'subtitleFontSizePx'
+            | 'paragraphFontSizePx'
+            | 'buttonFontSizePx'
+            | 'buttonPriceTextSizePx'
+            | 'labelFontSizePx'
+            | 'navFontSizePx';
+          label: string;
+          hint: string;
+          min: number;
+          max: number;
+          fallback: number;
+        }> = [
+          {
+            key: 'headingFontSizePx',
+            label: 'Headings',
+            hint: 'Prize amounts & section titles',
+            min: 14,
+            max: 48,
+            fallback: DEFAULT_HEADING_FONT_SIZE_PX,
+          },
+          {
+            key: 'subtitleFontSizePx',
+            label: 'Subtitles',
+            hint: 'Campaign titles & card subheadings',
+            min: 12,
+            max: 34,
+            fallback: DEFAULT_SUBTITLE_FONT_SIZE_PX,
+          },
+          {
+            key: 'paragraphFontSizePx',
+            label: 'Paragraphs',
+            hint: 'Body descriptions & helper copy',
+            min: 10,
+            max: 26,
+            fallback: DEFAULT_PARAGRAPH_FONT_SIZE_PX,
+          },
+          {
+            key: 'buttonFontSizePx',
+            label: 'Buttons',
+            hint: 'Buy 1 Ticket & CTA button text',
+            min: 10,
+            max: 26,
+            fallback: DEFAULT_BUTTON_FONT_SIZE_PX,
+          },
+          {
+            key: 'buttonPriceTextSizePx',
+            label: 'Button Price (PKR 100)',
+            hint: 'Price highlight inside Buy button',
+            min: 10,
+            max: 30,
+            fallback: DEFAULT_BUTTON_PRICE_TEXT_SIZE_PX,
+          },
+          {
+            key: 'labelFontSizePx',
+            label: 'Labels',
+            hint: 'Counters, badges & field labels',
+            min: 9,
+            max: 22,
+            fallback: DEFAULT_LABEL_FONT_SIZE_PX,
+          },
+          {
+            key: 'navFontSizePx',
+            label: 'Navigation',
+            hint: 'Top bar & mobile bottom nav links',
+            min: 10,
+            max: 24,
+            fallback: DEFAULT_NAV_FONT_SIZE_PX,
+          },
+        ];
 
         return (
           <form
             onSubmit={handleSaveAppearance}
-            className="bg-white border border-zinc-200 rounded-xl p-6 max-w-4xl space-y-6"
+            className="bg-white border border-zinc-200 rounded-xl p-5 sm:p-6 max-w-5xl space-y-6"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
               <div>
                 <h2 className="text-base font-bold text-zinc-900 inline-flex items-center gap-2">
                   <Palette className="w-4 h-4 text-[var(--qd-accent)]" />
-                  <span>Ticket Price Color, Button Color &amp; Font Styles</span>
+                  <span>Live Theme &amp; Typography Control System</span>
                 </h2>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Customize the ticket price text color, Buy button color, ticket price font style, and overall app typography for all visitors in real time.
+                  Configure colors, font families, sizes, weights, spacing, and responsive mobile/tablet scaling. Changes sync automatically to the Website and Android APK.
                 </p>
               </div>
               <button
@@ -6017,56 +6381,311 @@ export function AdminDashboard({
               </button>
             </div>
 
-            {/* Live Preview Card */}
-            <div className="p-4 sm:p-5 rounded-2xl border border-zinc-200 bg-zinc-50/70 space-y-3">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                Live Preview
-              </div>
-              <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 max-w-sm mx-auto text-center space-y-3 shadow-xs">
+            {/* Live Responsive Preview */}
+            <div className="p-4 sm:p-5 rounded-2xl border border-zinc-200 bg-zinc-50/80 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div
-                    style={previewHeadingFontStyle}
-                    className="text-xl font-extrabold text-zinc-900 tracking-tight"
-                  >
-                    {(formatMoney || formatPkr)(100000)}
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-600">
+                    Live Preview (
+                    {previewViewport === 'desktop'
+                      ? 'Desktop · 100%'
+                      : previewViewport === 'tablet'
+                        ? `Tablet 768px · ${Math.round(previewAppearance.tabletFontScale * 100)}%`
+                        : previewViewport === 'android'
+                          ? `Android 390px · ${Math.round(previewAppearance.mobileFontScale * 100)}%`
+                          : `iPhone 375px · ${Math.round(previewAppearance.mobileFontScale * 100)}%`}
+                    )
                   </div>
-                  <div className="text-xs font-semibold text-zinc-600 mt-0.5">
-                    Sample Campaign Headline Preview
+                  <div className="text-[11px] text-zinc-500">
+                    Scale preset: {activeScalePreset.label} ({activeScalePreset.hint}) · Weight: {activeWeightPreset.label} · Line height: {previewAppearance.lineHeight}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  style={{
-                    backgroundColor: previewAppearance.buyButtonColor,
-                    color: previewBtnIsLight ? '#18181B' : '#FFFFFF',
-                  }}
-                  className="w-full min-h-[48px] px-4 py-3 text-xs sm:text-sm font-extrabold tracking-wide rounded-full flex items-center justify-center gap-2 shadow-sm"
-                >
-                  <TicketIcon className="w-4 h-4 shrink-0" />
-                  <span>
-                    BUY 1 TICKET ·{' '}
-                    <strong
-                      className={previewPriceClass}
-                      style={{ color: previewAppearance.ticketPriceColor }}
+                <div className="inline-flex flex-wrap items-center rounded-lg border border-zinc-300 bg-white p-0.5">
+                  {(
+                    [
+                      { id: 'desktop', label: 'Desktop', Icon: Monitor },
+                      { id: 'tablet', label: 'Tablet', Icon: Tablet },
+                      { id: 'android', label: 'Android', Icon: Smartphone },
+                      { id: 'iphone', label: 'iPhone', Icon: Smartphone },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = previewViewport === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setPreviewViewport(id)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-zinc-900 text-white'
+                            : 'text-zinc-600 hover:bg-zinc-100'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  ...(previewCssVars as React.CSSProperties),
+                  fontFamily: previewFonts.bodyFontCss,
+                  color: previewAppearance.textColor,
+                  lineHeight: previewAppearance.lineHeight,
+                  letterSpacing: `${previewAppearance.letterSpacingEm}em`,
+                }}
+                className={`mx-auto transition-all duration-200 bg-[#F4F4F7] border border-zinc-200 rounded-2xl overflow-hidden shadow-xs ${previewMaxWidthClass}`}
+              >
+                {/* Exact Main Page TopNav Preview */}
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-white border-b border-zinc-200">
+                  <div
+                    className="font-extrabold tracking-tight leading-none shrink-0"
+                    style={{
+                      fontFamily: previewFonts.headingFontCss,
+                      fontSize: previewScalePx(previewAppearance.navFontSizePx),
+                      fontWeight: activeWeightPreset.headingWeight,
+                      color: previewAppearance.textColor,
+                    }}
+                  >
+                    Qismat<span style={{ color: previewCssVars['--qd-accent'] }}>Draw</span>
+                  </div>
+                  {!isPhonePreview && (
+                    <div
+                      className="flex items-center gap-3.5"
+                      style={{
+                        fontFamily: previewFonts.bodyFontCss,
+                        fontSize: previewScalePx(previewAppearance.navFontSizePx),
+                        fontWeight: activeWeightPreset.uiWeight,
+                        color: previewCssVars['--qd-text-muted'],
+                      }}
                     >
-                      {(formatMoney || formatPkr)(100)}
-                    </strong>
+                      <span style={{ color: previewAppearance.textColor }}>Win</span>
+                      <span>Draws</span>
+                      <span>Winners</span>
+                    </div>
+                  )}
+                  <span
+                    className="px-3 py-1 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: previewAppearance.buyButtonColor,
+                      color: previewBtnIsLight ? '#18181B' : '#FFFFFF',
+                      fontFamily: previewFonts.bodyFontCss,
+                      fontSize: previewCompactBtnPx(),
+                      fontWeight: activeWeightPreset.uiWeight,
+                    }}
+                  >
+                    {isPhonePreview ? 'Wallet' : 'Register'}
                   </span>
-                </button>
+                </div>
+
+                {/* Main Page Section Heading + Filter Preview */}
+                <div className="p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div
+                        style={{
+                          fontFamily: previewFonts.headingFontCss,
+                          fontSize: previewHeadingSmPx(),
+                          fontWeight: activeWeightPreset.headingWeight,
+                          color: previewAppearance.textColor,
+                          lineHeight: 1.2,
+                        }}
+                      >
+                        Active Campaigns
+                      </div>
+                      <div
+                        style={{
+                          fontFamily: previewFonts.bodyFontCss,
+                          fontSize: previewScalePx(previewAppearance.paragraphFontSizePx),
+                          fontWeight: activeWeightPreset.bodyWeight,
+                          color: previewCssVars['--qd-text-muted'],
+                        }}
+                      >
+                        Tickets starting from {(formatMoney || formatPkr)(100)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 p-1 bg-white border border-zinc-200 rounded-full">
+                      <span
+                        className="px-2.5 py-1 rounded-full"
+                        style={{
+                          backgroundColor: previewAppearance.buyButtonColor,
+                          color: previewBtnIsLight ? '#18181B' : '#FFFFFF',
+                          fontSize: previewCompactBtnPx(),
+                          fontWeight: activeWeightPreset.uiWeight,
+                        }}
+                      >
+                        All
+                      </span>
+                      <span
+                        className="px-2.5 py-1 rounded-full"
+                        style={{
+                          color: previewCssVars['--qd-text-muted'],
+                          fontSize: previewCompactBtnPx(),
+                          fontWeight: activeWeightPreset.uiWeight,
+                        }}
+                      >
+                        Cash
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Exact PrizeCard Preview */}
+                  <div className="bg-white border border-zinc-200 rounded-3xl p-4 sm:p-5 max-w-sm mx-auto text-center space-y-3 shadow-xs">
+                    <div className="flex items-center justify-between gap-2 text-left">
+                      <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-full border-2 border-[#16A34A]/60 bg-white">
+                        <div className="text-center leading-none">
+                          <div
+                            className="font-mono-tabular"
+                            style={{
+                              fontSize: previewStatNumPx(),
+                              fontWeight: activeWeightPreset.headingWeight,
+                              color: previewAppearance.textColor,
+                            }}
+                          >
+                            80
+                          </div>
+                          <div
+                            className="uppercase tracking-wider"
+                            style={{
+                              fontSize: `${Math.max(8, Math.min(13, Math.round(previewAppearance.labelFontSizePx * 0.78 * effectiveMult * 10) / 10))}px`,
+                              fontWeight: activeWeightPreset.uiWeight,
+                              color: previewCssVars['--qd-text-muted'],
+                            }}
+                          >
+                            Sold
+                          </div>
+                        </div>
+                        <div className="w-px h-5 bg-zinc-200" />
+                        <div className="text-center leading-none">
+                          <div
+                            className="font-mono-tabular text-[#15803D]"
+                            style={{
+                              fontSize: previewStatNumPx(),
+                              fontWeight: activeWeightPreset.headingWeight,
+                            }}
+                          >
+                            420
+                          </div>
+                          <div
+                            className="uppercase tracking-wider"
+                            style={{
+                              fontSize: `${Math.max(8, Math.min(13, Math.round(previewAppearance.labelFontSizePx * 0.78 * effectiveMult * 10) / 10))}px`,
+                              fontWeight: activeWeightPreset.uiWeight,
+                              color: previewCssVars['--qd-text-muted'],
+                            }}
+                          >
+                            Available
+                          </div>
+                        </div>
+                      </div>
+                      <div
+                        className="text-right font-mono-tabular leading-tight"
+                        style={{
+                          fontSize: previewScalePx(previewAppearance.labelFontSizePx),
+                          fontWeight: activeWeightPreset.uiWeight,
+                          color: previewCssVars['--qd-text-muted'],
+                        }}
+                      >
+                        <div style={{ color: previewAppearance.textColor }}>Out of 500</div>
+                        <div>Max 10/user</div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div
+                        style={{
+                          fontFamily: previewFonts.headingFontCss,
+                          fontSize: previewScalePx(previewAppearance.headingFontSizePx),
+                          fontWeight: activeWeightPreset.headingWeight,
+                          color: previewAppearance.textColor,
+                          lineHeight: previewAppearance.lineHeight,
+                          letterSpacing: `${previewAppearance.letterSpacingEm}em`,
+                        }}
+                      >
+                        {(formatMoney || formatPkr)(100000)}
+                      </div>
+                      <div
+                        style={{
+                          fontFamily: previewFonts.headingFontCss,
+                          fontSize: previewScalePx(previewAppearance.subtitleFontSizePx),
+                          fontWeight: activeWeightPreset.uiWeight,
+                          color: previewAppearance.textColor,
+                        }}
+                      >
+                        Sample Campaign Subtitle Preview
+                      </div>
+                    </div>
+
+                    <p
+                      style={{
+                        fontFamily: previewFonts.bodyFontCss,
+                        fontSize: previewScalePx(previewAppearance.paragraphFontSizePx),
+                        fontWeight: activeWeightPreset.bodyWeight,
+                        color: previewCssVars['--qd-text-muted'],
+                        lineHeight: previewAppearance.lineHeight,
+                        letterSpacing: `${previewAppearance.letterSpacingEm}em`,
+                      }}
+                    >
+                      Every verified ticket joins the transparent live draw on web, Android, and iPhone.
+                    </p>
+
+                    <button
+                      type="button"
+                      style={{
+                        backgroundColor: previewAppearance.buyButtonColor,
+                        color: previewBtnIsLight ? '#18181B' : '#FFFFFF',
+                        fontFamily: previewFonts.bodyFontCss,
+                        fontSize: previewScalePx(previewAppearance.buttonFontSizePx),
+                        fontWeight: activeWeightPreset.uiWeight,
+                        letterSpacing: `${previewAppearance.letterSpacingEm}em`,
+                      }}
+                      className="w-full min-h-[48px] px-3.5 py-2.5 tracking-wide rounded-full flex items-center justify-center gap-1.5 shadow-sm leading-tight text-center"
+                    >
+                      <TicketIcon className="w-4 h-4 shrink-0" />
+                      <span className="inline-flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5">
+                        <span>BUY 1 TICKET</span>
+                        <span aria-hidden="true">·</span>
+                        <strong
+                          className={previewPriceClass}
+                          style={{
+                            color: previewAppearance.ticketPriceColor,
+                            fontSize: previewScalePx(previewAppearance.buttonPriceTextSizePx),
+                            lineHeight: 1.1,
+                          }}
+                        >
+                          {(formatMoney || formatPkr)(100)}
+                        </strong>
+                      </span>
+                    </button>
+
+                    <div
+                      style={{
+                        fontSize: previewScalePx(previewAppearance.labelFontSizePx),
+                        fontWeight: activeWeightPreset.uiWeight,
+                        color: previewCssVars['--qd-text-muted'],
+                      }}
+                    >
+                      Draw Date: Next Calendar Day · Campaign ID: QD-100
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Ticket Price Text Color & Buy Button Color */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* Colors Grid: Ticket Price, Buy Button & Global Text Color */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               {/* Ticket Price Highlight Color */}
               <div className="p-4 rounded-xl border border-zinc-200 space-y-3">
                 <div>
                   <h3 className="text-sm font-bold text-zinc-900">Ticket Price Color</h3>
                   <p className="text-xs text-zinc-500">
-                    Highlight color for the ticket price text inside the Buy button.
+                    Highlight color for PKR 100 inside the Buy button.
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {TICKET_PRICE_COLOR_PRESETS.map((preset) => {
                     const active =
                       previewAppearance.ticketPriceColor.toUpperCase() === preset.hex.toUpperCase();
@@ -6078,14 +6697,14 @@ export function AdminDashboard({
                         onClick={() =>
                           setGwForm({ ...gwForm, ticketPriceColor: preset.hex.toUpperCase() })
                         }
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
                           active
                             ? 'border-zinc-900 bg-zinc-900 text-white'
                             : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
                         }`}
                       >
                         <span
-                          className="w-3.5 h-3.5 rounded-full border border-zinc-300 shrink-0"
+                          className="w-3 h-3 rounded-full border border-zinc-300 shrink-0"
                           style={{ backgroundColor: preset.hex }}
                         />
                         <span>{preset.label.replace(' (Default)', '')}</span>
@@ -6093,7 +6712,7 @@ export function AdminDashboard({
                     );
                   })}
                 </div>
-                <div className="flex items-center gap-2.5 pt-1">
+                <div className="flex items-center gap-2 pt-1">
                   <input
                     type="color"
                     aria-label="Pick custom ticket price color"
@@ -6126,7 +6745,6 @@ export function AdminDashboard({
                     }
                     className="w-28 px-2.5 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
                   />
-                  <span className="text-[11px] text-zinc-500">Custom Hex</span>
                 </div>
               </div>
 
@@ -6135,10 +6753,10 @@ export function AdminDashboard({
                 <div>
                   <h3 className="text-sm font-bold text-zinc-900">Buy Button Color</h3>
                   <p className="text-xs text-zinc-500">
-                    Background color of the prize card Buy Ticket button.
+                    Primary theme accent &amp; Buy Ticket button fill.
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {BUY_BUTTON_COLOR_PRESETS.map((preset) => {
                     const active =
                       previewAppearance.buyButtonColor.toUpperCase() === preset.hex.toUpperCase();
@@ -6150,14 +6768,14 @@ export function AdminDashboard({
                         onClick={() =>
                           setGwForm({ ...gwForm, buyButtonColor: preset.hex.toUpperCase() })
                         }
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
                           active
                             ? 'border-zinc-900 bg-zinc-900 text-white'
                             : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
                         }`}
                       >
                         <span
-                          className="w-3.5 h-3.5 rounded-full border border-zinc-300 shrink-0"
+                          className="w-3 h-3 rounded-full border border-zinc-300 shrink-0"
                           style={{ backgroundColor: preset.hex }}
                         />
                         <span>{preset.label.replace(' (Default)', '')}</span>
@@ -6165,7 +6783,7 @@ export function AdminDashboard({
                     );
                   })}
                 </div>
-                <div className="flex items-center gap-2.5 pt-1">
+                <div className="flex items-center gap-2 pt-1">
                   <input
                     type="color"
                     aria-label="Pick custom buy button color"
@@ -6198,7 +6816,334 @@ export function AdminDashboard({
                     }
                     className="w-28 px-2.5 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
                   />
-                  <span className="text-[11px] text-zinc-500">Custom Hex</span>
+                </div>
+              </div>
+
+              {/* Global Text Color */}
+              <div className="p-4 rounded-xl border border-zinc-200 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-900">Global Text Color</h3>
+                  <p className="text-xs text-zinc-500">
+                    Primary ink color for headings, body text &amp; nav.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {TEXT_COLOR_PRESETS.map((preset) => {
+                    const active =
+                      previewAppearance.textColor.toUpperCase() === preset.hex.toUpperCase();
+                    return (
+                      <button
+                        key={preset.hex}
+                        type="button"
+                        title={preset.label}
+                        onClick={() =>
+                          setGwForm({ ...gwForm, textColor: preset.hex.toUpperCase() })
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
+                          active
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full border border-zinc-300 shrink-0"
+                          style={{ backgroundColor: preset.hex }}
+                        />
+                        <span>{preset.label.replace(' (Default)', '')}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="color"
+                    aria-label="Pick custom global text color"
+                    value={previewAppearance.textColor}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        textColor: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-10 h-9 p-0.5 rounded-lg border border-zinc-300 bg-white cursor-pointer shrink-0"
+                  />
+                  <input
+                    type="text"
+                    maxLength={7}
+                    aria-label="Global text hex color"
+                    value={gwForm.textColor || DEFAULT_TEXT_COLOR}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().replace(/[^#0-9A-F]/g, '').slice(0, 7);
+                      setGwForm({ ...gwForm, textColor: val });
+                    }}
+                    onBlur={() =>
+                      setGwForm((prev) => ({
+                        ...prev,
+                        textColor: normalizeHexColor(prev.textColor, DEFAULT_TEXT_COLOR),
+                      }))
+                    }
+                    className="w-28 px-2.5 py-2 text-xs font-mono-tabular border border-zinc-300 rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Overall Font Size Preset & Weight */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl border border-zinc-200 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-900">Overall Font Size</h3>
+                  <p className="text-xs text-zinc-500">
+                    Scales headings, subtitles, paragraphs, buttons, labels, and navigation together.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {APP_FONT_SIZE_PRESET_OPTIONS.map((opt) => {
+                    const active = previewAppearance.appFontScale === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setGwForm({ ...gwForm, appFontScale: opt.value })}
+                        className={`px-2 py-2.5 rounded-lg border text-center cursor-pointer transition-all ${
+                          active
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{opt.label}</div>
+                        <div className={`text-[10px] mt-0.5 ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                          {opt.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl border border-zinc-200 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-900">Overall Font Weight</h3>
+                  <p className="text-xs text-zinc-500">
+                    Sets body, UI control, and heading font thickness across the app.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {APP_FONT_WEIGHT_OPTIONS.map((opt) => {
+                    const active = previewAppearance.appFontWeight === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setGwForm({ ...gwForm, appFontWeight: opt.value })}
+                        style={{ fontWeight: opt.bodyWeight }}
+                        className={`px-2.5 py-2.5 rounded-lg border text-center text-xs cursor-pointer transition-all ${
+                          active
+                            ? 'border-zinc-900 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Independent Element Font Sizes */}
+            <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-4 h-4 text-[var(--qd-accent)]" />
+                  <span>Independent Element Font Sizes (px)</span>
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Fine-tune the exact pixel size for headings, subtitles, paragraphs, buttons, the PKR 100 button price, labels, and navigation.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {sizeControls.map((ctrl) => {
+                  const val = previewAppearance[ctrl.key];
+                  return (
+                    <div
+                      key={ctrl.key}
+                      className="p-3 rounded-lg border border-zinc-200 bg-zinc-50/50 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-zinc-900">{ctrl.label}</div>
+                          <div className="text-[11px] text-zinc-500">{ctrl.hint}</div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            type="number"
+                            min={ctrl.min}
+                            max={ctrl.max}
+                            step={1}
+                            aria-label={`${ctrl.label} font size in pixels`}
+                            value={val}
+                            onChange={(e) =>
+                              setGwForm({
+                                ...gwForm,
+                                [ctrl.key]: normalizeBoundedNumber(
+                                  e.target.value,
+                                  ctrl.fallback,
+                                  ctrl.min,
+                                  ctrl.max,
+                                  0
+                                ),
+                              })
+                            }
+                            className="w-16 px-2 py-1 text-xs font-mono-tabular border border-zinc-300 rounded-md bg-white text-right"
+                          />
+                          <span className="text-[11px] text-zinc-500">px</span>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={ctrl.min}
+                        max={ctrl.max}
+                        step={1}
+                        aria-label={`${ctrl.label} slider`}
+                        value={val}
+                        onChange={(e) =>
+                          setGwForm({
+                            ...gwForm,
+                            [ctrl.key]: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-zinc-900 cursor-pointer"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Spacing & Responsive Scaling */}
+            <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900">
+                  Line Spacing, Letter Spacing &amp; Responsive Scaling
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Control readability and automatic font scaling on mobile phones and tablets.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="p-3 rounded-lg border border-zinc-200 bg-zinc-50/50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-zinc-900">Line Spacing</span>
+                    <span className="text-xs font-mono-tabular text-zinc-700">
+                      {previewAppearance.lineHeight.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.0}
+                    max={2.4}
+                    step={0.05}
+                    aria-label="Line spacing"
+                    value={previewAppearance.lineHeight}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        lineHeight: normalizeBoundedNumber(e.target.value, DEFAULT_LINE_HEIGHT, 1.0, 2.4, 2),
+                      })
+                    }
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-200 bg-zinc-50/50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-zinc-900">Letter Spacing</span>
+                    <span className="text-xs font-mono-tabular text-zinc-700">
+                      {previewAppearance.letterSpacingEm.toFixed(2)}em
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-0.05}
+                    max={0.25}
+                    step={0.01}
+                    aria-label="Letter spacing"
+                    value={previewAppearance.letterSpacingEm}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        letterSpacingEm: normalizeBoundedNumber(
+                          e.target.value,
+                          DEFAULT_LETTER_SPACING_EM,
+                          -0.05,
+                          0.25,
+                          3
+                        ),
+                      })
+                    }
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-200 bg-zinc-50/50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-zinc-900">Mobile Scale</span>
+                    <span className="text-xs font-mono-tabular text-zinc-700">
+                      {Math.round(previewAppearance.mobileFontScale * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.7}
+                    max={1.4}
+                    step={0.02}
+                    aria-label="Mobile responsive font scale"
+                    value={previewAppearance.mobileFontScale}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        mobileFontScale: normalizeBoundedNumber(
+                          e.target.value,
+                          DEFAULT_MOBILE_FONT_SCALE,
+                          0.7,
+                          1.4,
+                          2
+                        ),
+                      })
+                    }
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
+                </div>
+
+                <div className="p-3 rounded-lg border border-zinc-200 bg-zinc-50/50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-zinc-900">Tablet Scale</span>
+                    <span className="text-xs font-mono-tabular text-zinc-700">
+                      {Math.round(previewAppearance.tabletFontScale * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.75}
+                    max={1.4}
+                    step={0.02}
+                    aria-label="Tablet responsive font scale"
+                    value={previewAppearance.tabletFontScale}
+                    onChange={(e) =>
+                      setGwForm({
+                        ...gwForm,
+                        tabletFontScale: normalizeBoundedNumber(
+                          e.target.value,
+                          DEFAULT_TABLET_FONT_SCALE,
+                          0.75,
+                          1.4,
+                          2
+                        ),
+                      })
+                    }
+                    className="w-full accent-zinc-900 cursor-pointer"
+                  />
                 </div>
               </div>
             </div>
@@ -6211,7 +7156,7 @@ export function AdminDashboard({
                   <span>Ticket Price Font Style</span>
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Choose the font family, boldness, italic style, and emphasis size for the ticket price text.
+                  Choose the font family, boldness, italic style, and emphasis preset for the PKR 100 price text.
                 </p>
               </div>
 
@@ -6239,7 +7184,7 @@ export function AdminDashboard({
                         onClick={() => setGwForm({ ...gwForm, ticketPriceFontFamily: opt.value })}
                         className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                           active
-                            ? 'border-[var(--qd-buy-btn)] bg-[var(--qd-accent-soft)] ring-1 ring-[var(--qd-buy-btn)]'
+                            ? 'border-zinc-900 bg-zinc-900/5 ring-1 ring-zinc-900'
                             : 'border-zinc-200 bg-white hover:bg-zinc-50'
                         }`}
                       >
@@ -6256,7 +7201,7 @@ export function AdminDashboard({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                    Font Weight
+                    Price Font Weight
                   </label>
                   <select
                     value={previewAppearance.ticketPriceFontWeight}
@@ -6278,7 +7223,7 @@ export function AdminDashboard({
 
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                    Text Emphasis Size
+                    Text Emphasis Preset
                   </label>
                   <select
                     value={previewAppearance.ticketPriceSize}
@@ -6309,7 +7254,7 @@ export function AdminDashboard({
                     }
                     className={`w-full px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
                       previewAppearance.ticketPriceItalic
-                        ? 'bg-[var(--qd-buy-btn)] border-[var(--qd-buy-btn)] text-[var(--qd-buy-btn-text)] italic'
+                        ? 'bg-zinc-900 border-zinc-900 text-white italic'
                         : 'bg-white border-zinc-300 text-zinc-800 hover:bg-zinc-50'
                     }`}
                   >
@@ -6319,53 +7264,53 @@ export function AdminDashboard({
               </div>
             </div>
 
-            {/* Global App Font Style */}
+            {/* Global App Font Family Selection (10 Presets) */}
             <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 space-y-3">
               <div>
-                <h3 className="text-sm font-bold text-zinc-900">Overall App Font Theme</h3>
+                <h3 className="text-sm font-bold text-zinc-900">Overall App Font Family</h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Change the heading and body font pairing used across QismatDraw pages and prize cards.
+                  Select the heading and body font pairing used across QismatDraw Website and Android app.
                 </p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {APP_FONT_STYLE_OPTIONS.map((opt) => {
                   const active = previewAppearance.appFontStyle === opt.value;
-                  const sampleStyle =
-                    opt.value === 'outfit'
-                      ? { fontFamily: "'Outfit', sans-serif" }
-                      : opt.value === 'editorial'
-                        ? { fontFamily: "'Playfair Display', Georgia, serif" }
-                        : opt.value === 'condensed'
-                          ? { fontFamily: "'Oswald', sans-serif" }
-                          : { fontFamily: "'Plus Jakarta Sans', sans-serif" };
                   return (
                     <button
                       key={opt.value}
                       type="button"
                       onClick={() => setGwForm({ ...gwForm, appFontStyle: opt.value })}
-                      className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                         active
-                          ? 'border-[var(--qd-buy-btn)] bg-[var(--qd-accent-soft)] ring-1 ring-[var(--qd-buy-btn)]'
+                          ? 'border-zinc-900 bg-zinc-900/5 ring-1 ring-zinc-900'
                           : 'border-zinc-200 bg-white hover:bg-zinc-50'
                       }`}
                     >
-                      <div style={sampleStyle} className="text-base font-extrabold text-zinc-900">
+                      <div
+                        style={{ fontFamily: opt.headingFontCss }}
+                        className="text-base font-extrabold text-zinc-900"
+                      >
                         {opt.label}
                       </div>
-                      <div className="text-[11px] text-zinc-500 mt-0.5">{opt.description}</div>
+                      <div
+                        style={{ fontFamily: opt.bodyFontCss }}
+                        className="text-[11px] text-zinc-500 mt-0.5"
+                      >
+                        {opt.description}
+                      </div>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="submit"
                 disabled={busyId === 'appearance' || busyId === 'appearance_reset'}
                 className="px-5 py-2.5 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
-                {busyId === 'appearance' ? 'Saving...' : 'Save Colors & Font Styles'}
+                {busyId === 'appearance' ? 'Saving & Syncing...' : 'Save & Sync Live Theme'}
               </button>
               <button
                 type="button"
@@ -6373,7 +7318,7 @@ export function AdminDashboard({
                 onClick={() => void handleResetAppearanceDefaults()}
                 className="px-4 py-2.5 bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-60"
               >
-                Reset to Red Bold Default
+                Reset to Default
               </button>
             </div>
           </form>
