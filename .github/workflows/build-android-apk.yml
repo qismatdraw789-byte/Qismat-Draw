@@ -331,6 +331,17 @@ jobs:
           RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
           BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
+          RESOLVED_VERSION="$RESOLVED_VERSION" \
+          RESOLVED_BUILD_ID="$RESOLVED_BUILD_ID" \
+          VERSION_CODE="$VERSION_CODE" \
+          APK_SIZE_BYTES="$APK_SIZE_BYTES" \
+          APK_SHA256="$APK_SHA256" \
+          ACTUAL_CERT_SHA256="$ACTUAL_CERT_SHA256" \
+          BUNDLED_JS="$BUNDLED_JS" \
+          BUILT_AT="$BUILT_AT" \
+          RELEASE_TAG="$RELEASE_TAG" \
+          RELEASE_URL="$RELEASE_URL" \
+          APK_DOWNLOAD_URL="$APK_DOWNLOAD_URL" \
           node -e "
             const fs = require('fs');
             fs.writeFileSync('artifacts/release-manifest.json', JSON.stringify({
