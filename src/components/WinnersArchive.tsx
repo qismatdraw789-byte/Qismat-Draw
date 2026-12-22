@@ -10,6 +10,7 @@ import {
   ImageDown,
   ImagePlus,
   Loader2,
+  MoreVertical,
   Play,
   ShieldCheck,
   Sparkles,
@@ -133,6 +134,7 @@ export function WinnersArchive({
   const [certificatePreview, setCertificatePreview] = useState<GeneratedWinnerCertificate | null>(null);
   const [generatingCertDrawId, setGeneratingCertDrawId] = useState<string | null>(null);
   const [certificateError, setCertificateError] = useState('');
+  const [adminDetailsDrawId, setAdminDetailsDrawId] = useState<string | null>(null);
   const certificateCacheRef = useRef<Map<string, GeneratedWinnerCertificate>>(new Map());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -973,8 +975,8 @@ export function WinnersArchive({
 
                   {/* Compact Official Winner Strip */}
                   <div className="rounded-xl bg-emerald-50/85 border border-emerald-200/80 px-3 py-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
                         <div className="text-[10px] font-semibold text-emerald-800/80">
                           Official Winner
                         </div>
@@ -982,13 +984,26 @@ export function WinnersArchive({
                           {fullWinnerName}
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <div className="text-[10px] font-semibold text-emerald-800/80">
-                          Winning Ticket
+                      <div className="flex items-start gap-1.5 shrink-0">
+                        <div className="text-right">
+                          <div className="text-[10px] font-semibold text-emerald-800/80">
+                            Winning Ticket
+                          </div>
+                          <div className="text-xs sm:text-sm font-extrabold font-mono-tabular text-emerald-900">
+                            {draw.winningTicketNumber}
+                          </div>
                         </div>
-                        <div className="text-xs sm:text-sm font-extrabold font-mono-tabular text-emerald-900">
-                          {draw.winningTicketNumber}
-                        </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setAdminDetailsDrawId(draw.id)}
+                            aria-label="Admin winner full details"
+                            title="Winner Full Details (Admin Only)"
+                            className="w-7 h-7 -mt-0.5 -mr-1 rounded-lg text-emerald-900 hover:bg-emerald-200/70 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1174,17 +1189,6 @@ export function WinnersArchive({
                     </div>
                   )}
 
-                  {/* Admin-Only Winner Full Details & Automatic Email / WhatsApp Outreach */}
-                  {isAdmin && (
-                    <AdminWinnerDetailsPanel
-                      draw={resolvedDraw}
-                      prize={matchedPrize || null}
-                      winner={winnerCustomer}
-                      formatMoney={formatMoney}
-                      variant="light"
-                      autoDispatchedHint={isHighlighted}
-                    />
-                  )}
                 </div>
 
                 {/* Winner Photos (Public) & Announcement Video Clips (Winner-Only) */}
@@ -1726,6 +1730,58 @@ export function WinnersArchive({
         publicShareOrigin={publicShareOrigin}
         onClose={() => setReplayClipDraw(null)}
       />
+      {isAdmin && adminDetailsDrawId && (() => {
+        const modalDraw = draws.find((d) => d.id === adminDetailsDrawId);
+        if (!modalDraw) return null;
+        const modalPrize = prizeById.get(modalDraw.prizeId) || null;
+        const modalWinner = customers.find((c) => c.uid === modalDraw.winnerUserId);
+        const modalFullName = resolveWinnerFullName(modalDraw);
+        const modalResolvedDraw: DrawResult =
+          modalFullName && modalFullName !== modalDraw.winnerDisplayName
+            ? { ...modalDraw, winnerDisplayName: modalFullName }
+            : modalDraw;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Admin Winner Full Details"
+            onClick={() => setAdminDetailsDrawId(null)}
+            className="fixed inset-0 z-[75] bg-zinc-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl max-w-md w-full max-h-[88vh] overflow-y-auto shadow-2xl border border-zinc-200 p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-100">
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-zinc-900 truncate">
+                    Winner Full Details
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-zinc-500 truncate">
+                    {modalResolvedDraw.winningTicketNumber}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdminDetailsDrawId(null)}
+                  aria-label="Close winner details"
+                  className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <AdminWinnerDetailsPanel
+                draw={modalResolvedDraw}
+                prize={modalPrize}
+                winner={modalWinner}
+                formatMoney={formatMoney}
+                variant="light"
+                autoDispatchedHint={highlightedDrawId === modalDraw.id}
+              />
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }
