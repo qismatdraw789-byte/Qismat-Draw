@@ -38,6 +38,7 @@ import {
   verifyVolzixOrderStatusFromApi,
 } from './server/paymentWebhookRouter.ts';
 import { createMobileWalletDirectService } from './server/mobileWalletDirect.ts';
+import { AppBuildsOrchestrator } from './server/appBuildsOrchestrator.ts';
 
 dotenv.config();
 
@@ -5514,6 +5515,88 @@ async function startServer() {
       });
     } catch {
       res.status(500).json({ error: 'Unable to dispatch push broadcast.' });
+    }
+  });
+
+  // Centralized Build & Update All Apps orchestration (admin-only; credentials remain strictly server-side)
+  const appBuildsOrchestrator = new AppBuildsOrchestrator({
+    storeFilePath: path.join(path.dirname(pushDevicesFile), 'app-build-batches.json'),
+    readDefaultVersion: () => readBuiltWebVersionMeta().version,
+  });
+
+  app.post('/api/builds/trigger-all', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    try {
+      const authCheck = await verifyBootstrappedAdminRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+      const body = (req.body || {}) as {
+        version?: unknown;
+        exportMethod?: unknown;
+        uploadToTestflight?: unknown;
+      };
+      const result = await appBuildsOrchestrator.triggerAll({
+        version: typeof body.version === 'string' ? body.version : undefined,
+        exportMethod: typeof body.exportMethod === 'string' ? body.exportMethod : undefined,
+        uploadToTestflight: body.uploadToTestflight === true,
+        requestedByEmail: authCheck.email,
+        requestedByUid: authCheck.uid,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({
+          ok: false,
+          error: result.error,
+          ...(result.configured !== undefined ? { configured: result.configured } : {}),
+          ...(result.missingPrerequisites ? { missingPrerequisites: result.missingPrerequisites } : {}),
+          ...(result.activeBatch ? { activeBatch: result.activeBatch } : {}),
+        });
+        return;
+      }
+      res.status(result.status).json({
+        ok: true,
+        batch: result.batch,
+        history: result.history,
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Unable to trigger app build workflows.' });
+    }
+  });
+
+  app.get('/api/builds/status', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    try {
+      const authCheck = await verifyBootstrappedAdminRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+      const force = req.query.force === '1' || req.query.force === 'true';
+      const statusPayload = await appBuildsOrchestrator.getStatus(force);
+      res.json(statusPayload);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Unable to read build status.' });
+    }
+  });
+
+  app.get('/api/builds/:batchId', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    try {
+      const authCheck = await verifyBootstrappedAdminRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ error: authCheck.error });
+        return;
+      }
+      const force = req.query.force !== '0' && req.query.force !== 'false';
+      const result = await appBuildsOrchestrator.getBatchById(String(req.params.batchId || ''), force);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json(result);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Unable to read build batch details.' });
     }
   });
 

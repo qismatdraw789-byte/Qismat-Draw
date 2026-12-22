@@ -1,0 +1,482 @@
+name: Build QismatDraw iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional iOS MARKETING_VERSION (defaults to root package.json version)'
+        required: false
+        default: ''
+      release_batch_id:
+        description: 'Optional release batch ID linking Web/Android/iOS builds'
+        required: false
+        default: ''
+      export_method:
+        description: 'Xcode export method (app-store, ad-hoc, development, enterprise)'
+        required: false
+        default: 'app-store'
+        type: choice
+        options:
+          - app-store
+          - ad-hoc
+          - development
+          - enterprise
+      upload_to_testflight:
+        description: 'Upload signed .ipa to TestFlight / App Store Connect (requires ASC API key secrets)'
+        required: false
+        default: false
+        type: boolean
+      api_origin:
+        description: 'Optional backend API origin (VITE_MOBILE_API_ORIGIN)'
+        required: false
+        default: ''
+      app_url:
+        description: 'Optional remote HTTPS URL (leave blank to bundle latest dist inside IPA)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    name: Build, Sign & Verify iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Resolve & validate release version, build number, and batch ID
+        id: meta
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_RELEASE_BATCH_ID: ${{ inputs.release_batch_id }}
+          INPUT_EXPORT_METHOD: ${{ inputs.export_method }}
+        run: |
+          set -euo pipefail
+          PKG_VER=$(node -p "String(require('./package.json').version || '').trim().replace(/^v/i, '')")
+          RAW_VER="${INPUT_VERSION_NAME:-$PKG_VER}"
+          RESOLVED_VER=$(echo "$RAW_VER" | tr -d '[:space:]' | sed 's/^[vV]//')
+          if ! [[ "$RESOLVED_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid iOS version '${RESOLVED_VER:-empty}'. Expected semver like 1.0.9."
+            exit 1
+          fi
+
+          EXPORT_METHOD="${INPUT_EXPORT_METHOD:-app-store}"
+          case "$EXPORT_METHOD" in
+            app-store|ad-hoc|development|enterprise) ;;
+            *)
+              echo "::error::Unsupported export_method '$EXPORT_METHOD'."
+              exit 1
+              ;;
+          esac
+
+          SHORT_SHA=$(echo "${GITHUB_SHA:-local}" | cut -c1-12)
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          BUILD_NUMBER=$((10100 + RUN_NUM))
+          BUILD_ID="${RESOLVED_VER}-ios-${RUN_NUM}-${SHORT_SHA}"
+
+          RAW_BATCH=$(echo "${INPUT_RELEASE_BATCH_ID:-}" | tr -d '[:space:]')
+          if [ -n "$RAW_BATCH" ]; then
+            if ! [[ "$RAW_BATCH" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$ ]]; then
+              echo "::error::Invalid release_batch_id '${RAW_BATCH}'. Allowed: 3-64 chars [A-Za-z0-9._-]."
+              exit 1
+            fi
+            BATCH_ID="$RAW_BATCH"
+          else
+            BATCH_ID="auto-ios-${RESOLVED_VER}-${RUN_NUM}-${SHORT_SHA}"
+          fi
+
+          echo "version=$RESOLVED_VER" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+          echo "release_batch_id=$BATCH_ID" >> "$GITHUB_OUTPUT"
+          echo "export_method=$EXPORT_METHOD" >> "$GITHUB_OUTPUT"
+          echo "Resolved iOS build: v$RESOLVED_VER (build $BUILD_NUMBER, batch=$BATCH_ID, method=$EXPORT_METHOD)"
+
+      - name: Verify Apple signing credentials (refuse unsigned or fabricated builds)
+        id: check_creds
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY }}
+          UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload_to_testflight }}
+          RESOLVED_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          RELEASE_BATCH_ID: ${{ steps.meta.outputs.release_batch_id }}
+          EXPORT_METHOD: ${{ steps.meta.outputs.export_method }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -z "${APPLE_TEAM_ID:-}" ] && MISSING+=("APPLE_TEAM_ID")
+          [ -z "${IOS_CERTIFICATE_P12_BASE64:-}" ] && MISSING+=("IOS_CERTIFICATE_P12_BASE64")
+          [ -z "${IOS_CERTIFICATE_PASSWORD:-}" ] && MISSING+=("IOS_CERTIFICATE_PASSWORD")
+          [ -z "${IOS_PROVISIONING_PROFILE_BASE64:-}" ] && MISSING+=("IOS_PROVISIONING_PROFILE_BASE64")
+
+          if [ "${UPLOAD_TO_TESTFLIGHT:-false}" = "true" ]; then
+            [ -z "${APP_STORE_CONNECT_API_KEY_ID:-}" ] && MISSING+=("APP_STORE_CONNECT_API_KEY_ID")
+            [ -z "${APP_STORE_CONNECT_ISSUER_ID:-}" ] && MISSING+=("APP_STORE_CONNECT_ISSUER_ID")
+            [ -z "${APP_STORE_CONNECT_API_PRIVATE_KEY:-}" ] && MISSING+=("APP_STORE_CONNECT_API_PRIVATE_KEY")
+          fi
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            MISSING_CSV=$(IFS=','; echo "${MISSING[*]}")
+            mkdir -p artifacts
+            BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            MISSING_CSV="$MISSING_CSV" BUILT_AT="$BUILT_AT" node -e "
+              const fs = require('fs');
+              const missing = process.env.MISSING_CSV.split(',').filter(Boolean);
+              fs.writeFileSync('artifacts/ios-release-manifest.json', JSON.stringify({
+                platform: 'ios',
+                status: 'blocked_missing_credentials',
+                nativeIosPublished: false,
+                testflightUploaded: false,
+                releaseBatchId: process.env.RELEASE_BATCH_ID,
+                version: process.env.RESOLVED_VERSION,
+                buildNumber: Number(process.env.BUILD_NUMBER),
+                bundleId: 'app.qismatdraw.mobile',
+                exportMethod: process.env.EXPORT_METHOD,
+                missingPrerequisites: missing,
+                note: 'Native iOS build was NOT compiled or fabricated because required Apple signing secrets are missing.',
+                checkedAt: process.env.BUILT_AT
+              }, null, 2));
+            "
+            {
+              echo "## QismatDraw iOS Build Blocked"
+              echo "- **Status:** \`blocked_missing_credentials\` (no IPA built or published)"
+              echo "- **Target Version:** \`$RESOLVED_VERSION\` (build \`$BUILD_NUMBER\`)"
+              echo "- **Release Batch ID:** \`$RELEASE_BATCH_ID\`"
+              echo "- **Missing GitHub Secrets:** \`${MISSING_CSV}\`"
+              echo ""
+              echo "Configure the missing secrets in GitHub Repository Settings → Secrets and variables → Actions, then re-run this workflow."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "has_missing_creds=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Missing required Apple signing/distribution secret(s): ${MISSING_CSV}. Refusing to fabricate an unsigned or fake iOS release."
+            exit 1
+          fi
+          echo "has_missing_creds=false" >> "$GITHUB_OUTPUT"
+          echo "All required Apple signing secrets are present."
+
+      - name: Upload blocked manifest when credentials are missing
+        if: failure() && hashFiles('artifacts/ios-release-manifest.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: qismatdraw-ios-release-manifest
+          path: artifacts/ios-release-manifest.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Build production web bundle & run tests
+        env:
+          VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+          VITE_MOBILE_APP_VERSION: ${{ steps.meta.outputs.version }}
+          VITE_APP_BUILD_ID: ${{ steps.meta.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          npm ci || npm install
+          npm run lint
+          npx tsx --test tests/appUpdateVerification.test.mjs tests/cashmaalIntegration.test.mjs tests/liveDrawAnnouncement.test.mjs tests/mobileWalletDirect.test.mjs tests/paymentWebhookRouter.test.mjs tests/releaseBatchAndWorkflows.test.mjs
+          rm -rf dist mobile-wrapper/ios/App/App/public
+          npm run build
+          rm -rf dist/downloads
+          if [ ! -f dist/index.html ]; then
+            echo "::error::dist/index.html was not generated by npm run build."
+            exit 1
+          fi
+
+      - name: Sync web assets & install iOS CocoaPods
+        env:
+          VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
+          VITE_MOBILE_APP_VERSION: ${{ steps.meta.outputs.version }}
+          VITE_APP_BUILD_ID: ${{ steps.meta.outputs.build_id }}
+          QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
+          CAP_ASSETS_PLATFORM: ios
+        run: |
+          set -euo pipefail
+          cd mobile-wrapper
+          npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          node scripts/prepare-assets.mjs
+          rm -rf ios/App/App/public
+          npx cap sync ios
+          rm -f ios/App/App/public/sw.js ios/App/App/public/workbox-*.js ios/App/App/public/registerSW.js
+          rm -rf ios/App/App/public/downloads
+          if [ ! -f ios/App/App/public/index.html ] || ! cmp -s ../dist/index.html ios/App/App/public/index.html; then
+            echo "::error::Synced iOS index.html does not match ../dist/index.html."
+            exit 1
+          fi
+          cd ios/App
+          pod install --repo-update || pod install
+
+      - name: Configure temporary Apple signing keychain & provisioning profile
+        id: apple_signing
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          EXPORT_METHOD: ${{ steps.meta.outputs.export_method }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/qismatdraw-ios-signing.keychain-db"
+          CERT_PATH="${RUNNER_TEMP}/qismatdraw-ios-dist.p12"
+          PROFILE_PATH="${RUNNER_TEMP}/qismatdraw-ios.mobileprovision"
+          PROFILE_PLIST="${RUNNER_TEMP}/qismatdraw-profile.plist"
+          EXPORT_OPTIONS_PLIST="${RUNNER_TEMP}/ExportOptions.plist"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+
+          printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+          chmod 600 "$CERT_PATH" "$PROFILE_PATH"
+
+          if [ ! -s "$CERT_PATH" ] || [ ! -s "$PROFILE_PATH" ]; then
+            echo "::error::Decoded Apple signing certificate or provisioning profile is empty."
+            exit 1
+          fi
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+
+          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$PROFILE_PLIST")
+          PROFILE_TEAM=$(/usr/libexec/PlistBuddy -c "Print TeamIdentifier:0" "$PROFILE_PLIST")
+          EXPIRATION=$(/usr/libexec/PlistBuddy -c "Print ExpirationDate" "$PROFILE_PLIST")
+
+          if [ "$PROFILE_TEAM" != "$APPLE_TEAM_ID" ]; then
+            echo "::error::Provisioning profile TeamIdentifier ($PROFILE_TEAM) does not match APPLE_TEAM_ID ($APPLE_TEAM_ID)."
+            exit 1
+          fi
+
+          PROFILE_EXP_EPOCH=$(date -j -f "%a %b %d %T %Z %Y" "$EXPIRATION" +%s 2>/dev/null || echo "0")
+          NOW_EPOCH=$(date +%s)
+          if [ "$PROFILE_EXP_EPOCH" -gt 0 ] && [ "$PROFILE_EXP_EPOCH" -le "$NOW_EPOCH" ]; then
+            echo "::error::Provisioning profile expired on $EXPIRATION."
+            exit 1
+          fi
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+          SIGNING_IDENTITY="Apple Distribution"
+          if [ "$EXPORT_METHOD" = "development" ]; then
+            SIGNING_IDENTITY="Apple Development"
+          fi
+
+          cat > "$EXPORT_OPTIONS_PLIST" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>${EXPORT_METHOD}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>app.qismatdraw.mobile</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+            <key>compileBitcode</key>
+            <false/>
+            <key>destination</key>
+            <string>export</string>
+          </dict>
+          </plist>
+          EOF
+
+          echo "keychain_path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
+          echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
+          echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "signing_identity=$SIGNING_IDENTITY" >> "$GITHUB_OUTPUT"
+          echo "export_options_plist=$EXPORT_OPTIONS_PLIST" >> "$GITHUB_OUTPUT"
+          echo "Configured temporary signing keychain and profile '$PROFILE_NAME' (expires $EXPIRATION)."
+
+      - name: Archive, export & verify signed iOS IPA
+        id: build_ipa
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RESOLVED_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          SIGNING_IDENTITY: ${{ steps.apple_signing.outputs.signing_identity }}
+          PROFILE_SPECIFIER: ${{ steps.apple_signing.outputs.profile_name }}
+          EXPORT_OPTIONS_PLIST: ${{ steps.apple_signing.outputs.export_options_plist }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="${RUNNER_TEMP}/QismatDraw.xcarchive"
+          IPA_DIR="${RUNNER_TEMP}/ios-ipa-export"
+          mkdir -p "$IPA_DIR" artifacts
+
+          cd mobile-wrapper/ios/App
+          if ! xcodebuild -workspace App.xcworkspace -list 2>/dev/null | grep -qE '^[[:space:]]*App[[:space:]]*$'; then
+            echo "::error::Xcode scheme 'App' is not available in App.xcworkspace. Open mobile-wrapper/ios/App/App.xcworkspace in Xcode once, enable 'Shared' on the App scheme, and commit xcshareddata/xcschemes/App.xcscheme."
+            exit 1
+          fi
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            MARKETING_VERSION="$RESOLVED_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_SPECIFIER" \
+            archive
+
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$IPA_DIR" \
+            -exportOptionsPlist "$EXPORT_OPTIONS_PLIST"
+
+          cd "$GITHUB_WORKSPACE"
+          IPA_SOURCE=$(find "$IPA_DIR" -maxdepth 2 -name '*.ipa' | head -n 1 || true)
+          if [ -z "$IPA_SOURCE" ] || [ ! -s "$IPA_SOURCE" ]; then
+            echo "::error::xcodebuild did not produce a signed .ipa file."
+            exit 1
+          fi
+
+          cp "$IPA_SOURCE" "artifacts/qismatdraw.ipa"
+          VERIFY_DIR="${RUNNER_TEMP}/ipa-verify"
+          rm -rf "$VERIFY_DIR"
+          mkdir -p "$VERIFY_DIR"
+          unzip -q "artifacts/qismatdraw.ipa" -d "$VERIFY_DIR"
+          APP_BUNDLE=$(find "$VERIFY_DIR/Payload" -maxdepth 1 -name '*.app' | head -n 1 || true)
+          if [ -z "$APP_BUNDLE" ]; then
+            echo "::error::IPA does not contain a Payload/*.app bundle."
+            exit 1
+          fi
+
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP_BUNDLE/Info.plist")
+          APP_VER=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP_BUNDLE/Info.plist")
+          APP_BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_BUNDLE/Info.plist")
+          if [ "$BUNDLE_ID" != "app.qismatdraw.mobile" ]; then
+            echo "::error::Unexpected CFBundleIdentifier '$BUNDLE_ID' (expected app.qismatdraw.mobile)."
+            exit 1
+          fi
+          codesign --verify --deep --strict "$APP_BUNDLE"
+
+          IPA_SIZE_BYTES=$(wc -c < "artifacts/qismatdraw.ipa" | tr -d '[:space:]')
+          IPA_SHA256=$(shasum -a 256 "artifacts/qismatdraw.ipa" | awk '{print $1}')
+          echo "ipa_size_bytes=$IPA_SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          echo "ipa_sha256=$IPA_SHA256" >> "$GITHUB_OUTPUT"
+          echo "Verified signed IPA: $BUNDLE_ID v$APP_VER ($APP_BUILD), SHA-256=$IPA_SHA256"
+
+      - name: Upload signed IPA to TestFlight / App Store Connect (optional)
+        id: testflight
+        if: inputs.upload_to_testflight == true
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEY_DIR"
+          KEY_FILE="${KEY_DIR}/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_PRIVATE_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          xcrun altool --upload-app \
+            --type ios \
+            --file "artifacts/qismatdraw.ipa" \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Write iOS release manifest & summary
+        if: success()
+        env:
+          RESOLVED_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          RESOLVED_BUILD_ID: ${{ steps.meta.outputs.build_id }}
+          RELEASE_BATCH_ID: ${{ steps.meta.outputs.release_batch_id }}
+          EXPORT_METHOD: ${{ steps.meta.outputs.export_method }}
+          IPA_SIZE_BYTES: ${{ steps.build_ipa.outputs.ipa_size_bytes }}
+          IPA_SHA256: ${{ steps.build_ipa.outputs.ipa_sha256 }}
+          TESTFLIGHT_UPLOADED: ${{ steps.testflight.outputs.uploaded || 'false' }}
+        run: |
+          set -euo pipefail
+          BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          BUILT_AT="$BUILT_AT" node -e "
+            const fs = require('fs');
+            const tfUploaded = process.env.TESTFLIGHT_UPLOADED === 'true';
+            fs.writeFileSync('artifacts/ios-release-manifest.json', JSON.stringify({
+              platform: 'ios',
+              status: 'succeeded',
+              releaseBatchId: process.env.RELEASE_BATCH_ID,
+              version: process.env.RESOLVED_VERSION,
+              buildId: process.env.RESOLVED_BUILD_ID,
+              buildNumber: Number(process.env.BUILD_NUMBER),
+              bundleId: 'app.qismatdraw.mobile',
+              exportMethod: process.env.EXPORT_METHOD,
+              ipaFilename: 'qismatdraw.ipa',
+              ipaSizeBytes: Number(process.env.IPA_SIZE_BYTES),
+              ipaSha256: process.env.IPA_SHA256,
+              testflightUploaded: tfUploaded,
+              nativeIosPublished: tfUploaded,
+              builtAt: process.env.BUILT_AT
+            }, null, 2));
+          "
+          {
+            echo "## QismatDraw iOS IPA Build Summary"
+            echo "- **Release Batch ID:** \`$RELEASE_BATCH_ID\`"
+            echo "- **Version:** \`$RESOLVED_VERSION\` (build \`$BUILD_NUMBER\`)"
+            echo "- **Bundle ID:** \`app.qismatdraw.mobile\`"
+            echo "- **Export Method:** \`$EXPORT_METHOD\`"
+            echo "- **IPA SHA-256:** \`$IPA_SHA256\`"
+            echo "- **TestFlight Uploaded:** \`$TESTFLIGHT_UPLOADED\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary Apple signing credentials & API key
+        if: always()
+        env:
+          KEYCHAIN_PATH: ${{ steps.apple_signing.outputs.keychain_path }}
+          PROFILE_UUID: ${{ steps.apple_signing.outputs.profile_uuid }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+        run: |
+          [ -n "${KEYCHAIN_PATH:-}" ] && security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+          [ -n "${PROFILE_UUID:-}" ] && rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision" || true
+          rm -f "${RUNNER_TEMP}/qismatdraw-ios-dist.p12" "${RUNNER_TEMP}/qismatdraw-ios.mobileprovision" "${RUNNER_TEMP}/qismatdraw-profile.plist" "${RUNNER_TEMP}/ExportOptions.plist"
+          [ -n "${ASC_KEY_ID:-}" ] && rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" || true
+
+      - name: Upload signed iOS IPA artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qismatdraw-ios-ipa
+          path: artifacts/qismatdraw.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload iOS release manifest
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qismatdraw-ios-release-manifest
+          path: artifacts/ios-release-manifest.json
+          retention-days: 30
+          if-no-files-found: error

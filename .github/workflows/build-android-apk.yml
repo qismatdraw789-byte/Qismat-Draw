@@ -18,6 +18,10 @@ on:
         description: 'Optional remote HTTPS URL (leave blank to bundle latest dist inside APK)'
         required: false
         default: ''
+      release_batch_id:
+        description: 'Optional release batch ID linking Web/Android/iOS builds'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -60,6 +64,7 @@ jobs:
         id: version
         env:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_RELEASE_BATCH_ID: ${{ inputs.release_batch_id }}
         run: |
           set -euo pipefail
           PKG_VER=$(node -p "String(require('./package.json').version || '').trim().replace(/^v/i, '')")
@@ -71,11 +76,23 @@ jobs:
           fi
           SHORT_SHA=$(echo "${GITHUB_SHA:-local}" | cut -c1-12)
           BUILD_ID="${RESOLVED_VER}-${GITHUB_RUN_NUMBER:-1}-${SHORT_SHA}"
+          RAW_BATCH=$(echo "${INPUT_RELEASE_BATCH_ID:-}" | tr -d '[:space:]')
+          if [ -n "$RAW_BATCH" ]; then
+            if ! [[ "$RAW_BATCH" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$ ]]; then
+              echo "::error::Invalid release_batch_id '${RAW_BATCH}'. Allowed: 3-64 chars [A-Za-z0-9._-]."
+              exit 1
+            fi
+            RELEASE_BATCH_ID="$RAW_BATCH"
+          else
+            RELEASE_BATCH_ID="auto-android-${RESOLVED_VER}-${GITHUB_RUN_NUMBER:-1}-${SHORT_SHA}"
+          fi
           echo "version=$RESOLVED_VER" >> "$GITHUB_OUTPUT"
           echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+          echo "release_batch_id=$RELEASE_BATCH_ID" >> "$GITHUB_OUTPUT"
           echo "RESOLVED_VERSION=$RESOLVED_VER" >> "$GITHUB_ENV"
           echo "RESOLVED_BUILD_ID=$BUILD_ID" >> "$GITHUB_ENV"
-          echo "Resolved release version: $RESOLVED_VER (buildId=$BUILD_ID)"
+          echo "RESOLVED_RELEASE_BATCH_ID=$RELEASE_BATCH_ID" >> "$GITHUB_ENV"
+          echo "Resolved release version: $RESOLVED_VER (buildId=$BUILD_ID, releaseBatchId=$RELEASE_BATCH_ID)"
 
       - name: Build latest production web bundle & run tests
         env:
@@ -333,6 +350,7 @@ jobs:
 
           RESOLVED_VERSION="$RESOLVED_VERSION" \
           RESOLVED_BUILD_ID="$RESOLVED_BUILD_ID" \
+          RESOLVED_RELEASE_BATCH_ID="${RESOLVED_RELEASE_BATCH_ID:-}" \
           VERSION_CODE="$VERSION_CODE" \
           APK_SIZE_BYTES="$APK_SIZE_BYTES" \
           APK_SHA256="$APK_SHA256" \
@@ -347,6 +365,7 @@ jobs:
             fs.writeFileSync('artifacts/release-manifest.json', JSON.stringify({
               version: process.env.RESOLVED_VERSION,
               buildId: process.env.RESOLVED_BUILD_ID,
+              releaseBatchId: process.env.RESOLVED_RELEASE_BATCH_ID || undefined,
               versionCode: Number(process.env.VERSION_CODE),
               packageId: 'app.qismatdraw.mobile',
               apkFilename: 'qismatdraw.apk',
@@ -370,6 +389,7 @@ jobs:
           {
             echo "## QismatDraw Android APK Build Summary"
             echo "- **Build Type:** \`$BUILD_VARIANT\`"
+            echo "- **Release Batch ID:** \`${RESOLVED_RELEASE_BATCH_ID:-none}\`"
             echo "- **Version:** \`$RESOLVED_VERSION\` (code \`$VERSION_CODE\`)"
             echo "- **APK File:** \`qismatdraw.apk\` (\`$APK_SIZE\`)"
             echo "- **APK SHA-256:** \`$APK_SHA256\`"

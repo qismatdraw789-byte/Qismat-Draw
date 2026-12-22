@@ -174,6 +174,7 @@ import {
   type PaymentWebhookAuditSummary,
 } from '../lib/gharKaDastarkhwanClient';
 import { auth, formatUserFriendlyFirebaseError } from '../lib/firebase';
+import { BuildAllAppsPanel } from './BuildAllAppsPanel';
 import { AdminWinnerDetailsPanel } from './AdminWinnerDetailsPanel';
 import { CallingNumberInput } from './CallingNumberInput';
 import {
@@ -5804,8 +5805,8 @@ export function AdminDashboard({
                       <div className="font-mono-tabular font-bold text-zinc-900">
                         v{adminVersionInfo?.webVersion || detectedVersion}
                       </div>
-                      <div className="text-[10px] text-zinc-500 truncate">
-                        Auto-activates via Service Worker &amp; reloads safely
+                      <div className="text-[10px] text-zinc-500">
+                        Settings live automatically · SW updates on publish
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
@@ -5913,6 +5914,9 @@ export function AdminDashboard({
                       </div>
                     )}
                   </div>
+
+                  {/* Centralized Build & Update All Apps Orchestration Panel */}
+                  <BuildAllAppsPanel targetVersion={detectedVersion} />
 
                   {/* Single Primary Action: Publish New Update (+ Gateway Form Save) */}
                   <div className="flex flex-wrap items-center gap-3">

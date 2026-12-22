@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "token": "web-browser-test-verification-001",
+    "platform": "web",
+    "uid": "",
+    "updatedAt": "2026-12-22T16:01:58.196Z"
+  },
+  {
+    "token": "android-native-test-verification-001",
+    "platform": "android",
+    "uid": "",
+    "updatedAt": "2026-12-22T16:01:58.203Z"
+  }
+]
