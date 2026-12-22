@@ -52,7 +52,7 @@
     <link rel="preconnect" href="https://sandbox.api.getsafepay.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:ital,wght@0,400..800;1,400..800&family=Noto+Sans+Arabic:wght@400;500;600;700;800&family=Oswald:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Playfair+Display:ital,wght@0,600..800;1,600..800&family=Plus+Jakarta+Sans:ital,wght@0,500;0,600;0,700;0,800;1,600;1,700;1,800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..800;1,9..40,300..800&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400..800;1,400..800&family=Lato:wght@300;400;700;900&family=Merriweather:wght@300;400;700;900&family=Montserrat:wght@300;400;500;600;700;800&family=Noto+Sans+Arabic:wght@300;400;500;600;700;800&family=Oswald:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,400..800;1,400..800&family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,600;1,700;1,800&family=Poppins:wght@300;400;500;600;700;800&family=Roboto:wght@300;400;500;700;900&display=swap" rel="stylesheet" />
     <script>
       (function () {
         if (typeof globalThis === 'undefined' && typeof window !== 'undefined') {
@@ -146,18 +146,36 @@
         }
         (function hydratePreBootTheme() {
           try {
-            var raw = null;
+            var rawLocal = null;
+            var rawNative = null;
             try {
-              raw = window.localStorage && window.localStorage.getItem('qismatdraw_cached_appearance_v1');
+              rawLocal = window.localStorage && window.localStorage.getItem('qismatdraw_cached_appearance_v1');
             } catch (e) {}
-            if (!raw && window.QismatNativeUpdater && typeof window.QismatNativeUpdater.getCachedThemeConfig === 'function') {
+            if (window.QismatNativeUpdater && typeof window.QismatNativeUpdater.getCachedThemeConfig === 'function') {
               try {
-                raw = window.QismatNativeUpdater.getCachedThemeConfig();
+                rawNative = window.QismatNativeUpdater.getCachedThemeConfig();
               } catch (e2) {}
             }
-            if (!raw) return;
-            var cfg = JSON.parse(raw);
-            if (!cfg || typeof cfg !== 'object') return;
+            var pickParsed = function (str) {
+              if (!str) return null;
+              try {
+                var obj = JSON.parse(str);
+                return obj && typeof obj === 'object' ? obj : null;
+              } catch (err) {
+                return null;
+              }
+            };
+            var localCfg = pickParsed(rawLocal);
+            var nativeCfg = pickParsed(rawNative);
+            var cfg = null;
+            if (localCfg && nativeCfg) {
+              var localRev = Math.max(Number(localCfg.updatedAtMs || 0), Number(localCfg.themeRevision || 0));
+              var nativeRev = Math.max(Number(nativeCfg.updatedAtMs || 0), Number(nativeCfg.themeRevision || 0));
+              cfg = nativeRev > localRev ? nativeCfg : localCfg;
+            } else {
+              cfg = localCfg || nativeCfg;
+            }
+            if (!cfg) return;
             var hexRe = /^#[0-9A-Fa-f]{6}$/;
             var buyColor = hexRe.test(String(cfg.buyButtonColor || '').trim())
               ? String(cfg.buyButtonColor).trim().toUpperCase()
@@ -165,6 +183,9 @@
             var priceColor = hexRe.test(String(cfg.ticketPriceColor || '').trim())
               ? String(cfg.ticketPriceColor).trim().toUpperCase()
               : '#FF4D4D';
+            var textColor = hexRe.test(String(cfg.textColor || '').trim())
+              ? String(cfg.textColor).trim().toUpperCase()
+              : '#18181B';
             var parseRgb = function (hex) {
               return [
                 parseInt(hex.slice(1, 3), 16),
@@ -198,12 +219,26 @@
             var buyHover = isDef ? '#2522B4' : darken(buyColor, 0.16);
             var buyIsLight = isLight(buyColor);
             var rgbBuy = parseRgb(buyColor);
+            var rgbText = parseRgb(textColor);
             var rootEl = document.documentElement;
             if (cfg.appFontStyle && cfg.appFontStyle !== 'default') {
               rootEl.dataset.appFont = String(cfg.appFontStyle);
             } else {
               delete rootEl.dataset.appFont;
             }
+            var scaleMap = { xs: 0.86, sm: 0.93, md: 1, lg: 1.1, xl: 1.22 };
+            var weightMap = {
+              light: { body: 300, ui: 400, heading: 500 },
+              regular: { body: 400, ui: 600, heading: 800 },
+              medium: { body: 500, ui: 600, heading: 700 },
+              bold: { body: 700, ui: 700, heading: 800 }
+            };
+            var fontScale = scaleMap[String(cfg.appFontScale || 'md')] || 1;
+            var weights = weightMap[String(cfg.appFontWeight || 'regular')] || weightMap.regular;
+            var clampNum = function (v, def, min, max) {
+              var n = Number(v);
+              return isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+            };
             rootEl.style.setProperty('--qd-buy-btn', buyColor);
             rootEl.style.setProperty('--qd-buy-btn-hover', buyHover);
             rootEl.style.setProperty('--qd-buy-btn-text', buyIsLight ? '#18181B' : '#FFFFFF');
@@ -215,8 +250,26 @@
             rootEl.style.setProperty('--qd-brand-deep', brandDeep);
             rootEl.style.setProperty('--qd-brand-deep-end', brandDeepEnd);
             rootEl.style.setProperty('--qd-status-bar', statusBar);
+            rootEl.style.setProperty('--qd-text-color', textColor);
+            rootEl.style.setProperty('--qd-text-muted', textColor === '#18181B' ? '#52525B' : 'rgba(' + rgbText[0] + ',' + rgbText[1] + ',' + rgbText[2] + ',0.76)');
+            rootEl.style.setProperty('--qd-text-subtle', textColor === '#18181B' ? '#71717A' : 'rgba(' + rgbText[0] + ',' + rgbText[1] + ',' + rgbText[2] + ',0.58)');
             rootEl.style.setProperty('--qd-price-color', priceColor);
             rootEl.style.setProperty('--qd-price-on-light', isLight(priceColor) ? (buyIsLight ? '#18181B' : buyColor) : priceColor);
+            rootEl.style.setProperty('--qd-font-scale', String(fontScale));
+            rootEl.style.setProperty('--qd-mobile-scale', String(clampNum(cfg.mobileFontScale, 1, 0.7, 1.4)));
+            rootEl.style.setProperty('--qd-tablet-scale', String(clampNum(cfg.tabletFontScale, 1, 0.75, 1.4)));
+            rootEl.style.setProperty('--qd-body-weight', String(weights.body));
+            rootEl.style.setProperty('--qd-ui-weight', String(weights.ui));
+            rootEl.style.setProperty('--qd-heading-weight', String(weights.heading));
+            rootEl.style.setProperty('--qd-heading-size', clampNum(cfg.headingFontSizePx, 24, 14, 48) + 'px');
+            rootEl.style.setProperty('--qd-subtitle-size', clampNum(cfg.subtitleFontSizePx, 16, 12, 34) + 'px');
+            rootEl.style.setProperty('--qd-paragraph-size', clampNum(cfg.paragraphFontSizePx, 14, 10, 26) + 'px');
+            rootEl.style.setProperty('--qd-button-size', clampNum(cfg.buttonFontSizePx, 14, 10, 26) + 'px');
+            rootEl.style.setProperty('--qd-price-size', clampNum(cfg.buttonPriceTextSizePx, cfg.ticketPriceSize === 'large' ? 18 : 15, 10, 30) + 'px');
+            rootEl.style.setProperty('--qd-label-size', clampNum(cfg.labelFontSizePx, 12, 9, 22) + 'px');
+            rootEl.style.setProperty('--qd-nav-size', clampNum(cfg.navFontSizePx, 14, 10, 24) + 'px');
+            rootEl.style.setProperty('--qd-line-height', String(clampNum(cfg.lineHeight, 1.5, 1.0, 2.4)));
+            rootEl.style.setProperty('--qd-letter-spacing', clampNum(cfg.letterSpacingEm, 0, -0.05, 0.25) + 'em');
             var metaTheme = document.querySelector('meta[name="theme-color"]');
             if (metaTheme) metaTheme.setAttribute('content', statusBar);
           } catch (e3) {}
@@ -249,16 +302,16 @@
         });
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-CT3EFZSM.js"></script>
+    <script type="module" crossorigin src="/assets/index-Dr_hZnf1.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BWaJ3C7D.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-react-CXGQ9LDW.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-firebase-DWlebyCY.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-firestore-Bx-4n8O8.js">
-    <link rel="modulepreload" crossorigin href="/assets/vendor-ui-DDNqjm_z.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-ui-Bw2nSVOT.js">
     <link rel="modulepreload" crossorigin href="/assets/formatters-wk46jFvl.js">
     <link rel="modulepreload" crossorigin href="/assets/firebase-BoHsrrQ9.js">
     <link rel="modulepreload" crossorigin href="/assets/supportConfig-fCAB21sz.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-DiGhqza0.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-bkAGmDhl.css">
   <link rel="manifest" href="/manifest.webmanifest"></head>
   <body class="bg-[#FAFAF9] text-zinc-900 antialiased selection:bg-emerald-900 selection:text-white">
     <div id="root">
