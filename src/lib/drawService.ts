@@ -56,7 +56,10 @@ import {
   generateId,
   phoneToAuthEmail,
 } from './formatters';
-import { isRunningInsideNativeWrapper } from './mobileSessionBridge';
+import {
+  isRunningInsideNativeWrapper,
+  resolveMobileBackendOrigin,
+} from './mobileSessionBridge';
 import { notifyLiveDrawScheduleSync } from './liveBroadcastClient';
 import { notifyGharKaDastarkhwanPaymentConfirmed } from './gharKaDastarkhwanClient';
 import { SUPPORT_EMAIL, SUPPORT_PHONE_DISPLAY } from './supportConfig';
@@ -2776,25 +2779,59 @@ export async function executeLiveDrawServerBacked(
   }
 
   // Call admin-authenticated backend CSPRNG endpoint
+  const isNative = isRunningInsideNativeWrapper();
   const authHeaders = await getFirebaseAuthHeaders(false);
-  const response = await fetch('/api/draws/execute', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      ...authHeaders,
-    },
-    body: JSON.stringify({
-      prizeId: prize.id,
-      eligibleTickets: confirmedTickets.map((t) => ({
-        id: t.id,
-        ticketNumber: t.ticketNumber,
-        userId: t.userId,
-        buyerDisplayName: t.buyerDisplayName,
-      })),
-    }),
+  const requestBody = JSON.stringify({
+    prizeId: prize.id,
+    eligibleTickets: confirmedTickets.map((t) => ({
+      id: t.id,
+      ticketNumber: t.ticketNumber,
+      userId: t.userId,
+      buyerDisplayName: t.buyerDisplayName,
+    })),
   });
+  const candidateUrls = isNative
+    ? Array.from(
+        new Set([
+          `${resolveMobileBackendOrigin()}/api/draws/execute`,
+          'https://qismatdraw.ai.studio/api/draws/execute',
+        ])
+      )
+    : ['/api/draws/execute'];
+
+  let response: Response | null = null;
+  let lastFetchError: unknown = null;
+  for (const endpointUrl of candidateUrls) {
+    try {
+      const attempt = await fetch(endpointUrl, {
+        method: 'POST',
+        credentials: isNative ? 'omit' : 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...authHeaders,
+        },
+        body: requestBody,
+      });
+      const ct = (attempt.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html') && endpointUrl !== candidateUrls[candidateUrls.length - 1]) {
+        continue;
+      }
+      response = attempt;
+      break;
+    } catch (err) {
+      lastFetchError = err;
+    }
+  }
+  if (!response) {
+    throw lastFetchError instanceof Error
+      ? new Error(
+          /failed to fetch/i.test(lastFetchError.message)
+            ? 'Could not reach the Live Draw server. Please check your internet connection and try again.'
+            : lastFetchError.message
+        )
+      : new Error('Could not reach the Live Draw server. Please try again.');
+  }
 
   const result = await parseJsonResponse<{
     error?: string;

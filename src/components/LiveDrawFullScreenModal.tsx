@@ -637,7 +637,7 @@ export function LiveDrawFullScreenModal({
                   <div className="text-xs font-semibold text-amber-400 tracking-wide">
                     Full-Screen Live Draw Stage · {prize.category} · {prize.code}
                   </div>
-                  <h2 className="text-2xl sm:text-4xl font-extrabold font-display tracking-tight text-white">
+                  <h2 className="qd-exempt-type text-2xl sm:text-4xl font-extrabold font-display tracking-tight text-white">
                     {prize.title}
                   </h2>
                   <div className="text-lg sm:text-xl font-bold font-mono-tabular text-emerald-400">
@@ -855,7 +855,7 @@ export function LiveDrawFullScreenModal({
                   <div className="text-xs font-semibold text-amber-400 tracking-wide">
                     Official Live Draw Starting · {prize.code}
                   </div>
-                  <h2 className="text-2xl sm:text-4xl font-extrabold font-display text-white">
+                  <h2 className="qd-exempt-type text-2xl sm:text-4xl font-extrabold font-display text-white">
                     {prize.title}
                   </h2>
                   <p className="text-sm text-zinc-400 font-mono-tabular">
@@ -913,7 +913,7 @@ export function LiveDrawFullScreenModal({
                       ? 'Hold Your Breath · Locking Official Winning Ticket...'
                       : 'Live Selection Drum · Cycling Verified Sold Tickets'}
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-white">
+                  <h2 className="qd-exempt-type text-2xl sm:text-3xl font-extrabold font-display text-white">
                     {prize.title}
                   </h2>
                   <div className="text-xs font-mono-tabular text-zinc-400">

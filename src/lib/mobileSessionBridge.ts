@@ -40,9 +40,27 @@ interface CapacitorWindowLike {
   };
 }
 
-const DEFAULT_FALLBACK_API_ORIGIN =
-  (import.meta.env.VITE_MOBILE_API_ORIGIN as string | undefined)?.trim() ||
-  'https://ais-pre-bzkt5hn5bllnv6w2g5hnkt-174750283133.europe-west2.run.app';
+const PUBLIC_PROD_API_ORIGIN = 'https://qismatdraw.ai.studio';
+
+function isPreviewProxyHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h.startsWith('ais-dev-') || h.startsWith('ais-pre-');
+}
+
+const DEFAULT_FALLBACK_API_ORIGIN = (() => {
+  const envOrigin = (import.meta.env.VITE_MOBILE_API_ORIGIN as string | undefined)?.trim() || '';
+  if (envOrigin) {
+    try {
+      const parsed = new URL(envOrigin);
+      if (!isPreviewProxyHost(parsed.hostname)) {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall back to public production origin
+    }
+  }
+  return PUBLIC_PROD_API_ORIGIN;
+})();
 
 let bridgeInitialized = false;
 
@@ -69,7 +87,7 @@ export function resolveMobileBackendOrigin(): string {
     if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
       const parsed = new URL(trimmed);
       const h = parsed.hostname.toLowerCase();
-      if (h !== 'localhost' && h !== '127.0.0.1') {
+      if (h !== 'localhost' && h !== '127.0.0.1' && !isPreviewProxyHost(h)) {
         return parsed.origin;
       }
     }
