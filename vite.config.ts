@@ -8,13 +8,23 @@ import { defineConfig } from 'vite';
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(async ({ command }) => {
+  let packageJsonVersion = '1.0.9';
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(configDir, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    const cleaned = String(pkg?.version || '').trim().replace(/^v/i, '');
+    if (cleaned) packageJsonVersion = cleaned;
+  } catch {
+    // Keep default 1.0.9
+  }
   const mobileAppVersion =
-    (process.env.VITE_MOBILE_APP_VERSION || process.env.ANDROID_VERSION_NAME || '1.0.9')
+    (process.env.VITE_MOBILE_APP_VERSION || process.env.ANDROID_VERSION_NAME || packageJsonVersion)
       .trim()
-      .replace(/^v/i, '') || '1.0.9';
+      .replace(/^v/i, '') || packageJsonVersion;
   const appBuildId =
     (process.env.VITE_APP_BUILD_ID || '').trim() ||
-    `${process.env.npm_package_version || mobileAppVersion}-${Date.now()}`;
+    `${mobileAppVersion}-${Date.now()}`;
   const pwaPlugins =
     command === 'build'
       ? [

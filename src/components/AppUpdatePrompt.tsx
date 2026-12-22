@@ -128,35 +128,27 @@ export function AppUpdatePrompt({
     };
   }, []);
 
-  // Refresh server endpoints when AppUpdatePrompt isn't receiving pre-resolved state from App
+  // Check server endpoints once on open when AppUpdatePrompt isn't receiving pre-resolved state from App
   useEffect(() => {
     if (externalUpdateState) {
       setServerConfigChecked(true);
       return;
     }
     let active = true;
-    const checkServer = () => {
-      void Promise.allSettled([
-        fetchMobileAppConfig(true),
-        fetchAppVersionInfo(true),
-        fetchIosStoreLookup(),
-      ]).then(([cfgRes, verRes, iosRes]) => {
-        if (!active) return;
-        if (cfgRes.status === 'fulfilled') setMobileConfig(cfgRes.value);
-        if (verRes.status === 'fulfilled' && verRes.value) setLocalVersionInfo(verRes.value);
-        if (iosRes.status === 'fulfilled' && iosRes.value) setLocalIosLookup(iosRes.value);
-        setServerConfigChecked(true);
-      });
-    };
+    void Promise.allSettled([
+      fetchMobileAppConfig(false),
+      fetchAppVersionInfo(false),
+      fetchIosStoreLookup(),
+    ]).then(([cfgRes, verRes, iosRes]) => {
+      if (!active) return;
+      if (cfgRes.status === 'fulfilled') setMobileConfig(cfgRes.value);
+      if (verRes.status === 'fulfilled' && verRes.value) setLocalVersionInfo(verRes.value);
+      if (iosRes.status === 'fulfilled' && iosRes.value) setLocalIosLookup(iosRes.value);
+      setServerConfigChecked(true);
+    });
 
-    checkServer();
-    const onResume = () => {
-      if (document.visibilityState === 'visible') checkServer();
-    };
-    document.addEventListener('visibilitychange', onResume);
     return () => {
       active = false;
-      document.removeEventListener('visibilitychange', onResume);
     };
   }, [externalUpdateState]);
 

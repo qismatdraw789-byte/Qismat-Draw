@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Optional Android versionName (defaults to 1.1.<run_number>)'
+        description: 'Optional Android versionName (defaults to root package.json version)'
         required: false
         default: ''
       api_origin:
@@ -21,7 +21,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android-apk:
@@ -41,17 +41,36 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build production web app & sync Capacitor Android
+      - name: Resolve release version from package.json
+        id: version
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          PKG_VER=$(node -p "String(require('./package.json').version || '').trim().replace(/^v/i, '')")
+          RAW_VER="${INPUT_VERSION_NAME:-$PKG_VER}"
+          RESOLVED_VER=$(echo "$RAW_VER" | tr -d '[:space:]' | sed 's/^[vV]//')
+          if ! [[ "$RESOLVED_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release version '${RESOLVED_VER:-empty}'. Expected semver like 1.0.9."
+            exit 1
+          fi
+          SHORT_SHA=$(echo "${GITHUB_SHA:-local}" | cut -c1-12)
+          BUILD_ID="${RESOLVED_VER}-${GITHUB_RUN_NUMBER:-1}-${SHORT_SHA}"
+          echo "version=$RESOLVED_VER" >> "$GITHUB_OUTPUT"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+      - name: Build production web app, test & sync Capacitor Android
         env:
           VITE_MOBILE_API_ORIGIN: ${{ inputs.api_origin || secrets.VITE_MOBILE_API_ORIGIN || vars.VITE_MOBILE_API_ORIGIN || '' }}
-          VITE_MOBILE_APP_VERSION: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
-          VITE_APP_BUILD_ID: 1.1.${{ github.run_number }}-${{ github.sha }}
+          VITE_MOBILE_APP_VERSION: ${{ steps.version.outputs.version }}
+          VITE_APP_BUILD_ID: ${{ steps.version.outputs.build_id }}
           QISMATDRAW_APP_URL: ${{ inputs.app_url || '' }}
           CAP_ASSETS_PLATFORM: android
         run: |
           set -euo pipefail
           trap 'echo "::error::Step failed at line $LINENO while running: $BASH_COMMAND"; exit 1' ERR
           npm ci || npm install
+          npm run lint
+          npx tsx --test tests/appUpdateVerification.test.mjs tests/cashmaalIntegration.test.mjs tests/liveDrawAnnouncement.test.mjs tests/mobileWalletDirect.test.mjs tests/paymentWebhookRouter.test.mjs
           rm -rf dist mobile-wrapper/android/app/src/main/assets/public
           npm run build
           rm -rf dist/downloads
@@ -120,7 +139,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_VERSION_NAME: ${{ inputs.version_name || format('1.1.{0}', github.run_number) }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.version }}
           BUILD_VARIANT: ${{ steps.signing.outputs.build_variant }}
         run: |
           set -euo pipefail
@@ -165,3 +184,17 @@ jobs:
           name: qismatdraw-android-apk
           path: qismatdraw.apk
           retention-days: 30
+      - name: Publish verified GitHub Release
+        if: success() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESOLVED_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="v${RESOLVED_VERSION}"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" qismatdraw.apk --clobber
+            gh release edit "$RELEASE_TAG" --title "QismatDraw v${RESOLVED_VERSION}" --latest
+          else
+            gh release create "$RELEASE_TAG" qismatdraw.apk --title "QismatDraw v${RESOLVED_VERSION}" --notes "Verified QismatDraw v${RESOLVED_VERSION} release" --latest
+          fi
