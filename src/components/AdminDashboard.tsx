@@ -1727,6 +1727,12 @@ export function AdminDashboard({
           latestVersion: cleanLatest,
           androidVersion: hostedVer,
           androidApkUrl: hostedUrl,
+          androidChannel:
+            releaseForm.androidChannel === 'play_store' ? 'play_store' : 'verified_apk',
+          androidPlayStoreUrl:
+            releaseForm.androidChannel === 'play_store'
+              ? releaseForm.androidPlayStoreUrl
+              : '',
           iosVersion: cleanLatest,
           webVersion: cleanLatest,
           releaseNotes: effectiveNotes,
@@ -5751,16 +5757,18 @@ export function AdminDashboard({
                         v{hostedApkMeta?.version || detectedVersion}
                       </div>
                       <div className="text-[10px] text-zinc-500">
-                        Google Play In-App Update or verified signed APK
+                        Verified signed APK (direct download &amp; auto-update)
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
                       <div className="text-[11px] font-semibold text-zinc-500">iOS</div>
                       <div className="font-mono-tabular font-bold text-zinc-900">
-                        v{(adminIosLookup?.found && adminIosLookup.version) || detectedVersion}
+                        v{(adminIosLookup?.found && adminIosLookup.version) || releaseForm.iosVersion || detectedVersion}
                       </div>
                       <div className="text-[10px] text-zinc-500">
-                        Official Apple App Store update flow
+                        {adminIosLookup?.found && adminIosLookup.version
+                          ? 'Official Apple App Store live'
+                          : 'Web/PWA ready · Native iOS IPA not published'}
                       </div>
                     </div>
                   </div>

@@ -822,8 +822,12 @@ public class MainActivity extends BridgeActivity {
         return digests;
     }
 
-    @SuppressWarnings("deprecation")
     private boolean isVerifiedApkPackage(File apkFile) {
+        return isVerifiedApkPackage(apkFile, "");
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean isVerifiedApkPackage(File apkFile, String expectedVersion) {
         if (apkFile == null || !apkFile.exists() || !apkFile.isFile()) return false;
         try {
             PackageManager pm = getPackageManager();
@@ -841,6 +845,26 @@ public class MainActivity extends BridgeActivity {
 
             if (archiveInfo == null || !getPackageName().equals(archiveInfo.packageName)) {
                 return false;
+            }
+
+            long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? installedInfo.getLongVersionCode()
+                : (long) installedInfo.versionCode;
+            long archiveCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? archiveInfo.getLongVersionCode()
+                : (long) archiveInfo.versionCode;
+            if (archiveCode < installedCode) {
+                return false;
+            }
+
+            if (expectedVersion != null && !expectedVersion.trim().isEmpty()) {
+                String cleanExpected = expectedVersion.trim().replaceFirst("^[vV]", "");
+                String archiveName = archiveInfo.versionName == null
+                    ? ""
+                    : archiveInfo.versionName.trim().replaceFirst("^[vV]", "");
+                if (!cleanExpected.equals("latest") && !archiveName.isEmpty() && !cleanExpected.equals(archiveName) && archiveCode <= installedCode) {
+                    return false;
+                }
             }
 
             Set<String> installedDigests = extractCertSha256Digests(installedInfo);
@@ -1310,7 +1334,7 @@ public class MainActivity extends BridgeActivity {
                     int redirects = 0;
                     while (redirects < 10) {
                         if (isAuthOrCookieInterstitialUrl(currentUrl)) {
-                            emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to save cleanly in Chrome.");
+                            emitUpdateEvent("cookie_blocked", 0, 0, 0, "Download URL redirected to a login/auth page.");
                             return;
                         }
                         URL parsed = URI.create(currentUrl).toURL();
@@ -1356,7 +1380,7 @@ public class MainActivity extends BridgeActivity {
                             }
                             String resolvedLocation = parsed.toURI().resolve(location).toURL().toString();
                             if (isAuthOrCookieInterstitialUrl(location) || isAuthOrCookieInterstitialUrl(resolvedLocation)) {
-                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to save cleanly in Chrome.");
+                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Download URL redirected to a login/auth page.");
                                 return;
                             }
                             currentUrl = resolvedLocation;
@@ -1579,7 +1603,7 @@ public class MainActivity extends BridgeActivity {
                     int redirects = 0;
                     while (redirects < 10) {
                         if (isAuthOrCookieInterstitialUrl(currentUrl)) {
-                            emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to download the update in Chrome.");
+                            emitUpdateEvent("cookie_blocked", 0, 0, 0, "Update URL redirected to a login/auth page.");
                             return;
                         }
                         URL parsed = URI.create(currentUrl).toURL();
@@ -1625,7 +1649,7 @@ public class MainActivity extends BridgeActivity {
                             }
                             String resolvedLocation = parsed.toURI().resolve(location).toURL().toString();
                             if (isAuthOrCookieInterstitialUrl(location) || isAuthOrCookieInterstitialUrl(resolvedLocation)) {
-                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Tap Open Direct Download & Install to download the update in Chrome.");
+                                emitUpdateEvent("cookie_blocked", 0, 0, 0, "Update URL redirected to a login/auth page.");
                                 return;
                             }
                             currentUrl = resolvedLocation;
@@ -1748,7 +1772,7 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
 
-                    if (!isVerifiedApkPackage(finalFile)) {
+                    if (!isVerifiedApkPackage(finalFile, safeVersion)) {
                         //noinspection ResultOfMethodCallIgnored
                         finalFile.delete();
                         pendingInstallApk = null;
@@ -1757,13 +1781,13 @@ public class MainActivity extends BridgeActivity {
                             0,
                             0,
                             0,
-                            "APK signature or package ID verification failed. Unverified package blocked for your security."
+                            "APK package, version, or signing certificate verification failed. Update blocked for your security."
                         );
                         return;
                     }
 
                     pendingInstallApk = finalFile;
-                    emitUpdateEvent("installing", 100, receivedBytes, receivedBytes, "Verified APK signature. Opening Android installer...");
+                    emitUpdateEvent("installing", 100, receivedBytes, receivedBytes, "Verified package, version, and signature. Opening Android installer...");
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
                         waitingForInstallPermission = true;

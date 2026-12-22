@@ -4,7 +4,6 @@ import {
   ArrowDownToLine,
   CheckCircle2,
   Download,
-  ExternalLink,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -37,10 +36,7 @@ import {
   getPushPermissionState,
 } from '../lib/pushNotificationService';
 import { upsertUserAppUpdateStatus } from '../lib/drawService';
-import {
-  isRunningInsideNativeWrapper,
-  openExternalUrlInBrowser,
-} from '../lib/mobileSessionBridge';
+import { isRunningInsideNativeWrapper } from '../lib/mobileSessionBridge';
 import { BrandLogo } from './BrandLogo';
 
 interface AppUpdatePromptProps {
@@ -99,7 +95,6 @@ export function AppUpdatePrompt({
   const [readyBlobUrl, setReadyBlobUrl] = useState('');
   const [readyDirectUrl, setReadyDirectUrl] = useState('');
   const [readyFilename, setReadyFilename] = useState('');
-  const [fallbackUrl, setFallbackUrl] = useState('');
 
   const isNative = isRunningInsideNativeWrapper();
 
@@ -352,7 +347,6 @@ export function AppUpdatePrompt({
         res.directUrl || rawDirectApkUrl,
         res.filename || targetFilename
       );
-      setFallbackUrl(safeDirectApk);
       setReadyDirectUrl(safeDirectApk);
       setReadyFilename(res.filename || targetFilename);
 
@@ -377,18 +371,12 @@ export function AppUpdatePrompt({
         );
       } else if (res.mode === 'direct_download') {
         setStatusMessage(
-          `Qismat Draw v${updateInfo.latestVersion} download started! Open the downloaded APK or tap Install below.`
+          `Qismat Draw v${updateInfo.latestVersion} download started! Tap the APK file in Downloads to install.`
         );
-      } else if (res.mode === 'cookie_blocked') {
-        const errMsg =
-          res.message ||
-          `Server did not return a valid APK binary from ${rawDirectApkUrl}. Tap "Open Direct Download & Install" below to download directly in Chrome.`;
-        reportStatus('failed', errMsg);
-        setStatusMessage(errMsg);
       } else {
         const errMsg =
           res.message ||
-          `APK download failed from ${rawDirectApkUrl}. Please check your connection and tap Retry Update Now or Open Direct Download & Install.`;
+          'Could not download the verified update APK right now. Check your internet connection and tap Try Again.';
         reportStatus('failed', errMsg);
         setStatusMessage(errMsg);
       }
@@ -579,6 +567,7 @@ export function AppUpdatePrompt({
               )}
 
               {!updateInfo.isIosDevice &&
+                !isNative &&
                 (readyBlobUrl || readyDirectUrl) &&
                 readyFilename &&
                 resultMode !== 'cookie_blocked' &&
@@ -592,28 +581,6 @@ export function AppUpdatePrompt({
                     <span>Install {readyFilename}</span>
                   </a>
                 )}
-
-              {(resultMode === 'cookie_blocked' || resultMode === 'error') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const directTarget =
-                      readyDirectUrl ||
-                      fallbackUrl ||
-                      updateInfo.directApkUrl ||
-                      resolveSafeUpdateUrl(
-                        '/downloads/qismatdraw.apk',
-                        paymentSettings.publicShareOrigin || publicShareOrigin,
-                        '/downloads/qismatdraw.apk'
-                      );
-                    void openExternalUrlInBrowser(directTarget);
-                  }}
-                  className="w-full py-2 px-3 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open Direct Download &amp; Install</span>
-                </button>
-              )}
             </div>
           )}
 
@@ -640,7 +607,7 @@ export function AppUpdatePrompt({
                   <ArrowDownToLine className="w-4 h-4" />
                   <span>
                     {resultMode === 'error' || resultMode === 'cookie_blocked'
-                      ? `Retry Update Now (v${updateInfo.latestVersion})`
+                      ? 'Try Again'
                       : 'Update Now'}
                   </span>
                 </>

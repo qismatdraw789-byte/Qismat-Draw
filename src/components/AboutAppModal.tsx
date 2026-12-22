@@ -567,17 +567,17 @@ export function AboutAppModal({
     const targetFilename = `QismatDraw-v${targetVersion}.apk`;
 
     if (saveToDownloadsOnly && isNative && !isNativeDownloadsFolderSaverAvailable()) {
-      const backendOrigin = resolveMobileBackendOrigin();
-      const chromeDownloadPage = backendOrigin
-        ? `${backendOrigin}/download?autodownload=1`
-        : buildCurrentOriginDownloadUrl(true);
-      await openExternalUrlInBrowser(chromeDownloadPage);
+      const directApkCandidate =
+        updateInfo.directApkUrl && updateInfo.directApkUrl.toLowerCase().includes('.apk')
+          ? updateInfo.directApkUrl
+          : 'https://qismatdraw.ai.studio/downloads/qismatdraw.apk';
+      await openExternalUrlInBrowser(directApkCandidate);
       setDownloadProgress(null);
       setResultMode('direct_download');
       setReadyFilename(targetFilename);
-      setReadyDirectUrl(appendRequestedFilename(updateInfo.directApkUrl, targetFilename));
+      setReadyDirectUrl(appendRequestedFilename(directApkCandidate, targetFilename));
       setStatusMessage(
-        `Opened Chrome to download ${targetFilename} automatically into your mobile Downloads folder.`
+        `Downloading ${targetFilename} directly into your mobile Downloads folder.`
       );
       return;
     }
@@ -1111,16 +1111,18 @@ export function AboutAppModal({
                       Retry Download
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void openExternalUrlInBrowser(fallbackUrl || buildCurrentOriginDownloadUrl(true))
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    {t('about.openDownloadNewTab')}
-                  </button>
+                  {!isNative && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openExternalUrlInBrowser(fallbackUrl || buildCurrentOriginDownloadUrl(true))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {t('about.openDownloadNewTab')}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

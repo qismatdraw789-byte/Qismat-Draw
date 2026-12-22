@@ -159,6 +159,7 @@ import {
   isBootstrappedAdminEmail,
   issueVerifiedGatewayTicketsTransaction,
   markAppUpdateNotificationsRead,
+  publishAppRelease,
   reconcilePrizePendingTickets,
   recordAdminPasswordResetAction,
   saveMaintenanceSettings,
@@ -425,6 +426,7 @@ export default function App() {
   const lastSyncedStatusKeyRef = useRef('');
   const lastPostUpdateVerifyKeyRef = useRef('');
   const syncedReleaseVersionRef = useRef('');
+  const syncedAppReleaseRef = useRef('');
   const [maintenanceSettings, setMaintenanceSettings] = useState<MaintenanceSettings>({
     ...DEFAULT_MAINTENANCE_SETTINGS,
   });
@@ -2915,6 +2917,87 @@ export default function App() {
     publicShareOrigin,
     navServerApkVersion,
     navServerConfigChecked,
+  ]);
+
+  // Also synchronize settings/appRelease with the verified hosted APK release once when verified Admin loads,
+  // so Admin Dashboard, Check for Updates, and live /api/app-version stay accurate without manual drift.
+  useEffect(() => {
+    if (
+      !authReady ||
+      !isAdmin ||
+      !userProfile ||
+      !auth.currentUser?.emailVerified ||
+      rawFirestoreAndroidVersion === null ||
+      !navServerConfigChecked ||
+      !navServerApkVersion ||
+      !appRelease
+    ) {
+      return;
+    }
+    const localReleaseVersion = getInstalledMobileAppVersion();
+    const usesSelfHostedApk = isSelfHostedDefaultUpdateUrl(
+      appRelease.androidApkUrl || paymentSettings.androidUpdateUrl
+    );
+    if (!usesSelfHostedApk) return;
+    // Only auto-sync when the real hosted APK binary matches or exceeds localReleaseVersion
+    if (compareSemver(navServerApkVersion, localReleaseVersion) < 0) return;
+
+    const targetVersion =
+      compareSemver(navServerApkVersion, localReleaseVersion) > 0
+        ? navServerApkVersion
+        : localReleaseVersion;
+
+    const releaseBehind =
+      compareSemver(appRelease.latestVersion || '0.0.0', targetVersion) < 0 ||
+      compareSemver(appRelease.androidVersion || '0.0.0', navServerApkVersion) < 0 ||
+      compareSemver(appRelease.webVersion || '0.0.0', localReleaseVersion) < 0 ||
+      (appRelease.androidChannel !== 'verified_apk' && appRelease.androidChannel !== 'play_store');
+
+    if (!releaseBehind) return;
+
+    const syncKey = `${targetVersion}|${navServerApkVersion}|${localReleaseVersion}|verified_apk`;
+    if (syncedAppReleaseRef.current === syncKey) return;
+    syncedAppReleaseRef.current = syncKey;
+
+    const effectiveChannel =
+      appRelease.androidChannel === 'play_store' ? 'play_store' : 'verified_apk';
+    const effectivePlayUrl =
+      effectiveChannel === 'play_store' ? appRelease.androidPlayStoreUrl || '' : '';
+
+    void publishAppRelease(
+      {
+        latestVersion: targetVersion,
+        androidVersion: navServerApkVersion,
+        webVersion: localReleaseVersion,
+        iosVersion:
+          appRelease.iosVersion && compareSemver(appRelease.iosVersion, localReleaseVersion) >= 0
+            ? appRelease.iosVersion
+            : localReleaseVersion,
+        minSupportedVersion: appRelease.minSupportedVersion || '1.0.0',
+        mandatory: Boolean(appRelease.mandatory),
+        releaseNotes:
+          appRelease.releaseNotes ||
+          `Verified Qismat Draw v${targetVersion} release synced automatically.`,
+        androidChannel: effectiveChannel,
+        androidPlayStoreUrl: effectivePlayUrl,
+        androidApkUrl: '/downloads/qismatdraw.apk',
+        iosAppStoreUrl: appRelease.iosAppStoreUrl || '',
+      },
+      userProfile.uid,
+      userProfile.email,
+      paymentSettings
+    ).catch(() => {
+      syncedAppReleaseRef.current = '';
+    });
+  }, [
+    authReady,
+    isAdmin,
+    userProfile,
+    rawFirestoreAndroidVersion,
+    navServerConfigChecked,
+    navServerApkVersion,
+    appRelease,
+    paymentSettings,
   ]);
 
   // 2b. Winner Media Listener (Public photos for everyone; announcement video clips strictly for each draw's winner or admin)

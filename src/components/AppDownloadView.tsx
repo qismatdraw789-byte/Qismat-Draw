@@ -940,7 +940,7 @@ export function AppDownloadOptions({
                     if (isInstallable) {
                       void handleInstallAndroidPwa();
                     } else {
-                      window.location.assign('/download?autodownload=1');
+                      void handleDownloadAndroidApk(false, false);
                     }
                   }}
                   className="w-full py-3 px-4 rounded-xl bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"

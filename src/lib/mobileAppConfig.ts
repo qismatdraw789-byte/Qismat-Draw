@@ -216,11 +216,21 @@ export function computeAndroidUpdateState(params: {
     effectiveOrigin,
     '/download?autodownload=1'
   );
-  const directApkUrl = resolveSafeUpdateUrl(
-    hasExternalUpdateUrl ? customTrimmed : params.serverApkUrl || '/downloads/qismatdraw.apk',
+  const rawPreferredApkUrl = hasExternalUpdateUrl
+    ? customTrimmed
+    : params.serverApkUrl || '/downloads/qismatdraw.apk';
+  const resolvedPreferredApkUrl = resolveSafeUpdateUrl(
+    rawPreferredApkUrl,
     effectiveOrigin,
     '/downloads/qismatdraw.apk'
   );
+  const directApkUrl =
+    !hasExternalUpdateUrl &&
+    (!resolvedPreferredApkUrl ||
+      isAiStudioProxyHostUrl(resolvedPreferredApkUrl) ||
+      !isDirectApkBinaryUrl(resolvedPreferredApkUrl))
+      ? PUBLIC_PROD_DIRECT_APK_URL
+      : resolvedPreferredApkUrl;
 
   const releaseNotes =
     (params.androidUpdateNotes || '').trim() ||
@@ -1131,37 +1141,77 @@ export interface SameWindowUpdateResult {
   message?: string;
 }
 
+const PUBLIC_PROD_DIRECT_APK_URL = 'https://qismatdraw.ai.studio/downloads/qismatdraw.apk';
+
+function getPublicGithubReleaseApkUrl(version?: string): string {
+  const clean = normalizeAppVersion(version);
+  if (!clean) return '';
+  return `https://github.com/qismatdraw789-byte/Qismat-Draw/releases/download/v${clean}/qismatdraw.apk`;
+}
+
+function isDirectApkBinaryUrl(rawUrl?: string): boolean {
+  const raw = String(rawUrl || '').trim();
+  if (!raw || raw === '/') return false;
+  try {
+    const parsed = new URL(raw, 'https://qismatdraw.ai.studio');
+    const p = parsed.pathname.toLowerCase();
+    return p.endsWith('.apk') || p.startsWith('/downloads/');
+  } catch {
+    return /\.apk(?:[?#]|$)/i.test(raw);
+  }
+}
+
 function buildPublicDirectApkCandidates(
   updateInfo: AndroidUpdateState,
   isNative: boolean,
-  explicitUrls?: string[]
+  explicitUrls?: string[],
+  targetVersion?: string
 ): string[] {
-  const candidates: string[] = [];
-  if (explicitUrls && explicitUrls.length > 0) {
-    for (const u of explicitUrls) {
-      if (!u) continue;
-      if (isNative && u.startsWith('/')) {
-        candidates.push(resolveSafeUpdateUrl(u, '', '/downloads/qismatdraw.apk'));
+  const primaryDirect: string[] = [];
+  const fallbackProxy: string[] = [];
+
+  const pushCandidate = (raw?: string) => {
+    const val = String(raw || '').trim();
+    if (!val || val === '/') return;
+    if (isNative) {
+      if (!isDirectApkBinaryUrl(val)) return;
+      const resolved = val.startsWith('/')
+        ? new URL(val, 'https://qismatdraw.ai.studio').toString()
+        : val;
+      if (isAiStudioProxyHostUrl(resolved)) {
+        fallbackProxy.push(resolved);
       } else {
-        candidates.push(u);
+        primaryDirect.push(resolved);
       }
+      return;
     }
+    if (isDirectApkBinaryUrl(val)) {
+      primaryDirect.push(val);
+    } else if (!isAiStudioProxyHostUrl(val)) {
+      fallbackProxy.push(val);
+    }
+  };
+
+  if (explicitUrls && explicitUrls.length > 0) {
+    for (const u of explicitUrls) pushCandidate(u);
   }
   if (!isNative) {
     if (updateInfo.hasCustomUpdateUrl && updateInfo.directApkUrl) {
-      candidates.push(updateInfo.directApkUrl);
+      pushCandidate(updateInfo.directApkUrl);
     }
-    candidates.push('/downloads/qismatdraw.apk');
-    if (updateInfo.directApkUrl) {
-      candidates.push(updateInfo.directApkUrl);
-    }
+    pushCandidate('/downloads/qismatdraw.apk');
+    pushCandidate(PUBLIC_PROD_DIRECT_APK_URL);
+    if (updateInfo.directApkUrl) pushCandidate(updateInfo.directApkUrl);
+    const ghUrl = getPublicGithubReleaseApkUrl(targetVersion || updateInfo.latestVersion);
+    if (ghUrl) pushCandidate(ghUrl);
   } else {
-    if (updateInfo.directApkUrl) {
-      candidates.push(updateInfo.directApkUrl);
-    }
-    candidates.push(resolveSafeUpdateUrl('/downloads/qismatdraw.apk', '', '/downloads/qismatdraw.apk'));
+    if (updateInfo.directApkUrl) pushCandidate(updateInfo.directApkUrl);
+    pushCandidate(PUBLIC_PROD_DIRECT_APK_URL);
+    const ghUrl = getPublicGithubReleaseApkUrl(targetVersion || updateInfo.latestVersion);
+    if (ghUrl) pushCandidate(ghUrl);
   }
-  return Array.from(new Set(candidates.map((c) => String(c || '').trim()).filter(Boolean)));
+
+  return Array.from(new Set([...primaryDirect, ...fallbackProxy]));
 }
 
 /**
@@ -1200,164 +1250,171 @@ export async function startSameWindowApkUpdate(params: {
   const targetVersion =
     targetVersionOverride || updateInfo.latestVersion || getInstalledMobileAppVersion();
   const filename = `QismatDraw-v${targetVersion}.apk`;
-  const candidateUrls = buildPublicDirectApkCandidates(updateInfo, isNative, overrideUrls);
-  const fallbackUrl = updateInfo.updateUrl || resolveSafeUpdateUrl('/download?autodownload=1');
+  const candidateUrls = buildPublicDirectApkCandidates(
+    updateInfo,
+    isNative,
+    overrideUrls,
+    targetVersion
+  );
+  const fallbackUrl = candidateUrls[0] || PUBLIC_PROD_DIRECT_APK_URL;
 
-  onPhaseChange?.('downloading', 'Starting download...');
+  onPhaseChange?.('downloading', 'Starting verified APK download...');
   onProgress?.({ receivedBytes: 0, totalBytes: fallbackTotalBytes || 0, percent: 0 });
 
   // 1. Native Android downloader (save to public Downloads folder OR launch in-place installer)
+  // Automatically tries every verified direct APK candidate in order without ever opening a browser.
   const useNativeDownloadsFolder = saveToDownloadsOnly && isNative && isNativeDownloadsFolderSaverAvailable();
   const useNativeInstaller = !saveToDownloadsOnly && isNative && isNativeApkUpdaterAvailable();
 
   if (useNativeDownloadsFolder || useNativeInstaller) {
-    const rawPrimaryUrl = candidateUrls[0] || updateInfo.directApkUrl;
-    const primaryUrl = appendRequestedFilename(rawPrimaryUrl, filename);
-    const nativeResult = await new Promise<SameWindowUpdateResult>((resolve) => {
-      let settled = false;
-      const previousHandler = window.__onQismatNativeUpdateEvent;
-      const timeoutId = window.setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        window.__onQismatNativeUpdateEvent = previousHandler;
-        resolve({
-          started: false,
-          mode: 'error',
-          filename,
-          fallbackUrl,
-          message: 'Timed out while downloading APK.',
-        });
-      }, 150_000);
-
-      const finish = (res: SameWindowUpdateResult) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timeoutId);
-        window.__onQismatNativeUpdateEvent = previousHandler;
-        resolve(res);
-      };
-
-      window.__onQismatNativeUpdateEvent = (ev: NativeApkUpdateEvent) => {
-        if (!ev) return;
-        onProgress?.({
-          receivedBytes: ev.receivedBytes || 0,
-          totalBytes: ev.totalBytes || fallbackTotalBytes || 0,
-          percent: Number.isFinite(ev.percent) ? ev.percent : null,
-        });
-        onPhaseChange?.(ev.phase, ev.message);
-
-        if (ev.phase === 'saved_to_downloads') {
-          finish({
-            started: true,
-            mode: 'saved_to_downloads',
-            directUrl: primaryUrl,
-            filename,
-            sizeBytes: ev.totalBytes || ev.receivedBytes,
-            fallbackUrl,
-            message: ev.message,
-          });
-        } else if (ev.phase === 'installer_launched') {
-          void cleanupOutdatedAppStorage(targetVersion);
-          finish({
-            started: true,
-            mode: 'native_installer_launched',
-            filename,
-            sizeBytes: ev.totalBytes || ev.receivedBytes,
-            fallbackUrl,
-            message: ev.message,
-          });
-        } else if (ev.phase === 'permission_needed') {
-          finish({
-            started: true,
-            mode: 'native_permission_needed',
-            filename,
-            sizeBytes: ev.totalBytes || ev.receivedBytes,
-            fallbackUrl,
-            message: ev.message,
-          });
-        } else if (ev.phase === 'cookie_blocked') {
-          finish({
+    const runSingleNativeAttempt = (rawUrl: string) => {
+      const attemptUrl = appendRequestedFilename(rawUrl, filename);
+      return new Promise<SameWindowUpdateResult>((resolve) => {
+        let settled = false;
+        const previousHandler = window.__onQismatNativeUpdateEvent;
+        const timeoutId = window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          window.__onQismatNativeUpdateEvent = previousHandler;
+          resolve({
             started: false,
-            mode: 'cookie_blocked',
-            directUrl: primaryUrl,
+            mode: 'error',
+            directUrl: attemptUrl,
             filename,
-            fallbackUrl,
-            message: ev.message,
+            fallbackUrl: attemptUrl,
+            message: 'Timed out while downloading APK.',
           });
-        } else if (ev.phase === 'error') {
+        }, 150_000);
+
+        const finish = (res: SameWindowUpdateResult) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeoutId);
+          window.__onQismatNativeUpdateEvent = previousHandler;
+          resolve(res);
+        };
+
+        window.__onQismatNativeUpdateEvent = (ev: NativeApkUpdateEvent) => {
+          if (!ev) return;
+          onProgress?.({
+            receivedBytes: ev.receivedBytes || 0,
+            totalBytes: ev.totalBytes || fallbackTotalBytes || 0,
+            percent: Number.isFinite(ev.percent) ? ev.percent : null,
+          });
+          onPhaseChange?.(ev.phase, ev.message);
+
+          if (ev.phase === 'saved_to_downloads') {
+            finish({
+              started: true,
+              mode: 'saved_to_downloads',
+              directUrl: attemptUrl,
+              filename,
+              sizeBytes: ev.totalBytes || ev.receivedBytes,
+              fallbackUrl: attemptUrl,
+              message: ev.message,
+            });
+          } else if (ev.phase === 'installer_launched') {
+            void cleanupOutdatedAppStorage(targetVersion);
+            finish({
+              started: true,
+              mode: 'native_installer_launched',
+              directUrl: attemptUrl,
+              filename,
+              sizeBytes: ev.totalBytes || ev.receivedBytes,
+              fallbackUrl: attemptUrl,
+              message: ev.message,
+            });
+          } else if (ev.phase === 'permission_needed') {
+            finish({
+              started: true,
+              mode: 'native_permission_needed',
+              directUrl: attemptUrl,
+              filename,
+              sizeBytes: ev.totalBytes || ev.receivedBytes,
+              fallbackUrl: attemptUrl,
+              message: ev.message,
+            });
+          } else if (ev.phase === 'cookie_blocked') {
+            finish({
+              started: false,
+              mode: 'cookie_blocked',
+              directUrl: attemptUrl,
+              filename,
+              fallbackUrl: attemptUrl,
+              message: ev.message,
+            });
+          } else if (ev.phase === 'error') {
+            finish({
+              started: false,
+              mode: 'error',
+              directUrl: attemptUrl,
+              filename,
+              fallbackUrl: attemptUrl,
+              message: ev.message,
+            });
+          }
+        };
+
+        try {
+          const kickedOff = useNativeDownloadsFolder
+            ? window.QismatNativeUpdater?.downloadToDownloadsFolder?.(attemptUrl, filename)
+            : expectedSha256 && typeof window.QismatNativeUpdater?.downloadAndInstallVerified === 'function'
+              ? window.QismatNativeUpdater.downloadAndInstallVerified(attemptUrl, targetVersion, expectedSha256)
+              : window.QismatNativeUpdater?.downloadAndInstall?.(attemptUrl, targetVersion);
+          if (!kickedOff) {
+            finish({
+              started: false,
+              mode: 'error',
+              directUrl: attemptUrl,
+              filename,
+              fallbackUrl: attemptUrl,
+              message: 'Updater is already downloading.',
+            });
+          }
+        } catch {
           finish({
             started: false,
             mode: 'error',
+            directUrl: attemptUrl,
             filename,
-            fallbackUrl,
-            message: ev.message,
+            fallbackUrl: attemptUrl,
+            message: 'Could not start native APK downloader.',
           });
         }
-      };
+      });
+    };
 
-      try {
-        const kickedOff = useNativeDownloadsFolder
-          ? window.QismatNativeUpdater?.downloadToDownloadsFolder?.(primaryUrl, filename)
-          : expectedSha256 && typeof window.QismatNativeUpdater?.downloadAndInstallVerified === 'function'
-            ? window.QismatNativeUpdater.downloadAndInstallVerified(primaryUrl, targetVersion, expectedSha256)
-            : window.QismatNativeUpdater?.downloadAndInstall?.(primaryUrl, targetVersion);
-        if (!kickedOff) {
-          finish({
-            started: false,
-            mode: 'error',
-            filename,
-            fallbackUrl,
-            message: 'Native downloader is already busy.',
-          });
-        }
-      } catch {
-        finish({
-          started: false,
-          mode: 'error',
-          filename,
-          fallbackUrl,
-          message: 'Could not start native APK downloader.',
-        });
+    const nativeCandidates = candidateUrls.length > 0 ? candidateUrls : [PUBLIC_PROD_DIRECT_APK_URL];
+    let lastNativeResult: SameWindowUpdateResult | null = null;
+    for (const candidateUrl of nativeCandidates) {
+      const nativeResult = await runSingleNativeAttempt(candidateUrl);
+      if (
+        nativeResult.started ||
+        nativeResult.mode === 'native_installer_launched' ||
+        nativeResult.mode === 'native_permission_needed' ||
+        nativeResult.mode === 'saved_to_downloads'
+      ) {
+        return nativeResult;
       }
-    });
-
-    if (
-      nativeResult.started ||
-      nativeResult.mode === 'native_permission_needed' ||
-      nativeResult.mode === 'saved_to_downloads'
-    ) {
-      return nativeResult;
+      lastNativeResult = nativeResult;
+      // Do not keep hammering the same failing proxy if native downloader is busy or signature failed
+      if (/already downloading|signature|verification failed/i.test(nativeResult.message || '')) {
+        return nativeResult;
+      }
     }
-    if (
-      nativeResult.mode === 'cookie_blocked' ||
-      isAiStudioProxyHostUrl(primaryUrl) ||
-      /cookie|auth|html|redirect|403|401/i.test(nativeResult.message || '')
-    ) {
-      onPhaseChange?.('cookie_blocked', nativeResult.message);
+
+    if (lastNativeResult) {
       return {
-        started: false,
-        mode: 'cookie_blocked',
-        directUrl: primaryUrl,
-        filename,
-        fallbackUrl: primaryUrl,
+        ...lastNativeResult,
+        mode: lastNativeResult.mode === 'cookie_blocked' ? 'error' : lastNativeResult.mode,
         message:
-          nativeResult.message ||
-          'Server returned a non-APK response. Tap "Open Direct Download & Install" below to download cleanly in Chrome.',
-      };
-    }
-
-    // Native Java downloader already fetched over raw HttpURLConnection (no CORS); if there are no
-    // non-proxy alternative URLs left, surface its specific result instead of overwriting via WebView fetch.
-    const remainingCandidates = candidateUrls.slice(1).filter((u) => !isAiStudioProxyHostUrl(u));
-    if (remainingCandidates.length === 0) {
-      return {
-        ...nativeResult,
-        directUrl: primaryUrl,
+          lastNativeResult.message ||
+          'Could not download the verified APK right now. Please check your internet connection and tap Try Again.',
       };
     }
   }
 
-  // 2. Same-window verified APK download + outdated cache cleanup
+  // 2. Same-window verified APK download + outdated cache cleanup (Web / PWA)
   const dl = await downloadVerifiedApkFile({
     urls: candidateUrls,
     filename,
@@ -1390,9 +1447,9 @@ export async function startSameWindowApkUpdate(params: {
   const detailMessage =
     dl.errorDetail ||
     (dl.reason === 'in_app_browser'
-      ? 'This in-app browser blocked the APK download. Tap "Open Direct Download & Install" to download in Chrome.'
+      ? 'This in-app browser blocked the APK download. Please open Qismat Draw in Chrome to save the APK.'
       : dl.reason === 'cookie_blocked'
-        ? 'Server returned a non-APK page. Tap "Open Direct Download & Install" to download directly in Chrome.'
+        ? 'Could not retrieve the verified APK file right now. Please try again.'
         : 'Download failed with an unexpected network error.');
   onPhaseChange?.(resolvedMode, detailMessage);
   return {
