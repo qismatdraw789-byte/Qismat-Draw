@@ -627,11 +627,8 @@ export function AdminDashboard({
         DEFAULT_APP_RELEASE_SETTINGS.minSupportedVersion,
       mandatory: Boolean(appRelease.mandatory),
       releaseNotes: appRelease.releaseNotes || '',
-      androidChannel: appRelease.androidChannel || 'play_store_or_apk',
-      androidPlayStoreUrl:
-        appRelease.androidPlayStoreUrl ||
-        DEFAULT_APP_RELEASE_SETTINGS.androidPlayStoreUrl ||
-        '',
+      androidChannel: appRelease.androidChannel || 'verified_apk',
+      androidPlayStoreUrl: appRelease.androidPlayStoreUrl || '',
       androidApkUrl: appRelease.androidApkUrl || '',
       iosAppStoreUrl: appRelease.iosAppStoreUrl || '',
     });

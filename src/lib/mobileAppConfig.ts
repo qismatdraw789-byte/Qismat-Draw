@@ -2023,12 +2023,10 @@ export function computeUniversalUpdateState(params: {
 
   const publicOrigin = legacy?.publicShareOrigin || '';
   const playStoreUrl = String(
-    rel?.androidPlayStoreUrl ||
-      verInfo?.androidPlayStoreUrl ||
-      'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile'
+    rel?.androidPlayStoreUrl || verInfo?.androidPlayStoreUrl || ''
   ).trim();
   const androidChannel: AndroidUpdateChannel =
-    rel?.androidChannel || verInfo?.androidChannel || 'play_store_or_apk';
+    rel?.androidChannel || verInfo?.androidChannel || 'verified_apk';
   const playStoreAvailableOnDevice =
     params.playStoreAvailableOnDevice ?? isPlayStoreAvailableOnDevice();
   const installedFromPlayStore =

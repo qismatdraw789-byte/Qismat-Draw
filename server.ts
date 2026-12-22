@@ -4665,8 +4665,6 @@ async function startServer() {
       localApk.sizeBytes,
       localApk.mtimeMs
     );
-    const pkgId = String(process.env.ANDROID_PACKAGE_ID || 'app.qismatdraw.mobile').trim();
-    const defaultPlayUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(pkgId)}`;
     const latestVersion = releaseDoc?.latestVersion || webMeta.version;
     const androidVersion = releaseDoc?.androidVersion || latestVersion;
     const iosVersion = releaseDoc?.iosVersion || latestVersion;
@@ -4686,8 +4684,8 @@ async function startServer() {
       releaseNotes: releaseDoc?.releaseNotes || '',
       publishedReleaseId:
         releaseDoc?.publishedReleaseId || `rel_${latestVersion.replace(/\./g, '_')}`,
-      androidChannel: releaseDoc?.androidChannel || 'play_store_or_apk',
-      androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || defaultPlayUrl,
+      androidChannel: releaseDoc?.androidChannel || 'verified_apk',
+      androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || '',
       androidApkUrl:
         (releaseDoc?.androidApkUrl && releaseDoc.androidApkUrl !== '/'
           ? releaseDoc.androidApkUrl
@@ -4806,7 +4804,6 @@ async function startServer() {
       : '';
     const iosProfileAvailable = Boolean(iosProfileUrl);
     const pkgId = String(process.env.ANDROID_PACKAGE_ID || 'app.qismatdraw.mobile').trim();
-    const defaultPlayUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(pkgId)}`;
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -4825,7 +4822,7 @@ async function startServer() {
         ),
         androidApkVersion: effectiveAndroidApkVersion,
         androidApkBundledVersion: localApkBundledVersion || effectiveAndroidApkVersion,
-        androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || defaultPlayUrl,
+        androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || '',
         iosAppVersion: releaseDoc?.iosVersion || fallbackAppVersion,
         iosAppStoreUrl:
           releaseDoc?.iosAppStoreUrl || String(process.env.IOS_APP_STORE_URL || '').trim(),

@@ -5499,8 +5499,8 @@ export const DEFAULT_APP_RELEASE_SETTINGS: Omit<AppReleaseSettings, 'updatedAt'>
   mandatory: false,
   releaseNotes: '',
   publishedReleaseId: 'rel_1_0_9',
-  androidChannel: 'play_store_or_apk',
-  androidPlayStoreUrl: 'https://play.google.com/store/apps/details?id=app.qismatdraw.mobile',
+  androidChannel: 'verified_apk',
+  androidPlayStoreUrl: '',
   androidApkUrl: '/download?autodownload=1',
   iosAppStoreUrl: '',
   publishedByUid: '',
@@ -5545,12 +5545,10 @@ export async function publishAppRelease(
   const mandatory = Boolean(input.mandatory);
   const releaseNotes = String(input.releaseNotes || '').trim().slice(0, 1000);
   const androidChannel: AndroidUpdateChannel =
-    input.androidChannel === 'play_store' || input.androidChannel === 'verified_apk'
+    input.androidChannel === 'play_store' || input.androidChannel === 'play_store_or_apk'
       ? input.androidChannel
-      : 'play_store_or_apk';
-  const androidPlayStoreUrl = String(
-    input.androidPlayStoreUrl || DEFAULT_APP_RELEASE_SETTINGS.androidPlayStoreUrl
-  )
+      : 'verified_apk';
+  const androidPlayStoreUrl = String(input.androidPlayStoreUrl || '')
     .trim()
     .slice(0, 300);
   const androidApkUrl = String(input.androidApkUrl || '').trim().slice(0, 300);

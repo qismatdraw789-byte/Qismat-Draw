@@ -543,7 +543,10 @@ export function AppDownloadOptions({
     isRunningInIframe,
   ]);
 
-  const playStoreUrl = String(appRelease?.androidPlayStoreUrl || '').trim();
+  const playStoreUrl =
+    appRelease?.androidChannel === 'play_store'
+      ? String(appRelease?.androidPlayStoreUrl || '').trim()
+      : '';
   const iosAppStoreUrl = String(appRelease?.iosAppStoreUrl || '').trim();
 
   const handleOpenInstalledApp = useCallback(
