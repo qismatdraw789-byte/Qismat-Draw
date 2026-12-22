@@ -112,7 +112,7 @@ export function resolveSafeUpdateUrl(
   try {
     return new URL(fallbackPath, origin).toString();
   } catch {
-    return 'https://ais-pre-bzkt5hn5bllnv6w2g5hnkt-174750283133.europe-west2.run.app/download?autodownload=1';
+    return 'https://qismatdraw.ai.studio/downloads/qismatdraw.apk';
   }
 }
 
@@ -1267,8 +1267,14 @@ export async function startSameWindowApkUpdate(params: {
   const useNativeInstaller = !saveToDownloadsOnly && isNative && isNativeApkUpdaterAvailable();
 
   if (useNativeDownloadsFolder || useNativeInstaller) {
+    const isServerReportedApkCandidate = (candidateUrl: string): boolean => {
+      const normalized = candidateUrl.toLowerCase();
+      return normalized.includes('qismatdraw.ai.studio/downloads/') || normalized.startsWith('/downloads/');
+    };
+
     const runSingleNativeAttempt = (rawUrl: string) => {
       const attemptUrl = appendRequestedFilename(rawUrl, filename);
+      const useAttemptSha = Boolean(expectedSha256 && isServerReportedApkCandidate(rawUrl));
       return new Promise<SameWindowUpdateResult>((resolve) => {
         let settled = false;
         const previousHandler = window.__onQismatNativeUpdateEvent;
@@ -1358,7 +1364,7 @@ export async function startSameWindowApkUpdate(params: {
         try {
           const kickedOff = useNativeDownloadsFolder
             ? window.QismatNativeUpdater?.downloadToDownloadsFolder?.(attemptUrl, filename)
-            : expectedSha256 && typeof window.QismatNativeUpdater?.downloadAndInstallVerified === 'function'
+            : useAttemptSha && expectedSha256 && typeof window.QismatNativeUpdater?.downloadAndInstallVerified === 'function'
               ? window.QismatNativeUpdater.downloadAndInstallVerified(attemptUrl, targetVersion, expectedSha256)
               : window.QismatNativeUpdater?.downloadAndInstall?.(attemptUrl, targetVersion);
           if (!kickedOff) {
@@ -1397,8 +1403,8 @@ export async function startSameWindowApkUpdate(params: {
         return nativeResult;
       }
       lastNativeResult = nativeResult;
-      // Do not keep hammering the same failing proxy if native downloader is busy or signature failed
-      if (/already downloading|signature|verification failed/i.test(nativeResult.message || '')) {
+      // Stop immediately if native downloader is busy or the signing certificate itself does not match
+      if (/already downloading|signing certificate|legacy signing key|signature verification failed/i.test(nativeResult.message || '')) {
         return nativeResult;
       }
     }

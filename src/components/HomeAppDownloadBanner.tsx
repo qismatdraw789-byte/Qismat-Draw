@@ -13,6 +13,7 @@ import {
   getInstalledMobileAppVersion,
   openInstalledApplication,
   resolvePublicMobilePackageUrl,
+  startSameWindowApkUpdate,
   type ApkDownloadProgress,
   type MobileAppConfig,
 } from '../lib/mobileAppConfig';
@@ -20,7 +21,6 @@ import { copyTextToClipboard } from '../lib/formatters';
 import {
   isRunningInsideNativeWrapper,
   openExternalUrlInBrowser,
-  resolveMobileBackendOrigin,
 } from '../lib/mobileSessionBridge';
 
 interface HomeAppDownloadBannerProps {
@@ -227,14 +227,42 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
     const filename = `QismatDraw-v${version}.apk`;
 
     if (isRunningInsideNativeWrapper()) {
-      const backendOrigin = resolveMobileBackendOrigin();
-      const targetUrl = backendOrigin
-        ? `${backendOrigin}/download?autodownload=1`
-        : buildCurrentOriginDownloadUrl(true);
-      await openExternalUrlInBrowser(targetUrl);
+      const targetUrl =
+        config.androidApkUrl && config.androidApkUrl !== '/'
+          ? config.androidApkUrl
+          : '/downloads/qismatdraw.apk';
+      const nativeRes = await startSameWindowApkUpdate({
+        updateInfo: {
+          hasUpdate: true,
+          latestVersion: version,
+          installedVersion: getInstalledMobileAppVersion(),
+          hostedApkVersion: version,
+          updateUrl: targetUrl,
+          directApkUrl: resolvePublicMobilePackageUrl(targetUrl, publicShareOrigin),
+          hasCustomUpdateUrl: false,
+          hasExternalUpdateUrl: /^https?:\/\//i.test(targetUrl) && !targetUrl.includes('/downloads/'),
+          staleServerApkMismatch: false,
+          releaseNotes: '',
+          isForced: false,
+        },
+        isNative: true,
+        targetVersionOverride: version,
+        fallbackTotalBytes: config.androidApkSizeBytes || undefined,
+        expectedSha256: config.androidApkSha256 || undefined,
+        onProgress: (p) => setAndroidProgress(p),
+      });
       setDownloadingPlatform(null);
-      setStatusKind('success');
-      setStatusMessage(t('download.androidReady'));
+      if (nativeRes.started) {
+        setStatusKind('success');
+        setStatusMessage(nativeRes.message || t('download.androidReady'));
+        pendingInstallRef.current = { platform: 'android', source: 'native', leftAt: null };
+      } else {
+        setAndroidDownloadFailed(true);
+        setStatusKind('warning');
+        setStatusMessage(
+          nativeRes.message || 'Could not download the APK right now. Check your connection and tap Try Again.'
+        );
+      }
       return;
     }
 
@@ -294,7 +322,7 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
       result.errorDetail ||
         (result.reason === 'checksum_mismatch'
           ? 'Downloaded APK failed integrity verification. Please retry.'
-          : 'Could not finish downloading the APK. Tap Retry Download or open the direct link.')
+          : 'Could not download the APK right now. Check your connection and tap Try Again.')
     );
   }, [clearPreviousBlob, config, downloadingPlatform, publicShareOrigin, t]);
 
@@ -686,15 +714,17 @@ export function HomeAppDownloadBanner({ publicShareOrigin = '' }: HomeAppDownloa
                         <span>Retry Download</span>
                       </button>
                     )}
-                    <a
-                      href={buildCurrentOriginDownloadUrl(true)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="qd-btn-compact inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-900 hover:bg-amber-800 text-white shrink-0 text-center"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t('download.openDownloadTab')}</span>
-                    </a>
+                    {!isRunningInsideNativeWrapper() && (
+                      <a
+                        href={buildCurrentOriginDownloadUrl(true)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="qd-btn-compact inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-900 hover:bg-amber-800 text-white shrink-0 text-center"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t('download.openDownloadTab')}</span>
+                      </a>
+                    )}
                   </div>
                 )}
               </div>

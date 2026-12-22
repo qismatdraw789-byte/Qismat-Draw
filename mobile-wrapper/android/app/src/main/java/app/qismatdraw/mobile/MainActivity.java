@@ -827,8 +827,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     @SuppressWarnings("deprecation")
-    private boolean isVerifiedApkPackage(File apkFile, String expectedVersion) {
-        if (apkFile == null || !apkFile.exists() || !apkFile.isFile()) return false;
+    private String getApkVerificationFailureReason(File apkFile, String expectedVersion) {
+        if (apkFile == null || !apkFile.exists() || !apkFile.isFile()) {
+            return "Downloaded APK file was not found.";
+        }
         try {
             PackageManager pm = getPackageManager();
             int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -844,7 +846,7 @@ public class MainActivity extends BridgeActivity {
                 : pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), sigFlags);
 
             if (archiveInfo == null || !getPackageName().equals(archiveInfo.packageName)) {
-                return false;
+                return "APK package ID verification failed. Update blocked for your security.";
             }
 
             long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -854,7 +856,7 @@ public class MainActivity extends BridgeActivity {
                 ? archiveInfo.getLongVersionCode()
                 : (long) archiveInfo.versionCode;
             if (archiveCode < installedCode) {
-                return false;
+                return "APK version downgrade blocked for your security.";
             }
 
             if (expectedVersion != null && !expectedVersion.trim().isEmpty()) {
@@ -863,24 +865,28 @@ public class MainActivity extends BridgeActivity {
                     ? ""
                     : archiveInfo.versionName.trim().replaceFirst("^[vV]", "");
                 if (!cleanExpected.equals("latest") && !archiveName.isEmpty() && !cleanExpected.equals(archiveName) && archiveCode <= installedCode) {
-                    return false;
+                    return "APK version verification failed (expected v" + cleanExpected + ", got v" + archiveName + ").";
                 }
             }
 
             Set<String> installedDigests = extractCertSha256Digests(installedInfo);
             Set<String> archiveDigests = extractCertSha256Digests(archiveInfo);
             if (installedDigests.isEmpty() || archiveDigests.isEmpty()) {
-                return false;
+                return "APK signing certificate could not be read. Update blocked for your security.";
             }
             for (String digest : archiveDigests) {
                 if (installedDigests.contains(digest)) {
-                    return true;
+                    return "";
                 }
             }
-            return false;
+            return "This installed app uses a legacy signing key that Android cannot upgrade in-place. Uninstall once and install the latest Qismat Draw APK — your account, tickets, and wallet stay saved safely in the cloud.";
         } catch (Throwable err) {
-            return false;
+            return "APK package verification failed. Update blocked for your security.";
         }
+    }
+
+    private boolean isVerifiedApkPackage(File apkFile, String expectedVersion) {
+        return getApkVerificationFailureReason(apkFile, expectedVersion).isEmpty();
     }
 
     private void launchApkInstaller(File apkFile) {
@@ -888,17 +894,12 @@ public class MainActivity extends BridgeActivity {
             emitUpdateEvent("error", 0, 0, 0, "Downloaded APK file was not found.");
             return;
         }
-        if (!isVerifiedApkPackage(apkFile)) {
+        String verifyError = getApkVerificationFailureReason(apkFile, "");
+        if (!verifyError.isEmpty()) {
             //noinspection ResultOfMethodCallIgnored
             apkFile.delete();
             pendingInstallApk = null;
-            emitUpdateEvent(
-                "error",
-                0,
-                0,
-                0,
-                "APK signature verification failed. Unverified package blocked for your security."
-            );
+            emitUpdateEvent("error", 0, 0, 0, verifyError);
             return;
         }
         try {
@@ -1255,17 +1256,12 @@ public class MainActivity extends BridgeActivity {
             if (apk == null || !apk.exists()) {
                 return false;
             }
-            if (!isVerifiedApkPackage(apk)) {
+            String verifyError = getApkVerificationFailureReason(apk, "");
+            if (!verifyError.isEmpty()) {
                 //noinspection ResultOfMethodCallIgnored
                 apk.delete();
                 pendingInstallApk = null;
-                emitUpdateEvent(
-                    "error",
-                    0,
-                    0,
-                    0,
-                    "APK signature verification failed. Unverified package blocked for your security."
-                );
+                emitUpdateEvent("error", 0, 0, 0, verifyError);
                 return false;
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
@@ -1354,15 +1350,16 @@ public class MainActivity extends BridgeActivity {
                         }
                         conn.connect();
 
-                        java.util.List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
-                        if (setCookies != null) {
-                            for (String sc : setCookies) {
-                                if (sc != null && !sc.isEmpty()) {
-                                    cookieManager.setCookie(currentUrl, sc);
+                        for (java.util.Map.Entry<String, java.util.List<String>> header : conn.getHeaderFields().entrySet()) {
+                            if (header.getKey() != null && "Set-Cookie".equalsIgnoreCase(header.getKey()) && header.getValue() != null) {
+                                for (String sc : header.getValue()) {
+                                    if (sc != null && !sc.isEmpty()) {
+                                        cookieManager.setCookie(currentUrl, sc);
+                                    }
                                 }
                             }
-                            cookieManager.flush();
                         }
+                        cookieManager.flush();
 
                         int code = conn.getResponseCode();
                         if (
@@ -1623,15 +1620,16 @@ public class MainActivity extends BridgeActivity {
                         }
                         conn.connect();
 
-                        java.util.List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
-                        if (setCookies != null) {
-                            for (String sc : setCookies) {
-                                if (sc != null && !sc.isEmpty()) {
-                                    cookieManager.setCookie(currentUrl, sc);
+                        for (java.util.Map.Entry<String, java.util.List<String>> header : conn.getHeaderFields().entrySet()) {
+                            if (header.getKey() != null && "Set-Cookie".equalsIgnoreCase(header.getKey()) && header.getValue() != null) {
+                                for (String sc : header.getValue()) {
+                                    if (sc != null && !sc.isEmpty()) {
+                                        cookieManager.setCookie(currentUrl, sc);
+                                    }
                                 }
                             }
-                            cookieManager.flush();
                         }
+                        cookieManager.flush();
 
                         int code = conn.getResponseCode();
                         if (
@@ -1772,17 +1770,12 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
 
-                    if (!isVerifiedApkPackage(finalFile, safeVersion)) {
+                    String verifyError = getApkVerificationFailureReason(finalFile, safeVersion);
+                    if (!verifyError.isEmpty()) {
                         //noinspection ResultOfMethodCallIgnored
                         finalFile.delete();
                         pendingInstallApk = null;
-                        emitUpdateEvent(
-                            "error",
-                            0,
-                            0,
-                            0,
-                            "APK package, version, or signing certificate verification failed. Update blocked for your security."
-                        );
+                        emitUpdateEvent("error", 0, 0, 0, verifyError);
                         return;
                     }
 

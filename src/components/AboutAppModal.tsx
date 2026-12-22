@@ -683,7 +683,7 @@ export function AboutAppModal({
       setCookieBlocked(res.mode === 'cookie_blocked');
       setStatusMessage(
         res.message ||
-          'Could not finish downloading the APK. Check your connection and tap Retry Download or open the direct link.'
+          'Could not download the APK right now. Check your connection and tap Try Again.'
       );
     }
   };

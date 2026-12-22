@@ -28,8 +28,10 @@ import {
   downloadVerifiedApkFile,
   downloadVerifiedIosProfileFile,
   fetchMobileAppConfig,
+  getInstalledMobileAppVersion,
   openInstalledApplication,
   resolvePublicMobilePackageUrl,
+  startSameWindowApkUpdate,
   type ApkDownloadProgress,
   type MobileAppConfig,
 } from '../lib/mobileAppConfig';
@@ -312,13 +314,61 @@ export function AppDownloadOptions({
     if (!config.androidApkUrl || apkDownloading) return;
 
     if (isInsideNativeApp) {
-      const sharePage = `${resolveMobileBackendOrigin()}/download?autodownload=1`;
-      await openUrlInNativeOrSystemBrowser(sharePage);
-      setApkStatus({
-        kind: 'ok',
-        message:
-          'You are already using the QismatDraw Android app. Opened the download page in Chrome so you can share or re-download the APK file.',
+      const targetVersion = config.androidApkVersion || getInstalledMobileAppVersion();
+      const targetUrl =
+        config.androidApkUrl && config.androidApkUrl !== '/'
+          ? config.androidApkUrl
+          : '/downloads/qismatdraw.apk';
+      setApkDownloading(true);
+      setDownloadProgress({
+        receivedBytes: 0,
+        totalBytes: config.androidApkSizeBytes || 0,
+        percent: 0,
       });
+      setApkStatus({
+        kind: 'idle',
+        message: 'Starting verified APK download...',
+      });
+      try {
+        const nativeRes = await startSameWindowApkUpdate({
+          updateInfo: {
+            hasUpdate: true,
+            latestVersion: targetVersion,
+            installedVersion: getInstalledMobileAppVersion(),
+            hostedApkVersion: targetVersion,
+            updateUrl: targetUrl,
+            directApkUrl: publicApkUrl || targetUrl,
+            hasCustomUpdateUrl: false,
+            hasExternalUpdateUrl: /^https?:\/\//i.test(targetUrl) && !targetUrl.includes('/downloads/'),
+            staleServerApkMismatch: false,
+            releaseNotes: '',
+            isForced: false,
+          },
+          isNative: true,
+          targetVersionOverride: targetVersion,
+          fallbackTotalBytes: config.androidApkSizeBytes || undefined,
+          expectedSha256: config.androidApkSha256 || undefined,
+          onProgress: (p) => setDownloadProgress(p),
+        });
+        if (nativeRes.started) {
+          setApkStatus({
+            kind: 'ok',
+            message:
+              nativeRes.message ||
+              `Verified QismatDraw v${targetVersion} package ready! Tap Install to complete the update.`,
+          });
+          pendingInstallRef.current = { platform: 'android', source: 'native', leftAt: null };
+        } else {
+          setApkStatus({
+            kind: 'warn',
+            message:
+              nativeRes.message ||
+              'Could not download the APK right now. Check your connection and tap Try Again.',
+          });
+        }
+      } finally {
+        setApkDownloading(false);
+      }
       return;
     }
 
@@ -388,7 +438,7 @@ export function AppDownloadOptions({
           ? 'Your in-app browser blocked direct APK saving. Tap "Open in Chrome" below to download and install cleanly.'
           : result.reason === 'checksum_mismatch'
             ? 'The downloaded APK failed integrity verification. Please retry the download.'
-            : 'Could not finish downloading the APK. Check your connection and tap Retry Download.';
+            : 'Could not download the APK right now. Check your connection and tap Try Again.';
 
       setApkStatus({
         kind: 'warn',
@@ -403,6 +453,7 @@ export function AppDownloadOptions({
     config.androidApkSha256,
     config.androidApkSizeBytes,
     config.androidApkUrl,
+    config.androidApkVersion,
     device.isInAppBrowser,
     isInsideNativeApp,
     isRunningInIframe,

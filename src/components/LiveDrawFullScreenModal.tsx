@@ -782,6 +782,11 @@ export function LiveDrawFullScreenModal({
 
                   {isAdmin && !isLiveViewerMode ? (
                     <div className="space-y-2.5 pt-1">
+                      {eligiblePool.length === 0 && (
+                        <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-700/80 text-xs text-amber-200">
+                          No confirmed paid tickets yet for this prize. At least 1 confirmed ticket is required to reveal a winner.
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-3">
                         <button
                           type="button"

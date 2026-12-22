@@ -3142,7 +3142,7 @@ async function notifyTicketHoldersOfDrawSchedule(
 
 export async function setPrizeLiveDrawStatus(
   prizeId: string,
-  nextDrawStatus: 'live' | 'scheduled'
+  nextDrawStatus: 'live' | 'scheduled' | 'pending'
 ): Promise<void> {
   const prizeRef = doc(db, 'prizes', prizeId);
   try {
@@ -5501,7 +5501,7 @@ export const DEFAULT_APP_RELEASE_SETTINGS: Omit<AppReleaseSettings, 'updatedAt'>
   publishedReleaseId: 'rel_1_0_9',
   androidChannel: 'verified_apk',
   androidPlayStoreUrl: '',
-  androidApkUrl: '/download?autodownload=1',
+  androidApkUrl: '/downloads/qismatdraw.apk',
   iosAppStoreUrl: '',
   publishedByUid: '',
   publishedByEmail: '',
@@ -5593,7 +5593,7 @@ export async function publishAppRelease(
     if (currentPaymentSettings) {
       const rawUrl = (androidApkUrl || currentPaymentSettings.androidUpdateUrl || '').trim();
       const safeUrl =
-        rawUrl && rawUrl !== '/' ? rawUrl.slice(0, 300) : '/download?autodownload=1';
+        rawUrl && rawUrl !== '/' ? rawUrl.slice(0, 300) : '/downloads/qismatdraw.apk';
       await updateDoc(doc(db, 'settings', 'paymentConfig'), {
         androidLatestVersion: androidVersion,
         androidUpdateUrl: safeUrl,

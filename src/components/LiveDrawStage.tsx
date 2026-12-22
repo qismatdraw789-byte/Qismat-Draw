@@ -184,7 +184,11 @@ export function LiveDrawStage({
           p.status === 'completed' ||
           p.drawStatus === 'completed' ||
           completedPrizeIds.has(p.id);
-        if (isCompleted || p.isDisabled) return false;
+        if (isCompleted) return false;
+        if (isAdmin) {
+          return p.status !== 'cancelled';
+        }
+        if (p.isDisabled) return false;
         return isSoldAwaitingDrawPrize(p, completedPrizeIds);
       })
       .sort((a, b) => {
@@ -192,12 +196,17 @@ export function LiveDrawStage({
           if (item.drawStatus === 'live' || (liveBroadcast?.active && liveBroadcast.prizeId === item.id)) {
             return 0;
           }
-          return item.status === 'completed' ? 2 : 1;
+          if (isSoldAwaitingDrawPrize(item, completedPrizeIds)) {
+            return 1;
+          }
+          if (item.status === 'completed') return 4;
+          return item.soldTickets > 0 ? 2 : 3;
         };
         if (rank(a) !== rank(b)) return rank(a) - rank(b);
         const tA = a.drawScheduledAt ? new Date(a.drawScheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
         const tB = b.drawScheduledAt ? new Date(b.drawScheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
-        return tA - tB;
+        if (tA !== tB) return tA - tB;
+        return (b.soldTickets || 0) - (a.soldTickets || 0);
       });
 
     // If a live broadcast is active for a prize not yet present in `prizes` (e.g. guest joining mid-draw),
@@ -234,6 +243,7 @@ export function LiveDrawStage({
   }, [
     prizes,
     completedPrizeIds,
+    isAdmin,
     fullScreenOpen,
     modalPrizeId,
     liveBroadcast?.active,
@@ -302,6 +312,7 @@ export function LiveDrawStage({
   const isHostingLiveRef = useRef(false);
   const activeLiveSessionIdRef = useRef('');
   const activeLivePrizeIdRef = useRef('');
+  const previousDrawStatusRef = useRef<'pending' | 'scheduled'>('scheduled');
   const hasAnnouncedWinnerRef = useRef(false);
   const announcedDrawRef = useRef<DrawResult | null>(null);
   const isManualReplayRef = useRef(false);
@@ -393,9 +404,9 @@ export function LiveDrawStage({
         if (sid) {
           void endLiveDrawBroadcast(sid);
         }
-        // NEVER revert a completed prize back to 'scheduled' after winner announcement!
+        // NEVER revert a completed prize back after winner announcement!
         if (pid && !winnerAlreadyAnnounced) {
-          void setPrizeLiveDrawStatus(pid, 'scheduled').catch(() => {});
+          void setPrizeLiveDrawStatus(pid, previousDrawStatusRef.current).catch(() => {});
         }
       }
       audioRef.current?.dispose();
@@ -1268,6 +1279,13 @@ export function LiveDrawStage({
 
     // Ensure online live broadcast session is active
     if (!isHostingLiveRef.current) {
+      previousDrawStatusRef.current =
+        targetPrize.drawStatus === 'scheduled' ||
+        targetPrize.status === 'sold_out' ||
+        targetPrize.status === 'draw_scheduled' ||
+        Boolean(targetPrize.drawScheduledAt)
+          ? 'scheduled'
+          : 'pending';
       isHostingLiveRef.current = true;
       onHostingLiveChange?.(true);
       activeLiveSessionIdRef.current = `live_${targetPrize.id}_${Date.now()}`;
@@ -1381,6 +1399,13 @@ export function LiveDrawStage({
       setRevealedDrawOverride(null);
       setTheaterPhase('standby');
       if (isAdmin && !openMusicManager) {
+        previousDrawStatusRef.current =
+          activePrize.drawStatus === 'scheduled' ||
+          activePrize.status === 'sold_out' ||
+          activePrize.status === 'draw_scheduled' ||
+          Boolean(activePrize.drawScheduledAt)
+            ? 'scheduled'
+            : 'pending';
         isHostingLiveRef.current = true;
         onHostingLiveChange?.(true);
         activeLiveSessionIdRef.current = `live_${activePrize.id}_${Date.now()}`;
@@ -1470,7 +1495,7 @@ export function LiveDrawStage({
         void endLiveDrawBroadcast(sid);
       }
       if (pid && !wasWinnerAnnounced) {
-        void setPrizeLiveDrawStatus(pid, 'scheduled');
+        void setPrizeLiveDrawStatus(pid, previousDrawStatusRef.current);
       }
     }
     exitBrowserFullscreen();
@@ -1643,12 +1668,16 @@ export function LiveDrawStage({
           <h2 className="text-xl font-bold text-zinc-900 font-display">
             {draws.length > 0
               ? 'All Announced Draws Have Moved to the Winners Window'
-              : 'No Sold-Out Prizes Ready for Draw Yet'}
+              : isAdmin
+                ? 'No Active Prizes Available for Draw Yet'
+                : 'No Sold-Out Prizes Ready for Draw Yet'}
           </h2>
           <p className="text-sm text-zinc-600 leading-relaxed">
             {draws.length > 0
               ? 'Completed prize draws are automatically removed from the Draws window and published in the official Winners window. New sold-out prizes will appear here automatically.'
-              : 'This Draws window displays sold-out prizes waiting for their live countdown and full-screen draw. Once all tickets for a campaign are sold, it moves here automatically.'}
+              : isAdmin
+                ? 'Create a prize campaign in Admin Dashboard and sell at least 1 confirmed ticket to start a Live Draw Online & Reveal Winner anytime.'
+                : 'This Draws window displays sold-out prizes waiting for their live countdown and full-screen draw. Once all tickets for a campaign are sold, it moves here automatically.'}
           </p>
           {draws.length > 0 && onOpenWinnersWindow && (
             <div className="pt-2">
@@ -1937,7 +1966,11 @@ export function LiveDrawStage({
                 <div className="flex items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-wider text-[#E11D48]">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#F43F5E] shrink-0" />
-                    <span>Scheduled Live Draw Countdown</span>
+                    <span>
+                      {isAdmin && !activePrize.drawScheduledAt && remainingTickets > 0
+                        ? 'Ready to Start Live Draw Anytime'
+                        : 'Scheduled Live Draw Countdown'}
+                    </span>
                   </div>
                   {isAdmin && !editingSchedule && (
                     <button
@@ -1946,16 +1979,18 @@ export function LiveDrawStage({
                       className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 border border-rose-200 hover:border-[var(--qd-buy-btn)] hover:text-[var(--qd-accent)] text-[11px] font-semibold text-zinc-800 transition-colors cursor-pointer shrink-0"
                     >
                       <Pencil className="w-3 h-3" />
-                      <span>Modify Date</span>
+                      <span>{activePrize.drawScheduledAt ? 'Modify Date' : 'Set Date'}</span>
                     </button>
                   )}
                 </div>
 
-                <div>
-                  <span className="inline-flex items-center px-3 py-1 rounded-full bg-zinc-900 text-amber-300 font-mono-tabular text-xs font-bold tracking-tight">
-                    {formatPktDateTime(effectiveCountdownIso)}
-                  </span>
-                </div>
+                {!(isAdmin && !activePrize.drawScheduledAt && remainingTickets > 0) && (
+                  <div>
+                    <span className="inline-flex items-center px-3 py-1 rounded-full bg-zinc-900 text-amber-300 font-mono-tabular text-xs font-bold tracking-tight">
+                      {formatPktDateTime(effectiveCountdownIso)}
+                    </span>
+                  </div>
+                )}
 
                 {/* Inline Admin Date & Time Editor */}
                 {isAdmin && editingSchedule && (
@@ -2019,7 +2054,15 @@ export function LiveDrawStage({
                   </div>
                 )}
 
-                <CountdownTimer targetIso={effectiveCountdownIso} variant="refined" />
+                {isAdmin && !activePrize.drawScheduledAt && remainingTickets > 0 ? (
+                  <p className="text-xs text-zinc-700 leading-relaxed">
+                    {eligiblePool.length > 0
+                      ? `${eligiblePool.length.toLocaleString('en-PK')} of ${activePrize.totalTickets.toLocaleString('en-PK')} tickets sold. No need to wait for sold-out or countdown — start the Live Draw Online & reveal a winner anytime.`
+                      : 'No confirmed paid tickets yet. At least 1 confirmed ticket is required before revealing a winner.'}
+                  </p>
+                ) : (
+                  <CountdownTimer targetIso={effectiveCountdownIso} variant="refined" />
+                )}
               </div>
 
               {drawError && (
@@ -2031,6 +2074,11 @@ export function LiveDrawStage({
               {/* Primary Action: Live Viewer Watch OR Admin Controls */}
               {isAdmin ? (
                 <div className="space-y-1.5">
+                  {eligiblePool.length === 0 && (
+                    <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-medium">
+                      At least 1 confirmed paid ticket is required to reveal a winner.
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleOpenFullScreenStage(false)}
@@ -2043,7 +2091,7 @@ export function LiveDrawStage({
                         ? reelTicket
                           ? `Drawing · ${reelTicket}`
                           : 'Running Live Online Draw...'
-                        : 'Execute Live Draw Now'}
+                        : 'Start Live Draw Online & Reveal Winner'}
                     </span>
                   </button>
 
