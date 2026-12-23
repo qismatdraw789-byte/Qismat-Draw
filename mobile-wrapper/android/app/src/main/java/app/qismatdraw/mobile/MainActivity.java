@@ -779,6 +779,20 @@ public class MainActivity extends BridgeActivity {
             || lower.contains("aistudio.google.com/");
     }
 
+    private static boolean isGithubOrCdnUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        try {
+            String host = URI.create(rawUrl.trim()).getHost();
+            if (host == null) return false;
+            String lower = host.toLowerCase(Locale.US);
+            return lower.equals("github.com")
+                || lower.endsWith(".github.com")
+                || lower.endsWith(".githubusercontent.com");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static void copyFileStream(File src, File dst) throws Exception {
         try (InputStream in = new BufferedInputStream(new FileInputStream(src));
              OutputStream out = new FileOutputStream(dst)) {
@@ -940,7 +954,28 @@ public class MainActivity extends BridgeActivity {
             Intent installIntent = new Intent(Intent.ACTION_VIEW);
             installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
             installIntent.setClipData(android.content.ClipData.newRawUri("", apkUri));
-            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            installIntent.addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_ACTIVITY_NEW_TASK |
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            );
+            try {
+                java.util.List<android.content.pm.ResolveInfo> handlers = getPackageManager()
+                    .queryIntentActivities(installIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                if (handlers != null) {
+                    for (android.content.pm.ResolveInfo info : handlers) {
+                        if (info != null && info.activityInfo != null && info.activityInfo.packageName != null) {
+                            grantUriPermission(
+                                info.activityInfo.packageName,
+                                apkUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            );
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Best-effort OEM URI grant; FLAG_GRANT_READ_URI_PERMISSION + ClipData remain active
+            }
             startActivity(installIntent);
             emitUpdateEvent("installer_launched", 100, apkFile.length(), apkFile.length(), "");
         } catch (Throwable err) {
@@ -1313,7 +1348,7 @@ public class MainActivity extends BridgeActivity {
                 );
                 return true;
             }
-            launchApkInstaller(apk);
+            runOnUiThread(() -> launchApkInstaller(apk));
             return true;
         }
 
@@ -1328,9 +1363,10 @@ public class MainActivity extends BridgeActivity {
             if (filename.toLowerCase().endsWith(".apk")) {
                 req.setMimeType("application/vnd.android.package-archive");
             }
-            if (cookies != null && !cookies.isEmpty()) {
+            if (!isGithubOrCdnUrl(url) && cookies != null && !cookies.isEmpty()) {
                 req.addRequestHeader("Cookie", cookies);
             }
+            req.addRequestHeader("Accept-Encoding", "identity");
             req.addRequestHeader("User-Agent", "QismatDraw-Android-Downloader/1.0");
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
@@ -1461,7 +1497,7 @@ public class MainActivity extends BridgeActivity {
                     // On Android 6.0 - 9 (API < 29), delegate cleanly to system DownloadManager (saves to Downloads folder)
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                         String finalUrl = currentUrl;
-                        String cookies = cookieManager.getCookie(finalUrl);
+                        String cookies = isGithubOrCdnUrl(finalUrl) ? "" : cookieManager.getCookie(finalUrl);
                         conn.disconnect();
                         conn = null;
                         enqueueSystemDownloadManager(finalUrl, safeFilename, cookies);
@@ -1487,7 +1523,7 @@ public class MainActivity extends BridgeActivity {
                     mediaUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                     if (mediaUri == null) {
                         String finalUrl = currentUrl;
-                        String cookies = cookieManager.getCookie(finalUrl);
+                        String cookies = isGithubOrCdnUrl(finalUrl) ? "" : cookieManager.getCookie(finalUrl);
                         conn.disconnect();
                         conn = null;
                         enqueueSystemDownloadManager(finalUrl, safeFilename, cookies);

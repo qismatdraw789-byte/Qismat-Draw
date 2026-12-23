@@ -5072,17 +5072,13 @@ async function startServer() {
     res.status(204).end();
   });
 
-  const serveDownloadPackage = (req: Request, res: Response, isHead: boolean) => {
+  const serveDownloadPackage = async (req: Request, res: Response, isHead: boolean) => {
     const rawName = path.basename(String(req.params.filename || '').trim());
     if (!rawName || rawName.includes('..') || !/\.(?:apk|ipa|mobileconfig)$/i.test(rawName)) {
       res.status(404).send('Mobile package not found.');
       return;
     }
-    const targetPath = path.resolve(mobileDownloadsDir, rawName);
-    if (!targetPath.startsWith(`${mobileDownloadsDir}${path.sep}`) || !fs.existsSync(targetPath)) {
-      res.status(404).send('Mobile package not found.');
-      return;
-    }
+    const lowerName = rawName.toLowerCase();
     const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     if (reqOrigin && isAllowedCorsOrigin(reqOrigin, req)) {
       res.setHeader('Access-Control-Allow-Origin', reqOrigin);
@@ -5094,8 +5090,31 @@ async function startServer() {
       );
     }
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+    // Always serve the latest verified GitHub Release APK instead of the stale local v1.0.9 file.
+    if (lowerName === 'qismatdraw.apk' && req.query.local !== '1') {
+      try {
+        const effectiveApk = await resolveEffectiveAndroidApkInfo(false);
+        if (
+          effectiveApk.source === 'github_release' &&
+          effectiveApk.url &&
+          /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//i.test(effectiveApk.url)
+        ) {
+          res.redirect(302, effectiveApk.url);
+          return;
+        }
+      } catch {
+        // Fall through to local APK file if GitHub metadata lookup fails
+      }
+    }
+
+    const targetPath = path.resolve(mobileDownloadsDir, rawName);
+    if (!targetPath.startsWith(`${mobileDownloadsDir}${path.sep}`) || !fs.existsSync(targetPath)) {
+      res.status(404).send('Mobile package not found.');
+      return;
+    }
     res.setHeader('Accept-Ranges', 'bytes');
-    const lowerName = rawName.toLowerCase();
     const expectedExt = path.extname(lowerName);
     const requestedFilenameRaw =
       typeof req.query.filename === 'string' ? path.basename(req.query.filename.trim()) : '';
@@ -5114,7 +5133,6 @@ async function startServer() {
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadFilename}"`);
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
     if (lowerName.endsWith('.mobileconfig')) {
       try {
@@ -5157,11 +5175,11 @@ async function startServer() {
   };
 
   app.head('/downloads/:filename', (req: Request, res: Response) => {
-    serveDownloadPackage(req, res, true);
+    void serveDownloadPackage(req, res, true);
   });
 
   app.get('/downloads/:filename', (req: Request, res: Response) => {
-    serveDownloadPackage(req, res, false);
+    void serveDownloadPackage(req, res, false);
   });
 
   app.get('/mobile-google-auth', (req: Request, res: Response) => {

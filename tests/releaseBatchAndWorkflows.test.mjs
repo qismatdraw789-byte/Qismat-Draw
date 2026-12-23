@@ -196,6 +196,9 @@ test('automatic Android versioning bumps patch strictly above package.json, host
   );
   assert.ok(mainActivity.includes('conn.setRequestProperty("Accept-Encoding", "identity")'));
   assert.ok(mainActivity.includes('ClipData.newRawUri'));
+  assert.ok(mainActivity.includes('grantUriPermission('));
+  assert.ok(mainActivity.includes('runOnUiThread(() -> launchApkInstaller(apk))'));
+  assert.ok(mainActivity.includes('isGithubOrCdnUrl'));
   assert.ok(mainActivity.includes('ZipFile zipFile = new java.util.zip.ZipFile(apkFile)'));
   assert.ok(mainActivity.includes('receivedBytes != totalBytes'));
   assert.ok(mainActivity.includes('.githubusercontent.com'));

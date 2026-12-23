@@ -589,7 +589,15 @@ export function AboutAppModal({
     });
 
     const expectedSha256 =
-      serverMobileConfig?.androidApkSha256 || liveVersionInfo?.androidApkSha256 || undefined;
+      (serverMobileConfig?.androidApkBundledVersion === targetVersion ||
+      !serverMobileConfig?.androidApkBundledVersion
+        ? serverMobileConfig?.androidApkSha256
+        : undefined) ||
+      (liveVersionInfo?.androidApkBundledVersion === targetVersion ||
+      !liveVersionInfo?.androidApkBundledVersion
+        ? liveVersionInfo?.androidApkSha256
+        : undefined) ||
+      undefined;
     const baseCandidates = overrideUrls?.filter((u) => Boolean(u && u !== '/'));
     const effectiveOverrideUrls =
       isRetry && baseCandidates && baseCandidates.length > 0

@@ -1219,14 +1219,27 @@ function buildPublicDirectApkCandidates(
     for (const u of explicitUrls) pushCandidate(u);
   }
   if (!isNative) {
-    if (updateInfo.hasCustomUpdateUrl && updateInfo.directApkUrl) {
-      pushCandidate(updateInfo.directApkUrl);
-    }
-    pushCandidate('/downloads/qismatdraw.apk');
-    pushCandidate(PUBLIC_PROD_DIRECT_APK_URL);
-    if (updateInfo.directApkUrl) pushCandidate(updateInfo.directApkUrl);
     const ghUrl = getPublicGithubReleaseApkUrl(targetVersion || updateInfo.latestVersion);
-    if (ghUrl) pushCandidate(ghUrl);
+    const directIsGithubRelease = Boolean(
+      updateInfo.directApkUrl &&
+        /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//i.test(
+          updateInfo.directApkUrl.trim()
+        )
+    );
+    if (directIsGithubRelease && updateInfo.directApkUrl) {
+      pushCandidate(updateInfo.directApkUrl);
+      if (ghUrl) pushCandidate(ghUrl);
+      pushCandidate('/downloads/qismatdraw.apk');
+      pushCandidate(PUBLIC_PROD_DIRECT_APK_URL);
+    } else {
+      if (updateInfo.hasCustomUpdateUrl && updateInfo.directApkUrl) {
+        pushCandidate(updateInfo.directApkUrl);
+      }
+      if (ghUrl) pushCandidate(ghUrl);
+      pushCandidate('/downloads/qismatdraw.apk');
+      pushCandidate(PUBLIC_PROD_DIRECT_APK_URL);
+      if (updateInfo.directApkUrl) pushCandidate(updateInfo.directApkUrl);
+    }
   } else {
     const ghUrl = getPublicGithubReleaseApkUrl(targetVersion || updateInfo.latestVersion);
     const directIsGithubRelease = Boolean(

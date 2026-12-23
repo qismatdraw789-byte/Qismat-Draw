@@ -661,8 +661,15 @@ export class AppBuildsOrchestrator {
       let versionCode: number | undefined;
       if (manifestAsset?.browser_download_url && isSafeGithubRunUrl(manifestAsset.browser_download_url)) {
         try {
-          const mResp = await this.fetchImpl(manifestAsset.browser_download_url, {
-            headers: { Accept: 'application/json', 'User-Agent': 'QismatDraw-Build-Orchestrator' },
+          const manifestUrl = `${manifestAsset.browser_download_url}${
+            manifestAsset.browser_download_url.includes('?') ? '&' : '?'
+          }_t=${this.now()}`;
+          const mResp = await this.fetchImpl(manifestUrl, {
+            headers: {
+              Accept: 'application/json',
+              'Cache-Control': 'no-cache',
+              'User-Agent': 'QismatDraw-Build-Orchestrator',
+            },
           });
           if (mResp.ok) {
             const manifest = (await mResp.json()) as {
