@@ -121,5 +121,10 @@ for (const [label, targetDir] of [
     console.error(`Error: Compiled JS bundle reference missing in synced ${label} index.html.`);
     process.exit(1);
   }
+  const bundledJsPath = path.join(targetDir, jsMatch[0]);
+  if (!fs.existsSync(bundledJsPath)) {
+    console.error(`Error: Synced ${label} bundle ${jsMatch[0]} does not exist on disk.`);
+    process.exit(1);
+  }
   console.log(`${label} web assets synchronized successfully (${jsMatch[0]}).`);
 }

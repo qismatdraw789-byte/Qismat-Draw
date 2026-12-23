@@ -369,10 +369,6 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private static final String DEFAULT_BUY_BUTTON_HEX = "#312ECB";
-    private static final String DEFAULT_STATUS_BAR_HEX = "#0B227A";
-    private static final String DEFAULT_BRAND_DEEP_HEX = "#04145E";
-
     private static final String[] THEME_STRING_KEYS = new String[] {
         "ticketPriceColor",
         "buyButtonColor",
@@ -471,15 +467,22 @@ public class MainActivity extends BridgeActivity {
         if (target == null) return new JSONObject();
         try {
             String btnHex = target.optString("buyButtonColor", "").trim().toUpperCase(Locale.US);
-            if (parseOptionalHexColor(btnHex) != null) {
-                boolean isDefaultBtn = DEFAULT_BUY_BUTTON_HEX.equals(btnHex);
-                String statusBarHex = isDefaultBtn ? DEFAULT_STATUS_BAR_HEX : btnHex;
+            String incomingStatusBar = target.optString("statusBarColor", "").trim().toUpperCase(Locale.US);
+            String statusBarHex = parseOptionalHexColor(incomingStatusBar) != null
+                ? incomingStatusBar
+                : (parseOptionalHexColor(btnHex) != null ? btnHex : "");
+            if (!statusBarHex.isEmpty()) {
                 target.put("statusBarColor", statusBarHex);
                 Integer parsedStatusBar = parseOptionalHexColor(statusBarHex);
                 if (parsedStatusBar != null) {
                     target.put("statusBarIsLight", isLightColorInt(parsedStatusBar));
                 }
-                String deep = isDefaultBtn ? DEFAULT_BRAND_DEEP_HEX : darkenHexColorString(btnHex, 0.56);
+            }
+            String incomingDeep = target.optString("brandDeepBg", "").trim().toUpperCase(Locale.US);
+            if (parseOptionalHexColor(incomingDeep) != null) {
+                target.put("brandDeepBg", incomingDeep);
+            } else if (parseOptionalHexColor(btnHex) != null) {
+                String deep = darkenHexColorString(btnHex, 0.56);
                 if (!deep.isEmpty()) target.put("brandDeepBg", deep);
             }
             target.put("cacheSchemaVersion", 2);
@@ -1266,12 +1269,14 @@ public class MainActivity extends BridgeActivity {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
                 waitingForInstallPermission = true;
-                Intent permIntent = new Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getPackageName())
-                );
-                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(permIntent);
+                runOnUiThread(() -> {
+                    Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())
+                    );
+                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(permIntent);
+                });
                 emitUpdateEvent(
                     "permission_needed",
                     100,

@@ -360,7 +360,16 @@ test('Hosted public/downloads/qismatdraw.apk manifest version matches /api/mobil
   const cfgPayload = await cfgResp.json();
   assert.ok(cfgPayload && typeof cfgPayload.config === 'object');
   assert.equal(cfgPayload.config.androidApkAvailable, true);
-  assert.equal(cfgPayload.config.androidApkVersion, manifestVersion);
+  if (cfgPayload.config.androidApkSource === 'github_release') {
+    assert.ok(
+      compareSemver(cfgPayload.config.androidApkVersion, manifestVersion) >= 0,
+      `Expected github_release ${cfgPayload.config.androidApkVersion} >= local ${manifestVersion}`
+    );
+    assert.match(cfgPayload.config.androidApkUrl, /^https:\/\/.+\.apk$/i);
+    assert.match(cfgPayload.config.androidApkSha256 || '', /^[a-f0-9]{64}$/i);
+  } else {
+    assert.equal(cfgPayload.config.androidApkVersion, manifestVersion);
+  }
   assert.ok(cfgPayload.config.androidApkSizeBytes > 1_000_000);
 
   const rangeResp = await fetch(`${baseUrl}/downloads/qismatdraw.apk`, {

@@ -2940,6 +2940,9 @@ export default function App() {
       appRelease.androidApkUrl || paymentSettings.androidUpdateUrl
     );
     if (!usesSelfHostedApk) return;
+    // Never auto-overwrite settings/appRelease with a stale local /downloads/qismatdraw.apk URL
+    // when the server is serving a newer verified GitHub Release APK.
+    if (navMobileAppConfig?.androidApkSource === 'github_release') return;
     // Only auto-sync when the real hosted APK binary matches or exceeds localReleaseVersion
     if (compareSemver(navServerApkVersion, localReleaseVersion) < 0) return;
 
@@ -2964,6 +2967,10 @@ export default function App() {
       appRelease.androidChannel === 'play_store' ? 'play_store' : 'verified_apk';
     const effectivePlayUrl =
       effectiveChannel === 'play_store' ? appRelease.androidPlayStoreUrl || '' : '';
+    const resolvedApkUrl =
+      (navMobileAppConfig?.androidApkUrl && navMobileAppConfig.androidApkUrl !== '/'
+        ? navMobileAppConfig.androidApkUrl
+        : '') || '/downloads/qismatdraw.apk';
 
     void publishAppRelease(
       {
@@ -2981,7 +2988,7 @@ export default function App() {
           `Verified Qismat Draw v${targetVersion} release synced automatically.`,
         androidChannel: effectiveChannel,
         androidPlayStoreUrl: effectivePlayUrl,
-        androidApkUrl: '/downloads/qismatdraw.apk',
+        androidApkUrl: resolvedApkUrl,
         iosAppStoreUrl: appRelease.iosAppStoreUrl || '',
       },
       userProfile.uid,
@@ -2997,6 +3004,7 @@ export default function App() {
     rawFirestoreAndroidVersion,
     navServerConfigChecked,
     navServerApkVersion,
+    navMobileAppConfig,
     appRelease,
     paymentSettings,
   ]);

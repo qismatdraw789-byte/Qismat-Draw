@@ -4894,12 +4894,20 @@ async function startServer() {
         releaseDoc?.publishedReleaseId || `rel_${latestVersion.replace(/\./g, '_')}`,
       androidChannel: releaseDoc?.androidChannel || 'verified_apk',
       androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || '',
-      androidApkUrl:
-        (releaseDoc?.androidApkUrl && releaseDoc.androidApkUrl !== '/'
-          ? releaseDoc.androidApkUrl
-          : '') ||
-        String(process.env.ANDROID_APK_URL || '').trim() ||
-        effectiveApk.url,
+      androidApkUrl: (() => {
+        const docUrl =
+          releaseDoc?.androidApkUrl && releaseDoc.androidApkUrl !== '/'
+            ? releaseDoc.androidApkUrl.trim()
+            : '';
+        const envUrl = String(process.env.ANDROID_APK_URL || '').trim();
+        const isDocSelfHosted =
+          !docUrl || docUrl.startsWith('/download') || docUrl.startsWith('/downloads/');
+        // Never pair a newer verified GitHub Release SHA-256/versionCode with a stale local APK path
+        if (effectiveApk.source === 'github_release' && isDocSelfHosted && !envUrl) {
+          return effectiveApk.url;
+        }
+        return docUrl || envUrl || effectiveApk.url;
+      })(),
       androidApkBundledVersion: effectiveApk.versionName || '',
       androidVersionCode: effectiveApk.versionCode || 0,
       androidApkSizeBytes: effectiveApk.sizeBytes,
