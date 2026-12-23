@@ -6,6 +6,7 @@ export interface LiveBroadcastPhaseLike {
   prizeId?: string;
   phase?: string;
   updatedAtMs?: number;
+  countdownEndsAtMs?: number;
 }
 
 export interface EligibleScheduledDrawEntry {
@@ -123,6 +124,7 @@ export function evaluateCountdownZeroAutoOpen(params: {
   isAdmin: boolean;
   isHostingLiveDraw: boolean;
   hasPendingAutoLaunch: boolean;
+  nowMs?: number;
 }): AutoOpenDecision {
   const {
     eligibleDraws,
@@ -131,6 +133,7 @@ export function evaluateCountdownZeroAutoOpen(params: {
     isAdmin,
     isHostingLiveDraw,
     hasPendingAutoLaunch,
+    nowMs = Date.now(),
   } = params;
 
   if (isHostingLiveDraw || hasPendingAutoLaunch) {
@@ -142,7 +145,14 @@ export function evaluateCountdownZeroAutoOpen(params: {
       liveBroadcast.phase === 'countdown' ||
       liveBroadcast.phase === 'spinning' ||
       liveBroadcast.phase === 'slowing';
-    if (!isMotion || !liveBroadcast.updatedAtMs || Date.now() - liveBroadcast.updatedAtMs <= 25000) {
+    const isFresh =
+      !isMotion ||
+      (liveBroadcast.phase === 'countdown' &&
+      typeof liveBroadcast.countdownEndsAtMs === 'number' &&
+      liveBroadcast.countdownEndsAtMs > 0
+        ? nowMs <= liveBroadcast.countdownEndsAtMs + 10_000
+        : !liveBroadcast.updatedAtMs || nowMs - liveBroadcast.updatedAtMs <= 45_000);
+    if (isFresh) {
       const broadcastKey = `broadcast:${liveBroadcast.sessionId}:${liveBroadcast.phase || 'active'}`;
       const isActiveSequence =
         liveBroadcast.phase === 'countdown' ||

@@ -10637,8 +10637,10 @@ async function startServer() {
 
   // Real-Time Online Live Draw Broadcast (Server-Authoritative State + SSE Push + Viewer Presence)
   const LIVE_BROADCAST_TTL_MS = 12 * 60 * 1000;
-  const LIVE_MOTION_BROADCAST_TTL_MS = 25 * 1000;
-  const LIVE_REVEALED_BROADCAST_TTL_MS = 15 * 1000;
+  const LIVE_MOTION_BROADCAST_TTL_MS = 45 * 1000;
+  const LIVE_REVEALED_BROADCAST_TTL_MS = 25 * 1000;
+  const LIVE_COUNTDOWN_DEFAULT_START = 10;
+  const LIVE_COUNTDOWN_DEFAULT_STEP_MS = 1000;
   interface ServerLiveBroadcastState {
     active: boolean;
     sessionId: string;
@@ -10650,6 +10652,11 @@ async function startServer() {
     phase: 'standby' | 'countdown' | 'spinning' | 'slowing' | 'revealed';
     startedAtMs: number;
     updatedAtMs: number;
+    serverPhaseStartedAtMs?: number;
+    countdownStartValue?: number;
+    countdownStepMs?: number;
+    countdownStartedAtMs?: number;
+    countdownEndsAtMs?: number;
     countdownValue: number;
     spinProgress: number;
     reelWindow: Array<{ ticketNumber: string; buyerDisplayName: string } | null>;
@@ -10659,6 +10666,7 @@ async function startServer() {
 
   let currentLiveBroadcast: ServerLiveBroadcastState | null = null;
   let revealedBroadcastExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+  let countdownSyncTimer: ReturnType<typeof setInterval> | null = null;
   let liveScheduleRevision = 1;
   const liveDrawSseClients = new Set<Response>();
 
@@ -10669,22 +10677,68 @@ async function startServer() {
     }
   };
 
+  const clearCountdownSyncTimer = () => {
+    if (countdownSyncTimer) {
+      clearInterval(countdownSyncTimer);
+      countdownSyncTimer = null;
+    }
+  };
+
+  const computeServerCountdownValue = (
+    state: ServerLiveBroadcastState,
+    nowMs: number
+  ): number => {
+    if (
+      state.phase === 'countdown' &&
+      typeof state.countdownStartedAtMs === 'number' &&
+      typeof state.countdownStepMs === 'number' &&
+      state.countdownStepMs > 0 &&
+      typeof state.countdownStartValue === 'number' &&
+      state.countdownStartValue > 0
+    ) {
+      const elapsed = Math.max(0, nowMs - state.countdownStartedAtMs);
+      const step = Math.floor(elapsed / state.countdownStepMs);
+      return Math.max(1, Math.min(state.countdownStartValue, state.countdownStartValue - step));
+    }
+    return state.countdownValue;
+  };
+
   const getActiveLiveBroadcast = (): ServerLiveBroadcastState | null => {
     if (!currentLiveBroadcast || !currentLiveBroadcast.active) return null;
+    const now = Date.now();
+    if (
+      currentLiveBroadcast.phase === 'countdown' &&
+      typeof currentLiveBroadcast.countdownEndsAtMs === 'number' &&
+      currentLiveBroadcast.countdownEndsAtMs > 0
+    ) {
+      if (now > currentLiveBroadcast.countdownEndsAtMs + 10000) {
+        currentLiveBroadcast = null;
+        clearRevealedExpiryTimer();
+        clearCountdownSyncTimer();
+        return null;
+      }
+      return {
+        ...currentLiveBroadcast,
+        countdownValue: computeServerCountdownValue(currentLiveBroadcast, now),
+      };
+    }
+
     const ttl =
       currentLiveBroadcast.phase === 'revealed'
         ? LIVE_REVEALED_BROADCAST_TTL_MS
-        : currentLiveBroadcast.phase === 'countdown' ||
-            currentLiveBroadcast.phase === 'spinning' ||
-            currentLiveBroadcast.phase === 'slowing'
+        : currentLiveBroadcast.phase === 'spinning' || currentLiveBroadcast.phase === 'slowing'
           ? LIVE_MOTION_BROADCAST_TTL_MS
           : LIVE_BROADCAST_TTL_MS;
-    if (Date.now() - currentLiveBroadcast.updatedAtMs > ttl) {
+    if (now - currentLiveBroadcast.updatedAtMs > ttl) {
       currentLiveBroadcast = null;
       clearRevealedExpiryTimer();
+      clearCountdownSyncTimer();
       return null;
     }
-    return currentLiveBroadcast;
+    return {
+      ...currentLiveBroadcast,
+      countdownValue: computeServerCountdownValue(currentLiveBroadcast, now),
+    };
   };
 
   const getLiveDrawEnvelope = () => ({
@@ -10704,6 +10758,35 @@ async function startServer() {
         liveDrawSseClients.delete(client);
       }
     }
+  };
+
+  const ensureCountdownSyncTimer = (sessionId: string) => {
+    clearCountdownSyncTimer();
+    let lastPushedDigit = -1;
+    countdownSyncTimer = setInterval(() => {
+      if (
+        !currentLiveBroadcast ||
+        !currentLiveBroadcast.active ||
+        currentLiveBroadcast.sessionId !== sessionId ||
+        currentLiveBroadcast.phase !== 'countdown'
+      ) {
+        clearCountdownSyncTimer();
+        return;
+      }
+      const now = Date.now();
+      const digit = computeServerCountdownValue(currentLiveBroadcast, now);
+      if (digit !== lastPushedDigit) {
+        lastPushedDigit = digit;
+        currentLiveBroadcast.countdownValue = digit;
+        pushLiveBroadcastToAll();
+      }
+      if (
+        typeof currentLiveBroadcast.countdownEndsAtMs === 'number' &&
+        now >= currentLiveBroadcast.countdownEndsAtMs + 2000
+      ) {
+        clearCountdownSyncTimer();
+      }
+    }, 250);
   };
 
   const normalizeWhatsAppDigitsServer = (phoneRaw: string): string => {
@@ -12305,6 +12388,7 @@ async function startServer() {
       ) {
         currentLiveBroadcast = null;
         clearRevealedExpiryTimer();
+        clearCountdownSyncTimer();
       }
       publicPrizesListCache = null;
       liveScheduleRevision += 1;
@@ -12361,6 +12445,76 @@ async function startServer() {
       currentLiveBroadcast.sessionId !== sessionId ||
       currentLiveBroadcast.phase !== phase;
 
+    const prevPhaseStartedAtMs =
+      !isPhaseTransition && currentLiveBroadcast?.serverPhaseStartedAtMs
+        ? currentLiveBroadcast.serverPhaseStartedAtMs
+        : now;
+
+    // Anchor countdown timing strictly to server Date.now() so all online viewers
+    // see the exact same 10 -> 1 countdown regardless of device clock skew or latency.
+    let countdownStartValue: number | undefined;
+    let countdownStepMs: number | undefined;
+    let countdownStartedAtMs: number | undefined;
+    let countdownEndsAtMs: number | undefined;
+    let effectiveCountdownValue = Math.max(
+      0,
+      Math.min(10, Math.floor(Number(body.countdownValue) || 0))
+    );
+
+    if (phase === 'countdown') {
+      const hasExistingAnchor =
+        !isPhaseTransition &&
+        currentLiveBroadcast &&
+        typeof currentLiveBroadcast.countdownStartedAtMs === 'number' &&
+        typeof currentLiveBroadcast.countdownStepMs === 'number' &&
+        typeof currentLiveBroadcast.countdownStartValue === 'number';
+      if (hasExistingAnchor && currentLiveBroadcast) {
+        countdownStartValue = currentLiveBroadcast.countdownStartValue;
+        countdownStepMs = currentLiveBroadcast.countdownStepMs;
+        countdownStartedAtMs = currentLiveBroadcast.countdownStartedAtMs;
+        countdownEndsAtMs = currentLiveBroadcast.countdownEndsAtMs;
+      } else {
+        const rawStart = Number(body.countdownStartValue);
+        const rawStep = Number(body.countdownStepMs);
+        countdownStartValue =
+          Number.isFinite(rawStart) && rawStart >= 1
+            ? Math.max(1, Math.min(10, Math.floor(rawStart)))
+            : LIVE_COUNTDOWN_DEFAULT_START;
+        countdownStepMs =
+          Number.isFinite(rawStep) && rawStep >= 500
+            ? Math.max(500, Math.min(2000, Math.round(rawStep)))
+            : LIVE_COUNTDOWN_DEFAULT_STEP_MS;
+        countdownStartedAtMs = now;
+        countdownEndsAtMs = now + countdownStartValue * countdownStepMs;
+      }
+      effectiveCountdownValue = computeServerCountdownValue(
+        {
+          active: true,
+          sessionId,
+          prizeId,
+          prizeTitle: '',
+          prizeCode: '',
+          prizeImageUrl: '',
+          prizeValuePkr: 0,
+          phase: 'countdown',
+          startedAtMs: prevStarted,
+          updatedAtMs: now,
+          countdownStartValue,
+          countdownStepMs,
+          countdownStartedAtMs,
+          countdownEndsAtMs,
+          countdownValue: countdownStartValue || LIVE_COUNTDOWN_DEFAULT_START,
+          spinProgress: 0,
+          reelWindow: normalizedReel,
+          eligibleCount: 0,
+          winnerDraw: null,
+        },
+        now
+      );
+    } else {
+      effectiveCountdownValue = 0;
+    }
+
     currentLiveBroadcast = {
       active: true,
       sessionId,
@@ -12372,7 +12526,12 @@ async function startServer() {
       phase,
       startedAtMs: prevStarted,
       updatedAtMs: now,
-      countdownValue: Math.max(0, Math.min(10, Math.floor(Number(body.countdownValue) || 0))),
+      serverPhaseStartedAtMs: prevPhaseStartedAtMs,
+      countdownStartValue,
+      countdownStepMs,
+      countdownStartedAtMs,
+      countdownEndsAtMs,
+      countdownValue: effectiveCountdownValue,
       spinProgress: Math.max(0, Math.min(100, Math.round(Number(body.spinProgress) || 0))),
       reelWindow: normalizedReel,
       eligibleCount: Math.max(0, Math.floor(Number(body.eligibleCount) || 0)),
@@ -12385,12 +12544,21 @@ async function startServer() {
       liveScheduleRevision += 1;
     }
 
+    if (phase === 'countdown') {
+      if (isPhaseTransition || !countdownSyncTimer) {
+        ensureCountdownSyncTimer(sessionId);
+      }
+    } else {
+      clearCountdownSyncTimer();
+    }
+
     clearRevealedExpiryTimer();
     if (phase === 'revealed') {
       const revealedSessionId = sessionId;
       revealedBroadcastExpiryTimer = setTimeout(() => {
         if (currentLiveBroadcast && currentLiveBroadcast.sessionId === revealedSessionId) {
           currentLiveBroadcast = null;
+          clearCountdownSyncTimer();
           publicPrizesListCache = null;
           liveScheduleRevision += 1;
           pushLiveBroadcastToAll();

@@ -263,7 +263,7 @@ test('Server & client realtime sync contracts are wired across web, Android, and
   assert.match(appSrc, /eligibleScheduledDraws/);
   assert.match(appSrc, /evaluateCountdownZeroAutoOpen/);
   assert.match(appSrc, /liveNowAlert/);
-  assert.match(appSrc, /YOUR DRAW COUNTDOWN/);
+  assert.doesNotMatch(appSrc, /YOUR DRAW COUNTDOWN/);
   assert.match(appSrc, /hasPurchasedTicket=\{userConfirmedPrizeIds\.has\(prize\.id\)\}/);
 
   const syncScriptSrc = fs.readFileSync(

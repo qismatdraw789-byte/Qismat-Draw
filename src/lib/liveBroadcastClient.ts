@@ -1,5 +1,26 @@
 import { auth } from './firebase';
 import { subscribeNativeBrowserReturn } from './mobileSessionBridge';
+import {
+  LIVE_DRAW_MOTION_TTL_MS,
+  LIVE_DRAW_REVEALED_TTL_MS,
+  computeSyncedCountdownValue,
+  getServerClockOffsetMs,
+  getSyncedNowMs,
+  isLiveBroadcastFresh,
+  resetServerClockOffsetForTest,
+  syncServerClockFromTimestamp,
+} from './liveBroadcastTiming';
+
+export {
+  LIVE_DRAW_MOTION_TTL_MS,
+  LIVE_DRAW_REVEALED_TTL_MS,
+  computeSyncedCountdownValue,
+  getServerClockOffsetMs,
+  getSyncedNowMs,
+  isLiveBroadcastFresh,
+  resetServerClockOffsetForTest,
+  syncServerClockFromTimestamp,
+};
 
 export type LiveBroadcastPhase = 'standby' | 'countdown' | 'spinning' | 'slowing' | 'revealed';
 
@@ -42,6 +63,11 @@ export interface LiveDrawBroadcastPayload {
   phase: LiveBroadcastPhase;
   startedAtMs: number;
   updatedAtMs: number;
+  serverPhaseStartedAtMs?: number;
+  countdownStartValue?: number;
+  countdownStepMs?: number;
+  countdownStartedAtMs?: number;
+  countdownEndsAtMs?: number;
   countdownValue: number;
   spinProgress: number;
   reelWindow: [
@@ -60,29 +86,7 @@ export interface LiveDrawBroadcastSnapshot {
   scheduleRevision?: number;
 }
 
-let serverClockOffsetMs = 0;
 let lastObservedScheduleRevision = 0;
-
-export function syncServerClockFromTimestamp(serverNowMs?: number): void {
-  if (typeof serverNowMs !== 'number' || !Number.isFinite(serverNowMs) || serverNowMs <= 0) {
-    return;
-  }
-  const sampleOffset = serverNowMs - Date.now();
-  // Smooth small jitter while adjusting immediately for larger clock skew (> 1.5s)
-  if (Math.abs(sampleOffset - serverClockOffsetMs) > 1500 || serverClockOffsetMs === 0) {
-    serverClockOffsetMs = sampleOffset;
-  } else {
-    serverClockOffsetMs = Math.round(serverClockOffsetMs * 0.65 + sampleOffset * 0.35);
-  }
-}
-
-export function getServerClockOffsetMs(): number {
-  return serverClockOffsetMs;
-}
-
-export function getSyncedNowMs(): number {
-  return Date.now() + serverClockOffsetMs;
-}
 
 async function getAdminBearerHeader(): Promise<Record<string, string>> {
   if (!auth.currentUser && typeof auth.authStateReady === 'function') {
@@ -241,10 +245,20 @@ export function subscribeLiveDrawBroadcast(
   };
 
   const unsubNativeResume = subscribeNativeBrowserReturn(handleResumeOrOnline);
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      handleResumeOrOnline();
+    }
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleResumeOrOnline);
+    window.addEventListener('focus', handleResumeOrOnline);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
     // Fast fallback poll (1.2s) whenever SSE is not currently OPEN (e.g. mobile/proxy buffering)
     fallbackPollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const isSseOpen = Boolean(eventSource && eventSource.readyState === EventSource.OPEN);
       if (!closed && !isSseOpen) {
         refreshNow();
@@ -257,6 +271,10 @@ export function subscribeLiveDrawBroadcast(
     unsubNativeResume();
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', handleResumeOrOnline);
+      window.removeEventListener('focus', handleResumeOrOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
@@ -297,10 +315,10 @@ export async function notifyLiveDrawScheduleSync(prizeId?: string): Promise<void
 
 export async function publishLiveDrawBroadcast(
   payload: Omit<LiveDrawBroadcastPayload, 'active' | 'startedAtMs' | 'updatedAtMs'>
-): Promise<void> {
+): Promise<LiveDrawBroadcastSnapshot | null> {
   try {
     const authHeaders = await getAdminBearerHeader();
-    await fetch('/api/live-draw/broadcast', {
+    const resp = await fetch('/api/live-draw/broadcast', {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -313,8 +331,20 @@ export async function publishLiveDrawBroadcast(
         ...payload,
       }),
     });
+    if (!resp.ok) return null;
+    const data = (await resp.json().catch(() => null)) as Partial<LiveDrawBroadcastSnapshot> | null;
+    if (!data) return null;
+    syncServerClockFromTimestamp(data.serverNowMs);
+    return {
+      broadcast: data.broadcast && data.broadcast.active ? data.broadcast : null,
+      viewerCount: typeof data.viewerCount === 'number' ? Math.max(0, data.viewerCount) : 0,
+      serverNowMs: typeof data.serverNowMs === 'number' ? data.serverNowMs : undefined,
+      scheduleRevision:
+        typeof data.scheduleRevision === 'number' ? data.scheduleRevision : undefined,
+    };
   } catch {
     // Non-blocking broadcast error; local draw execution still runs safely
+    return null;
   }
 }
 

@@ -38,12 +38,15 @@ import {
   updatePrizeDrawSchedule,
 } from '../lib/drawService';
 import {
+  computeSyncedCountdownValue,
   endLiveDrawBroadcast,
   getSyncedNowMs,
+  isLiveBroadcastFresh,
   publishLiveDrawBroadcast,
   type LiveBroadcastPhase,
   type LiveBroadcastWinnerSummary,
   type LiveDrawBroadcastPayload,
+  type LiveDrawBroadcastSnapshot,
 } from '../lib/liveBroadcastClient';
 import {
   computeNextCalendarDayDrawIso,
@@ -458,14 +461,12 @@ export function LiveDrawStage({
       liveBroadcast.phase === 'spinning' ||
       liveBroadcast.phase === 'slowing' ||
       liveBroadcast.phase === 'revealed';
-    const isMotionPhase =
-      liveBroadcast.phase === 'countdown' ||
-      liveBroadcast.phase === 'spinning' ||
-      liveBroadcast.phase === 'slowing';
-    if (isMotionPhase && Date.now() - liveBroadcast.updatedAtMs > 25000) {
+    if (!isLiveBroadcastFresh(liveBroadcast, getSyncedNowMs())) {
       return;
     }
-    if (liveBroadcast.phase !== 'revealed' && completedPrizeIds.has(liveBroadcast.prizeId)) {
+    // Only skip standby for already-completed prizes; NEVER block an active
+    // countdown/spinning/slowing/revealed broadcast when Firestore finishes in parallel.
+    if (liveBroadcast.phase === 'standby' && completedPrizeIds.has(liveBroadcast.prizeId)) {
       return;
     }
     const stageKey =
@@ -493,6 +494,7 @@ export function LiveDrawStage({
     liveBroadcast?.prizeId,
     liveBroadcast?.phase,
     liveBroadcast?.updatedAtMs,
+    liveBroadcast?.countdownEndsAtMs,
     completedPrizeIds,
     dismissedLiveStageKey,
     fullScreenOpen,
@@ -501,6 +503,17 @@ export function LiveDrawStage({
   ]);
 
   useEffect(() => {
+    if (
+      liveBroadcast?.active &&
+      liveBroadcast.prizeId &&
+      isLiveBroadcastFresh(liveBroadcast, getSyncedNowMs()) &&
+      drawCandidates.some((p) => p.id === liveBroadcast.prizeId)
+    ) {
+      if (selectedPrizeId !== liveBroadcast.prizeId) {
+        setSelectedPrizeId(liveBroadcast.prizeId);
+      }
+      return;
+    }
     if (initialPrizeId && drawCandidates.some((p) => p.id === initialPrizeId)) {
       setSelectedPrizeId(initialPrizeId);
     } else if (
@@ -509,10 +522,31 @@ export function LiveDrawStage({
     ) {
       setSelectedPrizeId(drawCandidates[0].id);
     }
-  }, [initialPrizeId, drawCandidates, selectedPrizeId]);
+  }, [
+    initialPrizeId,
+    drawCandidates,
+    selectedPrizeId,
+    liveBroadcast?.active,
+    liveBroadcast?.prizeId,
+    liveBroadcast?.phase,
+    liveBroadcast?.updatedAtMs,
+    liveBroadcast?.countdownEndsAtMs,
+  ]);
 
   useEffect(() => {
-    if (theaterPhase === 'countdown' || theaterPhase === 'spinning' || theaterPhase === 'slowing') {
+    const isViewerActiveOnSelected = Boolean(
+      liveBroadcast?.active &&
+        liveBroadcast.prizeId === selectedPrizeId &&
+        (liveBroadcast.phase === 'countdown' ||
+          liveBroadcast.phase === 'spinning' ||
+          liveBroadcast.phase === 'slowing')
+    );
+    if (
+      theaterPhase === 'countdown' ||
+      theaterPhase === 'spinning' ||
+      theaterPhase === 'slowing' ||
+      isViewerActiveOnSelected
+    ) {
       return;
     }
     setRevealedDrawOverride(null);
@@ -521,19 +555,65 @@ export function LiveDrawStage({
     setScheduleFeedback(null);
   }, [selectedPrizeId]);
 
+  // Local 100ms clock tick ONLY during viewer countdown phase so every online viewer renders
+  // the exact server-synchronized 10 -> 1 digit in lockstep even between SSE frames.
+  const [viewerSyncedCountdown, setViewerSyncedCountdown] = useState<number>(10);
+  useEffect(() => {
+    const isViewerCountdown = Boolean(
+      !isHostingLiveRef.current &&
+        liveBroadcast?.active &&
+        liveBroadcast.phase === 'countdown' &&
+        isLiveBroadcastFresh(liveBroadcast, getSyncedNowMs())
+    );
+    if (!isViewerCountdown || !liveBroadcast) return;
+
+    const updateDigit = () => {
+      const next = computeSyncedCountdownValue(liveBroadcast, getSyncedNowMs());
+      setViewerSyncedCountdown((prev) => (prev === next ? prev : next));
+    };
+    updateDigit();
+    const timerId = window.setInterval(updateDigit, 100);
+    return () => window.clearInterval(timerId);
+  }, [
+    liveBroadcast?.active,
+    liveBroadcast?.sessionId,
+    liveBroadcast?.phase,
+    liveBroadcast?.countdownValue,
+    liveBroadcast?.countdownStartValue,
+    liveBroadcast?.countdownStepMs,
+    liveBroadcast?.countdownStartedAtMs,
+    liveBroadcast?.countdownEndsAtMs,
+    liveBroadcast?.updatedAtMs,
+  ]);
+
   // Synchronize live online viewer audio cues + auto-move to Winners Window when winner is revealed
   useEffect(() => {
+    const matchesActiveBroadcastPrize = Boolean(
+      liveBroadcast?.prizeId &&
+        (liveBroadcast.prizeId === selectedPrizeId || liveBroadcast.prizeId === modalPrizeId)
+    );
     const isSyncedViewer = Boolean(
       fullScreenOpen &&
         !isHostingLiveRef.current &&
         liveBroadcast?.active &&
-        liveBroadcast.prizeId === selectedPrizeId
+        matchesActiveBroadcastPrize
     );
 
     if (!isSyncedViewer || !liveBroadcast) {
-
-      // If viewer was watching a revealed winner in full-screen and the host just closed the broadcast, auto-move to Winners Window!
-      if (viewerWatchedRevealRef.current && fullScreenOpen && !isHostingLiveRef.current) {
+      // Only auto-move to Winners Window when the revealed broadcast genuinely ENDED
+      // (never while transitioning seamlessly into another live draw in full-screen mode!)
+      const broadcastEndedAfterReveal = Boolean(
+        !liveBroadcast?.active ||
+          (viewerLastRevealedDrawRef.current?.prizeId &&
+            liveBroadcast.prizeId !== viewerLastRevealedDrawRef.current.prizeId &&
+            liveBroadcast.phase === 'revealed')
+      );
+      if (
+        viewerWatchedRevealRef.current &&
+        fullScreenOpen &&
+        !isHostingLiveRef.current &&
+        broadcastEndedAfterReveal
+      ) {
         const revealedForViewer = viewerLastRevealedDrawRef.current;
         viewerWatchedRevealRef.current = false;
         viewerLastRevealedDrawRef.current = null;
@@ -552,8 +632,10 @@ export function LiveDrawStage({
           onOpenWinnersWindow(revealedForViewer);
         }
       }
-      lastViewerPhaseRef.current = '';
-      lastViewerCountdownRef.current = 0;
+      if (!liveBroadcast?.active) {
+        lastViewerPhaseRef.current = '';
+        lastViewerCountdownRef.current = 0;
+      }
       return;
     }
 
@@ -563,6 +645,10 @@ export function LiveDrawStage({
     const prevPhase = lastViewerPhaseRef.current;
     const prevCount = lastViewerCountdownRef.current;
     const nextPhase = liveBroadcast.phase;
+    const effectiveDigit =
+      nextPhase === 'countdown'
+        ? computeSyncedCountdownValue(liveBroadcast, getSyncedNowMs())
+        : liveBroadcast.countdownValue;
 
     if (nextPhase !== prevPhase) {
       if (nextPhase === 'standby') {
@@ -574,8 +660,8 @@ export function LiveDrawStage({
         cancelAutoMoveCountdown();
         if (!isMuted) {
           audio.startSuspenseMusic();
-          if (liveBroadcast.countdownValue > 0) {
-            audio.playCountdownPulse(liveBroadcast.countdownValue);
+          if (effectiveDigit > 0) {
+            audio.playCountdownPulse(effectiveDigit);
           }
         }
       } else if (nextPhase === 'spinning') {
@@ -609,14 +695,14 @@ export function LiveDrawStage({
         startAutoMoveToWinnersCountdown(viewerLastRevealedDrawRef.current);
       }
       lastViewerPhaseRef.current = nextPhase;
-      lastViewerCountdownRef.current = liveBroadcast.countdownValue;
+      lastViewerCountdownRef.current = effectiveDigit;
       return;
     }
 
     if (!isMuted) {
-      if (nextPhase === 'countdown' && liveBroadcast.countdownValue !== prevCount && liveBroadcast.countdownValue > 0) {
-        audio.playCountdownPulse(liveBroadcast.countdownValue);
-        lastViewerCountdownRef.current = liveBroadcast.countdownValue;
+      if (nextPhase === 'countdown' && effectiveDigit !== prevCount && effectiveDigit > 0) {
+        audio.playCountdownPulse(effectiveDigit);
+        lastViewerCountdownRef.current = effectiveDigit;
       } else if (nextPhase === 'spinning') {
         audio.playReelTick(false);
       } else if (nextPhase === 'slowing') {
@@ -627,14 +713,21 @@ export function LiveDrawStage({
     fullScreenOpen,
     isMuted,
     selectedPrizeId,
+    modalPrizeId,
     liveBroadcast?.active,
     liveBroadcast?.prizeId,
     liveBroadcast?.phase,
     liveBroadcast?.countdownValue,
     liveBroadcast?.updatedAtMs,
+    viewerSyncedCountdown,
   ]);
 
-  const activePrize = drawCandidates.find((p) => p.id === selectedPrizeId) || drawCandidates[0];
+  const activePrize =
+    (liveBroadcast?.active &&
+      isLiveBroadcastFresh(liveBroadcast, getSyncedNowMs()) &&
+      drawCandidates.find((p) => p.id === liveBroadcast.prizeId)) ||
+    drawCandidates.find((p) => p.id === selectedPrizeId) ||
+    drawCandidates[0];
   const rawCompletedDraw = draws.find((d) => d.prizeId === activePrize?.id);
 
   const isViewerAnimatingSuspense = Boolean(
@@ -852,17 +945,21 @@ export function LiveDrawStage({
     phase: LiveBroadcastPhase,
     opts: {
       countdownValue?: number;
+      countdownStartValue?: number;
+      countdownStepMs?: number;
       spinProgress?: number;
       reel?: [Ticket | null, Ticket | null, Ticket | null];
       eligibleCount?: number;
       winnerDraw?: DrawResult | null;
       throttleMs?: number;
     } = {}
-  ) => {
-    if (!isAdmin || !isHostingLiveRef.current || !activeLiveSessionIdRef.current) return;
+  ): Promise<LiveDrawBroadcastSnapshot | null> => {
+    if (!isAdmin || !isHostingLiveRef.current || !activeLiveSessionIdRef.current) {
+      return Promise.resolve(null);
+    }
     const now = Date.now();
     if (opts.throttleMs && now - lastSpinBroadcastMsRef.current < opts.throttleMs) {
-      return;
+      return Promise.resolve(null);
     }
     lastSpinBroadcastMsRef.current = now;
 
@@ -883,7 +980,7 @@ export function LiveDrawStage({
       }
     }
 
-    void publishLiveDrawBroadcast({
+    return publishLiveDrawBroadcast({
       sessionId: activeLiveSessionIdRef.current,
       prizeId: prizeTarget.id,
       prizeTitle: prizeTarget.title,
@@ -892,6 +989,10 @@ export function LiveDrawStage({
       prizeValuePkr: prizeTarget.prizeValuePkr,
       phase,
       countdownValue: opts.countdownValue ?? 0,
+      ...(opts.countdownStartValue !== undefined
+        ? { countdownStartValue: opts.countdownStartValue }
+        : {}),
+      ...(opts.countdownStepMs !== undefined ? { countdownStepMs: opts.countdownStepMs } : {}),
       spinProgress: opts.spinProgress ?? 0,
       reelWindow: reelSlots,
       eligibleCount: opts.eligibleCount ?? eligiblePool.length,
@@ -921,10 +1022,10 @@ export function LiveDrawStage({
       // Audio playback errors (e.g. autoplay policy during auto-launch) must never stall the draw sequence
     }
 
-    hostAnimStartedAtRef.current = Date.now();
+    hostAnimStartedAtRef.current = getSyncedNowMs();
     const COUNTDOWN_START = 10;
-    const COUNTDOWN_STEP_MS = 750;
-    const countdownStartedAtMs = Date.now();
+    const COUNTDOWN_STEP_MS = 1000;
+    let countdownStartedAtMs = getSyncedNowMs();
     let lastCountdownStep = COUNTDOWN_START;
     let countdownFinished = false;
 
@@ -949,10 +1050,20 @@ export function LiveDrawStage({
       // Ignore audio pulse error
     }
     if (broadcastPrize) {
-      emitLiveBroadcastFrame(broadcastPrize, 'countdown', {
+      // Publish countdown start immediately and lock host countdown clock to the
+      // authoritative server countdownStartedAtMs returned by the server.
+      void emitLiveBroadcastFrame(broadcastPrize, 'countdown', {
         countdownValue: COUNTDOWN_START,
+        countdownStartValue: COUNTDOWN_START,
+        countdownStepMs: COUNTDOWN_STEP_MS,
         spinProgress: 0,
         eligibleCount: poolSnapshot.length,
+      }).then((snap) => {
+        if (runSeqRef.current !== seq || countdownFinished) return;
+        const serverStart = snap?.broadcast?.countdownStartedAtMs;
+        if (typeof serverStart === 'number' && Number.isFinite(serverStart) && serverStart > 0) {
+          countdownStartedAtMs = serverStart;
+        }
       });
     }
 
@@ -1184,7 +1295,7 @@ export function LiveDrawStage({
         return;
       }
 
-      const elapsedMs = Date.now() - countdownStartedAtMs;
+      const elapsedMs = Math.max(0, getSyncedNowMs() - countdownStartedAtMs);
       const nextStep = COUNTDOWN_START - Math.floor(elapsedMs / COUNTDOWN_STEP_MS);
 
       if (nextStep >= 1) {
@@ -1195,13 +1306,6 @@ export function LiveDrawStage({
             audio.playCountdownPulse(nextStep);
           } catch {
             // Ignore audio pulse error
-          }
-          if (broadcastPrize) {
-            emitLiveBroadcastFrame(broadcastPrize, 'countdown', {
-              countdownValue: nextStep,
-              spinProgress: 0,
-              eligibleCount: poolSnapshot.length,
-            });
           }
         }
         return;
@@ -2311,31 +2415,28 @@ export function LiveDrawStage({
 
       {/* Full-Window Cinematic Live Draw Theater (Synced Online for Host & Viewers) */}
       {(() => {
-        const isMotionPhase =
-          liveBroadcast?.phase === 'countdown' ||
-          liveBroadcast?.phase === 'spinning' ||
-          liveBroadcast?.phase === 'slowing';
-        const isStaleMotionBroadcast = Boolean(
-          liveBroadcast && isMotionPhase && Date.now() - liveBroadcast.updatedAtMs > 25000
-        );
-        const isStaleCompletedBroadcast = Boolean(
+        const isFreshBroadcast = isLiveBroadcastFresh(liveBroadcast, getSyncedNowMs());
+        const isStaleStandbyCompleted = Boolean(
           liveBroadcast &&
-            liveBroadcast.phase !== 'revealed' &&
+            liveBroadcast.phase === 'standby' &&
             (rawCompletedDraw || completedPrizeIds.has(activePrize.id))
         );
         const syncedViewerActive = Boolean(
           !isHostingLiveRef.current &&
             liveBroadcast?.active &&
             liveBroadcast.prizeId === activePrize.id &&
-            !isStaleMotionBroadcast &&
-            !isStaleCompletedBroadcast
+            isFreshBroadcast &&
+            !isStaleStandbyCompleted
         );
         const effectiveModalPhase: TheaterPhase = syncedViewerActive
           ? liveBroadcast!.phase
           : theaterPhase;
-        const effectiveModalCountdown = syncedViewerActive
-          ? liveBroadcast!.countdownValue
-          : countdownValue;
+        const effectiveModalCountdown =
+          syncedViewerActive && liveBroadcast!.phase === 'countdown'
+            ? computeSyncedCountdownValue(liveBroadcast!, getSyncedNowMs())
+            : syncedViewerActive
+              ? liveBroadcast!.countdownValue
+              : countdownValue;
         const effectiveModalProgress = syncedViewerActive
           ? liveBroadcast!.spinProgress
           : spinProgress;

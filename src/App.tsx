@@ -179,6 +179,7 @@ import {
 } from './lib/winnerClipGenerator';
 import {
   getSyncedNowMs,
+  isLiveBroadcastFresh,
   subscribeLiveDrawBroadcast,
   type LiveDrawBroadcastPayload,
 } from './lib/liveBroadcastClient';
@@ -855,12 +856,11 @@ export default function App() {
     if (isHostingLiveDraw || autoLaunchDrawRequest) return;
     if (!liveBroadcast?.active || !liveBroadcast.prizeId) return;
 
-    const isMotionPhase =
-      liveBroadcast.phase === 'countdown' ||
-      liveBroadcast.phase === 'spinning' ||
-      liveBroadcast.phase === 'slowing';
-    if (isMotionPhase && Date.now() - liveBroadcast.updatedAtMs > 25000) return;
-    if (liveBroadcast.phase !== 'revealed' && draws.some((d) => d.prizeId === liveBroadcast.prizeId)) {
+    if (!isLiveBroadcastFresh(liveBroadcast, getSyncedNowMs())) return;
+    // Only skip standby for an already-completed prize; NEVER block an active
+    // countdown/spinning/slowing/revealed broadcast just because Firestore persisted
+    // the authoritative draw result in parallel during the countdown.
+    if (liveBroadcast.phase === 'standby' && draws.some((d) => d.prizeId === liveBroadcast.prizeId)) {
       return;
     }
 
@@ -898,6 +898,7 @@ export default function App() {
     liveBroadcast?.prizeId,
     liveBroadcast?.phase,
     liveBroadcast?.updatedAtMs,
+    liveBroadcast?.countdownEndsAtMs,
     draws,
     dismissedLiveStageKey,
     view,
@@ -4869,6 +4870,7 @@ export default function App() {
       isAdmin,
       isHostingLiveDraw,
       hasPendingAutoLaunch: Boolean(autoLaunchDrawRequest),
+      nowMs: getSyncedNowMs(),
     });
 
     if (!decision.shouldOpen || !decision.prizeId) return;
@@ -4890,11 +4892,13 @@ export default function App() {
       decision.reason === 'broadcast_live'
         ? isRevealed
           ? `Winner Revealed: ${liveBroadcast?.winnerDraw?.winningTicketNumber || 'See Result'}`
-          : liveBroadcast?.phase === 'spinning'
-            ? 'Live Now · Draw Drum Spinning!'
-            : liveBroadcast?.phase === 'slowing'
-              ? 'Live Now · Winner Locking In...'
-              : 'Live Now · Draw Stage Open'
+          : liveBroadcast?.phase === 'countdown'
+            ? 'Live Now · 10s Countdown Started!'
+            : liveBroadcast?.phase === 'spinning'
+              ? 'Live Now · Draw Drum Spinning!'
+              : liveBroadcast?.phase === 'slowing'
+                ? 'Live Now · Winner Locking In...'
+                : 'Live Now · Draw Stage Open'
         : 'Live Now · Countdown Complete!';
 
     if (!liveNowNotifiedKeysRef.current.has(decision.key)) {
@@ -5593,51 +5597,11 @@ export default function App() {
           // even after Firestore records the draw result mid-countdown.
           const activeBroadcastIsValid = Boolean(liveBroadcast?.active);
           const dueCountdownEntry = dueLiveNowDraws[0] || null;
-          const upcomingScheduledEntry = eligibleScheduledDraws.find((d) => !d.isLiveNow) || null;
 
           const isLiveNow = Boolean(
             activeBroadcastIsValid || firestoreLivePrize || dueCountdownEntry
           );
-          if (!isLiveNow && !upcomingScheduledEntry) return null;
-
-          if (!isLiveNow && upcomingScheduledEntry) {
-            const scheduledPrize = upcomingScheduledEntry.prize;
-            return (
-              <div className="bg-gradient-to-r from-zinc-950 via-rose-950 to-zinc-950 border-b border-rose-500/30 text-white">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                    <span className="qd-label inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-extrabold uppercase tracking-wider shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                      {upcomingScheduledEntry.userTicketCount > 0
-                        ? 'YOUR DRAW COUNTDOWN'
-                        : 'SCHEDULED DRAW'}
-                    </span>
-                    <span className="qd-paragraph font-bold text-white truncate">
-                      {scheduledPrize.title}
-                    </span>
-                    <span className="qd-label font-mono-tabular text-amber-300 font-semibold">
-                      · <CountdownTimer targetIso={scheduledPrize.drawScheduledAt} compact />
-                    </span>
-                    <span className="qd-label hidden sm:inline text-zinc-300">
-                      · {formatPktDateTime(scheduledPrize.drawScheduledAt)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLiveDrawPrizeId(scheduledPrize.id);
-                      setView('live-draws');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="qd-btn-compact inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
-                  >
-                    <Radio className="w-3.5 h-3.5 text-rose-700 shrink-0" />
-                    <span>View Draw</span>
-                  </button>
-                </div>
-              </div>
-            );
-          }
+          if (!isLiveNow) return null;
 
           const livePrizeId =
             liveBroadcast?.prizeId ||
