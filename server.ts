@@ -5524,7 +5524,11 @@ async function startServer() {
     readDefaultVersion: () => readBuiltWebVersionMeta().version,
   });
 
-  app.post('/api/builds/trigger-all', async (req: Request, res: Response) => {
+  const handleAdminBuildTrigger = async (
+    req: Request,
+    res: Response,
+    forcedPlatforms?: Array<'android' | 'ios'>
+  ) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     try {
       const authCheck = await verifyBootstrappedAdminRequest(req);
@@ -5534,11 +5538,13 @@ async function startServer() {
       }
       const body = (req.body || {}) as {
         version?: unknown;
+        platforms?: unknown;
         exportMethod?: unknown;
         uploadToTestflight?: unknown;
       };
       const result = await appBuildsOrchestrator.triggerAll({
         version: typeof body.version === 'string' ? body.version : undefined,
+        platforms: forcedPlatforms ?? body.platforms,
         exportMethod: typeof body.exportMethod === 'string' ? body.exportMethod : undefined,
         uploadToTestflight: body.uploadToTestflight === true,
         requestedByEmail: authCheck.email,
@@ -5562,6 +5568,18 @@ async function startServer() {
     } catch {
       res.status(500).json({ ok: false, error: 'Unable to trigger app build workflows.' });
     }
+  };
+
+  app.post('/api/builds/trigger-all', async (req: Request, res: Response) => {
+    await handleAdminBuildTrigger(req, res);
+  });
+
+  app.post('/api/builds/trigger-android', async (req: Request, res: Response) => {
+    await handleAdminBuildTrigger(req, res, ['android']);
+  });
+
+  app.post('/api/builds/trigger-ios', async (req: Request, res: Response) => {
+    await handleAdminBuildTrigger(req, res, ['ios']);
   });
 
   app.get('/api/builds/status', async (req: Request, res: Response) => {

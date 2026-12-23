@@ -316,27 +316,142 @@ test('polling downgrades fake iOS success without signed IPA artifact and detect
   }
 });
 
+test('separate Android and iPhone triggers dispatch independently with per-platform duplicate locks', async () => {
+  const { dir, filePath } = makeTempStorePath('qd-builds-separate-');
+  try {
+    const dispatched = [];
+    let nowMs = Date.parse('2026-12-23T09:00:00.000Z');
+    const orch = new AppBuildsOrchestrator({
+      storeFilePath: filePath,
+      readDefaultVersion: () => '1.0.9',
+      now: () => nowMs,
+      pollCooldownMs: 0,
+      env: {
+        GITHUB_TOKEN: 'gh-test-token-sep',
+        GITHUB_REPO_OWNER: 'qismatdraw789-byte',
+        GITHUB_REPO_NAME: 'Qismat-Draw',
+      },
+      fetchImpl: async (url, init) => {
+        const u = String(url);
+        if (init?.method === 'POST' && u.includes('/dispatches')) {
+          dispatched.push({ url: u, body: JSON.parse(String(init.body)) });
+          return makeJsonResponse(204, null);
+        }
+        return makeJsonResponse(200, { workflow_runs: [] });
+      },
+    });
+
+    // Reject invalid platform input
+    const badPlat = await orch.triggerAll({
+      version: '1.0.9',
+      platforms: ['windows'],
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(badPlat.ok, false);
+    assert.equal(badPlat.status, 400);
+
+    // 1. Trigger Android ONLY
+    const androidRes = await orch.triggerAll({
+      version: '1.0.9',
+      platforms: ['android'],
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(androidRes.ok, true);
+    assert.equal(dispatched.length, 1);
+    assert.ok(dispatched[0].url.includes('build-android-apk.yml'));
+    assert.deepEqual(androidRes.batch.requestedPlatforms, ['android']);
+    assert.equal(androidRes.batch.platforms.android.status, 'queued');
+    assert.equal(androidRes.batch.platforms.ios.status, 'idle');
+
+    // Duplicate Android trigger blocked with 409
+    const dupAndroid = await orch.triggerAll({
+      version: '1.0.9',
+      platforms: ['android'],
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(dupAndroid.ok, false);
+    assert.equal(dupAndroid.status, 409);
+
+    // Separate iPhone trigger IS allowed while Android is running!
+    nowMs += 1000;
+    const iosRes = await orch.triggerAll({
+      version: '1.0.9',
+      platforms: ['iphone'],
+      exportMethod: 'app-store',
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(iosRes.ok, true);
+    assert.equal(dispatched.length, 2);
+    assert.ok(dispatched[1].url.includes('build-ios-ipa.yml'));
+    assert.deepEqual(iosRes.batch.requestedPlatforms, ['ios']);
+    assert.equal(iosRes.batch.platforms.android.status, 'idle');
+    assert.equal(iosRes.batch.platforms.ios.status, 'queued');
+
+    // Duplicate iPhone trigger blocked with 409
+    const dupIos = await orch.triggerAll({
+      version: '1.0.9',
+      platforms: ['ios'],
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(dupIos.ok, false);
+    assert.equal(dupIos.status, 409);
+
+    // Combined trigger blocked with 409 while either platform is active
+    const blockedAll = await orch.triggerAll({
+      version: '1.0.9',
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(blockedAll.ok, false);
+    assert.equal(blockedAll.status, 409);
+
+    // Status exposes both independent active batches & per-platform states
+    const status = await orch.getStatus(false);
+    assert.equal(status.activeAndroidBatch?.batchId, androidRes.batch.batchId);
+    assert.equal(status.activeIosBatch?.batchId, iosRes.batch.batchId);
+    assert.equal(status.latestAndroidState?.status, 'queued');
+    assert.equal(status.latestIosState?.status, 'queued');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('server.ts registers all admin-only build routes in safe order and UI preserves existing controls', () => {
   const serverSrc = fs.readFileSync(path.join(rootDir, 'server.ts'), 'utf8');
+  const helperIdx = serverSrc.indexOf('const handleAdminBuildTrigger');
   const triggerIdx = serverSrc.indexOf("app.post('/api/builds/trigger-all'");
+  const androidIdx = serverSrc.indexOf("app.post('/api/builds/trigger-android'");
+  const iosIdx = serverSrc.indexOf("app.post('/api/builds/trigger-ios'");
   const statusIdx = serverSrc.indexOf("app.get('/api/builds/status'");
   const detailIdx = serverSrc.indexOf("app.get('/api/builds/:batchId'");
+  assert.ok(helperIdx > 0, 'Shared admin build trigger helper must exist');
   assert.ok(triggerIdx > 0, 'POST /api/builds/trigger-all must exist');
+  assert.ok(androidIdx > 0, 'POST /api/builds/trigger-android must exist');
+  assert.ok(iosIdx > 0, 'POST /api/builds/trigger-ios must exist');
   assert.ok(statusIdx > 0, 'GET /api/builds/status must exist');
   assert.ok(detailIdx > 0, 'GET /api/builds/:batchId must exist');
   assert.ok(statusIdx < detailIdx, '/api/builds/status must be registered before /api/builds/:batchId');
 
-  // Ensure each route checks verifyBootstrappedAdminRequest
-  const buildsBlock = serverSrc.slice(triggerIdx, detailIdx + 600);
+  // Ensure helper + status + detail routes check verifyBootstrappedAdminRequest and no wildcard CORS
+  const buildsBlock = serverSrc.slice(helperIdx, detailIdx + 600);
   const authChecks = buildsBlock.match(/verifyBootstrappedAdminRequest\(req\)/g) || [];
-  assert.equal(authChecks.length, 3, 'All three build endpoints must enforce admin authentication');
+  assert.equal(authChecks.length, 3, 'All build routes must enforce admin authentication');
   assert.ok(!buildsBlock.includes('Access-Control-Allow-Origin'), 'No wildcard CORS on admin build endpoints');
 
   const panelSrc = fs.readFileSync(
     path.join(rootDir, 'src', 'components', 'BuildAllAppsPanel.tsx'),
     'utf8'
   );
+  assert.ok(panelSrc.includes('Build & Update Android'));
+  assert.ok(panelSrc.includes('Build & Update iPhone'));
   assert.ok(panelSrc.includes('Build & Update All Apps'));
+  assert.ok(panelSrc.includes('/api/builds/trigger-android'));
+  assert.ok(panelSrc.includes('/api/builds/trigger-ios'));
   assert.ok(!panelSrc.includes('import.meta.env.VITE_GITHUB'), 'Frontend must never read GitHub token env');
   assert.ok(panelSrc.includes('No verified signed .ipa produced'));
 

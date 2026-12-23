@@ -12,6 +12,9 @@ import {
 import { auth } from '../lib/firebase';
 import type { PlatformBuildStatus } from '../lib/releaseBatch';
 
+type TargetPlatform = 'android' | 'ios';
+type TriggerScope = 'all' | 'android' | 'ios';
+
 type OverallBatchStatus =
   | 'queued'
   | 'building'
@@ -21,7 +24,7 @@ type OverallBatchStatus =
   | 'blocked_missing_credentials';
 
 interface PlatformBuildState {
-  platform: 'android' | 'ios';
+  platform: TargetPlatform;
   workflowFile: string;
   status: PlatformBuildStatus;
   progressPct: number;
@@ -50,15 +53,18 @@ interface BuildBatchRecord {
   version: string;
   ref: string;
   requestedByEmail: string;
+  requestedPlatforms?: TargetPlatform[];
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
   overallStatus: OverallBatchStatus;
   platforms: {
-    android: PlatformBuildState;
-    ios: PlatformBuildState;
+    android: PlatformBuildRunStateLike;
+    ios: PlatformBuildRunStateLike;
   };
 }
+
+type PlatformBuildRunStateLike = PlatformBuildState;
 
 interface BuildStatusPayload {
   ok: boolean;
@@ -73,7 +79,11 @@ interface BuildStatusPayload {
     hasGithubToken: boolean;
   };
   activeBatch: BuildBatchRecord | null;
+  activeAndroidBatch?: BuildBatchRecord | null;
+  activeIosBatch?: BuildBatchRecord | null;
   latestBatch: BuildBatchRecord | null;
+  latestAndroidState?: PlatformBuildState | null;
+  latestIosState?: PlatformBuildState | null;
   history: BuildBatchRecord[];
   polledAt: string;
 }
@@ -85,12 +95,9 @@ const ACTIVE_STATUSES = new Set<PlatformBuildStatus>([
   'publishing',
 ]);
 
-function isBatchActive(batch: BuildBatchRecord | null | undefined): boolean {
-  if (!batch) return false;
-  return (
-    ACTIVE_STATUSES.has(batch.platforms.android.status) ||
-    ACTIVE_STATUSES.has(batch.platforms.ios.status)
-  );
+function isPlatformActive(state: PlatformBuildState | null | undefined): boolean {
+  if (!state) return false;
+  return ACTIVE_STATUSES.has(state.status);
 }
 
 function isSafeGithubUrl(raw?: string): string | undefined {
@@ -157,7 +164,7 @@ function statusLabel(status: PlatformBuildStatus | OverallBatchStatus): string {
     case 'failed':
       return 'Failed';
     default:
-      return 'Idle';
+      return 'Ready';
   }
 }
 
@@ -168,13 +175,19 @@ function progressBarFill(status: PlatformBuildStatus): string {
   return 'bg-blue-600';
 }
 
+function formatScopeLabel(platforms?: TargetPlatform[]): string {
+  if (!platforms || platforms.length === 0) return 'Android + iPhone';
+  if (platforms.length === 1) return platforms[0] === 'android' ? 'Android only' : 'iPhone only';
+  return 'Android + iPhone';
+}
+
 export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) {
   const [statusData, setStatusData] = useState<BuildStatusPayload | null>(null);
   const [loading, setLoading] = useState(false);
-  const [triggering, setTriggering] = useState(false);
+  const [triggerScope, setTriggerScope] = useState<TriggerScope | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
-  const triggeringRef = useRef(false);
+  const triggeringRef = useRef<Set<TriggerScope>>(new Set());
 
   const getAuthHeader = useCallback(async (): Promise<Record<string, string> | null> => {
     const token = await auth.currentUser?.getIdToken().catch(() => '');
@@ -212,83 +225,144 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
     void fetchBuildStatus(false);
   }, [fetchBuildStatus]);
 
-  const activeBatch = statusData?.activeBatch || null;
-  const activeRunning = isBatchActive(activeBatch);
+  const androidState =
+    statusData?.activeAndroidBatch?.platforms.android ||
+    statusData?.latestAndroidState ||
+    statusData?.latestBatch?.platforms.android ||
+    null;
+  const iosState =
+    statusData?.activeIosBatch?.platforms.ios ||
+    statusData?.latestIosState ||
+    statusData?.latestBatch?.platforms.ios ||
+    null;
+
+  const androidRunning = isPlatformActive(statusData?.activeAndroidBatch?.platforms.android);
+  const iosRunning = isPlatformActive(statusData?.activeIosBatch?.platforms.ios);
+  const anyRunning = androidRunning || iosRunning;
 
   useEffect(() => {
-    if (!activeRunning) return;
+    if (!anyRunning) return;
     const timer = window.setInterval(() => {
       void fetchBuildStatus(false);
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [activeRunning, fetchBuildStatus]);
+  }, [anyRunning, fetchBuildStatus]);
 
-  const handleTriggerAllBuilds = async () => {
-    if (triggeringRef.current || triggering || activeRunning) return;
-    triggeringRef.current = true;
-    setTriggering(true);
+  const handleTriggerBuild = async (scope: TriggerScope) => {
+    if (triggeringRef.current.has(scope) || triggeringRef.current.has('all')) return;
+    if (scope === 'android' && androidRunning) return;
+    if (scope === 'ios' && iosRunning) return;
+    if (scope === 'all' && anyRunning) return;
+
+    triggeringRef.current.add(scope);
+    setTriggerScope(scope);
     setErrorMsg('');
     setNoticeMsg('');
+
+    const endpoint =
+      scope === 'android'
+        ? '/api/builds/trigger-android'
+        : scope === 'ios'
+          ? '/api/builds/trigger-ios'
+          : '/api/builds/trigger-all';
+
+    const payload =
+      scope === 'android'
+        ? { version: targetVersion }
+        : {
+            version: targetVersion,
+            exportMethod: 'app-store',
+            uploadToTestflight: false,
+          };
+
     try {
       const authHeader = await getAuthHeader();
       if (!authHeader) {
         setErrorMsg('Admin sign-in session is required to trigger builds.');
         return;
       }
-      const resp = await fetch('/api/builds/trigger-all', {
+      const resp = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
           ...authHeader,
         },
-        body: JSON.stringify({
-          version: targetVersion,
-          exportMethod: 'app-store',
-          uploadToTestflight: false,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data?.ok) {
-        if (resp.status === 409 && data?.activeBatch) {
-          setStatusData((prev) =>
-            prev ? { ...prev, activeBatch: data.activeBatch, latestBatch: data.activeBatch } : prev
-          );
+        if (resp.status === 409) {
+          void fetchBuildStatus(false);
         }
-        setErrorMsg(data?.error || 'Could not trigger app build workflows.');
+        setErrorMsg(data?.error || 'Could not trigger build workflow.');
         return;
       }
+      const createdBatch = data.batch as BuildBatchRecord;
+      const nextHistory = Array.isArray(data.history)
+        ? (data.history as BuildBatchRecord[])
+        : [createdBatch];
       setStatusData((prev) => ({
         ok: true,
         configured: true,
         missingPrerequisites: [],
         configSummary: prev?.configSummary,
-        activeBatch: data.batch as BuildBatchRecord,
-        latestBatch: data.batch as BuildBatchRecord,
-        history: Array.isArray(data.history) ? (data.history as BuildBatchRecord[]) : [data.batch],
+        activeBatch: createdBatch,
+        activeAndroidBatch:
+          scope === 'android' || scope === 'all'
+            ? createdBatch
+            : prev?.activeAndroidBatch || null,
+        activeIosBatch:
+          scope === 'ios' || scope === 'all' ? createdBatch : prev?.activeIosBatch || null,
+        latestBatch: createdBatch,
+        latestAndroidState:
+          scope === 'android' || scope === 'all'
+            ? createdBatch.platforms.android
+            : prev?.latestAndroidState || null,
+        latestIosState:
+          scope === 'ios' || scope === 'all'
+            ? createdBatch.platforms.ios
+            : prev?.latestIosState || null,
+        history: nextHistory,
         polledAt: new Date().toISOString(),
       }));
+      const targetLabel =
+        scope === 'android' ? 'Android' : scope === 'ios' ? 'iPhone (iOS)' : 'Android & iPhone';
       setNoticeMsg(
-        `Build batch ${data.batch.batchId} dispatched for v${data.batch.version}. Tracking Android & iOS progress below.`
+        `${targetLabel} build batch ${createdBatch.batchId} dispatched for v${createdBatch.version}.`
       );
     } catch {
-      setErrorMsg('Network error while triggering app build workflows.');
+      setErrorMsg('Network error while triggering build workflow.');
     } finally {
-      setTriggering(false);
-      triggeringRef.current = false;
+      triggeringRef.current.delete(scope);
+      setTriggerScope(null);
     }
   };
 
-  const displayBatch = activeBatch || statusData?.latestBatch || null;
   const history = statusData?.history || [];
   const configured = statusData?.configured ?? false;
 
-  const renderPlatformCard = (state: PlatformBuildState, label: string) => {
-    const safeUrl = isSafeGithubUrl(state.runUrl);
+  const renderPlatformCard = (
+    platform: TargetPlatform,
+    label: string,
+    buttonLabel: string,
+    busyLabel: string,
+    state: PlatformBuildState | null,
+    isRunning: boolean
+  ) => {
+    const safeUrl = isSafeGithubUrl(state?.runUrl);
+    const currentStatus: PlatformBuildStatus = state?.status || 'idle';
+    const progressPct = state?.progressPct ?? 0;
+    const isBusy = triggerScope === platform || triggerScope === 'all';
     const isIosBlockedNoIpa =
-      state.platform === 'ios' && !state.artifactVerified && !ACTIVE_STATUSES.has(state.status);
+      platform === 'ios' &&
+      Boolean(state) &&
+      state?.status !== 'idle' &&
+      !state?.artifactVerified &&
+      !isRunning;
+
     return (
-      <div className="rounded-lg border border-zinc-200 bg-white p-3 space-y-2">
+      <div className="rounded-lg border border-zinc-200 bg-white p-3.5 space-y-2.5 flex flex-col">
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-900">
             <Smartphone className="w-3.5 h-3.5 text-zinc-600" />
@@ -296,39 +370,58 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
           </div>
           <span
             className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${statusBadgeStyle(
-              state.status
+              currentStatus
             )}`}
           >
-            {statusLabel(state.status)}
+            {statusLabel(currentStatus)}
           </span>
         </div>
 
+        <button
+          type="button"
+          disabled={isBusy || isRunning || !configured}
+          onClick={() => void handleTriggerBuild(platform)}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+        >
+          <Rocket className="w-3.5 h-3.5" />
+          {isBusy
+            ? busyLabel
+            : isRunning
+              ? `${platform === 'android' ? 'Android' : 'iPhone'} Build Running...`
+              : buttonLabel}
+        </button>
+
         <div className="w-full h-1.5 rounded-full bg-zinc-200 overflow-hidden">
           <div
-            className={`h-full transition-all duration-300 ${progressBarFill(state.status)}`}
-            style={{ width: `${Math.max(state.progressPct > 0 ? 5 : 0, Math.min(100, state.progressPct))}%` }}
+            className={`h-full transition-all duration-300 ${progressBarFill(currentStatus)}`}
+            style={{ width: `${Math.max(progressPct > 0 ? 5 : 0, Math.min(100, progressPct))}%` }}
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
           <span className="font-mono-tabular font-semibold text-zinc-800">
-            v{state.version || targetVersion}
-            {state.buildNumber ? ` (build #${state.buildNumber})` : ''}
+            v{state?.version || targetVersion}
+            {state?.buildNumber ? ` (build #${state.buildNumber})` : ''}
           </span>
-          <span className="text-zinc-500 font-mono-tabular">{state.progressPct}%</span>
+          <span className="text-zinc-500 font-mono-tabular">{progressPct}%</span>
         </div>
 
-        <div className="text-[11px] text-zinc-600 break-words">{state.currentStep}</div>
+        <div className="text-[11px] text-zinc-600 break-words">
+          {state?.currentStep ||
+            (platform === 'android'
+              ? 'Builds signed Release APK & AAB independently.'
+              : 'Builds signed iOS .ipa on macOS runner independently.')}
+        </div>
 
-        {state.platform === 'ios' && (
+        {platform === 'ios' && (
           <div
-            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded ${
-              state.artifactVerified
+            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded self-start ${
+              state?.artifactVerified
                 ? 'bg-emerald-50 text-emerald-800'
                 : 'bg-zinc-100 text-zinc-600'
             }`}
           >
-            {state.artifactVerified ? (
+            {state?.artifactVerified ? (
               <>
                 <CheckCircle2 className="w-3 h-3" /> Verified signed .ipa artifact
               </>
@@ -343,26 +436,28 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
           </div>
         )}
 
-        {state.errorMessage && (
+        {state?.errorMessage && (
           <div className="p-2 rounded-md bg-red-50 border border-red-200 text-[11px] text-red-800 flex items-start gap-1.5">
             <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>{state.errorMessage}</span>
           </div>
         )}
 
-        {Array.isArray(state.missingPrerequisites) && state.missingPrerequisites.length > 0 && (
+        {Array.isArray(state?.missingPrerequisites) && state.missingPrerequisites.length > 0 && (
           <div className="text-[10px] text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-2 break-words">
             Missing GitHub secrets: {state.missingPrerequisites.join(', ')}
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 text-[10px] text-zinc-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 mt-auto border-t border-zinc-100 text-[10px] text-zinc-500">
           <span>
-            {state.completedAt
+            {state?.completedAt
               ? `Finished: ${formatBuildTimestamp(state.completedAt)}`
-              : state.startedAt
+              : state?.startedAt
                 ? `Started: ${formatBuildTimestamp(state.startedAt)}`
-                : `Updated: ${formatBuildTimestamp(state.updatedAt)}`}
+                : state?.updatedAt
+                  ? `Updated: ${formatBuildTimestamp(state.updatedAt)}`
+                  : 'No builds triggered yet'}
           </span>
           {safeUrl && (
             <a
@@ -384,23 +479,23 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           <div className="text-xs font-bold text-zinc-900">
-            Centralized Native Builds (Android &amp; iOS)
+            Native App Builds (Android &amp; iPhone Separate)
           </div>
           <p className="text-[11px] text-zinc-500 mt-0.5">
-            Triggers signed GitHub Actions workflows for v{targetVersion} with a single shared batch ID. Duplicate runs are blocked while a build is active.
+            Build and update Android and iPhone independently for v{targetVersion}, or trigger both together. Duplicate runs per platform are blocked automatically.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={triggering || activeRunning || !configured}
-            onClick={() => void handleTriggerAllBuilds()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            disabled={triggerScope !== null || anyRunning || !configured}
+            onClick={() => void handleTriggerBuild('all')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-100 disabled:opacity-50 text-zinc-900 text-xs font-bold cursor-pointer"
           >
             <Rocket className="w-3.5 h-3.5" />
-            {triggering
-              ? 'Starting Builds...'
-              : activeRunning
+            {triggerScope === 'all'
+              ? 'Starting Both...'
+              : anyRunning
                 ? 'Build in Progress...'
                 : 'Build & Update All Apps'}
           </button>
@@ -440,35 +535,26 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
         </div>
       )}
 
-      {displayBatch && (
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="text-zinc-700 font-mono-tabular">
-              Batch: <strong className="text-zinc-900">{displayBatch.batchId}</strong> · v
-              {displayBatch.version}
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-zinc-500">
-                Created: {formatBuildTimestamp(displayBatch.createdAt)}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadgeStyle(
-                  displayBatch.overallStatus
-                )}`}
-              >
-                {statusLabel(displayBatch.overallStatus)}
-              </span>
-            </div>
-          </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        {renderPlatformCard(
+          'android',
+          'Android (APK & AAB)',
+          'Build & Update Android',
+          'Starting Android...',
+          androidState,
+          androidRunning
+        )}
+        {renderPlatformCard(
+          'ios',
+          'iPhone / iOS (macOS IPA)',
+          'Build & Update iPhone',
+          'Starting iPhone...',
+          iosState,
+          iosRunning
+        )}
+      </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {renderPlatformCard(displayBatch.platforms.android, 'Android (APK & AAB)')}
-            {renderPlatformCard(displayBatch.platforms.ios, 'iOS (macOS IPA)')}
-          </div>
-        </div>
-      )}
-
-      {history.length > 1 && (
+      {history.length > 0 && (
         <div className="space-y-1.5 pt-1">
           <div className="text-[11px] font-bold text-zinc-700">Recent Build History</div>
           <div className="max-h-36 overflow-y-auto divide-y divide-zinc-200/70 bg-white rounded-lg border border-zinc-200">
@@ -478,23 +564,30 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
                 className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
               >
                 <div className="min-w-0 truncate font-mono-tabular text-zinc-800">
-                  <span className="font-semibold">{item.batchId}</span> · v{item.version}
+                  <span className="font-semibold">{item.batchId}</span> · v{item.version} ·{' '}
+                  <span className="font-sans text-zinc-500">
+                    {formatScopeLabel(item.requestedPlatforms)}
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                  <span
-                    className={`px-1.5 py-0.5 rounded font-bold ${statusBadgeStyle(
-                      item.platforms.android.status
-                    )}`}
-                  >
-                    A: {statusLabel(item.platforms.android.status)}
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded font-bold ${statusBadgeStyle(
-                      item.platforms.ios.status
-                    )}`}
-                  >
-                    iOS: {statusLabel(item.platforms.ios.status)}
-                  </span>
+                  {item.platforms.android.status !== 'idle' && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-bold ${statusBadgeStyle(
+                        item.platforms.android.status
+                      )}`}
+                    >
+                      A: {statusLabel(item.platforms.android.status)}
+                    </span>
+                  )}
+                  {item.platforms.ios.status !== 'idle' && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-bold ${statusBadgeStyle(
+                        item.platforms.ios.status
+                      )}`}
+                    >
+                      iOS: {statusLabel(item.platforms.ios.status)}
+                    </span>
+                  )}
                   <span className="text-zinc-500">{formatBuildTimestamp(item.createdAt)}</span>
                 </div>
               </div>

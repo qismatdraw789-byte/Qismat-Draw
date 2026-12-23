@@ -9,6 +9,8 @@ import {
 
 export type BuildExportMethod = 'app-store' | 'ad-hoc' | 'development' | 'enterprise';
 
+export type BuildTargetPlatform = 'android' | 'ios';
+
 export type OverallBatchStatus =
   | 'queued'
   | 'building'
@@ -18,7 +20,7 @@ export type OverallBatchStatus =
   | 'blocked_missing_credentials';
 
 export interface PlatformBuildRunState {
-  platform: 'android' | 'ios';
+  platform: BuildTargetPlatform;
   workflowFile: string;
   status: PlatformBuildStatus;
   progressPct: number;
@@ -48,6 +50,7 @@ export interface BuildBatchRecord {
   ref: string;
   requestedByEmail: string;
   requestedByUid: string;
+  requestedPlatforms?: BuildTargetPlatform[];
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
@@ -84,13 +87,18 @@ export interface BuildStatusResponse {
   missingPrerequisites: string[];
   configSummary: PublicGithubBuildConfigSummary;
   activeBatch: BuildBatchRecord | null;
+  activeAndroidBatch: BuildBatchRecord | null;
+  activeIosBatch: BuildBatchRecord | null;
   latestBatch: BuildBatchRecord | null;
+  latestAndroidState: PlatformBuildRunState | null;
+  latestIosState: PlatformBuildRunState | null;
   history: BuildBatchRecord[];
   polledAt: string;
 }
 
 export interface TriggerAllInput {
   version?: string;
+  platforms?: unknown;
   exportMethod?: string;
   uploadToTestflight?: boolean;
   requestedByEmail: string;
@@ -190,6 +198,26 @@ export function normalizeExportMethod(raw?: unknown): BuildExportMethod {
   return 'app-store';
 }
 
+export function normalizeTargetPlatforms(raw?: unknown): BuildTargetPlatform[] | null {
+  if (raw === undefined || raw === null || raw === '') {
+    return ['android', 'ios'];
+  }
+  const items = Array.isArray(raw) ? raw : [raw];
+  if (items.length === 0) return null;
+  const result = new Set<BuildTargetPlatform>();
+  for (const item of items) {
+    const norm = String(item ?? '').trim().toLowerCase();
+    if (norm === 'android') {
+      result.add('android');
+    } else if (norm === 'ios' || norm === 'iphone') {
+      result.add('ios');
+    } else {
+      return null;
+    }
+  }
+  return result.size > 0 ? Array.from(result) : null;
+}
+
 export function resolveGithubBuildConfig(
   env: Record<string, string | undefined> = process.env
 ): GithubBuildConfig {
@@ -242,36 +270,66 @@ function isPlatformActive(state: PlatformBuildRunState): boolean {
   return ACTIVE_STATUS_SET.has(state.status);
 }
 
+function getBatchRequestedPlatforms(batch: BuildBatchRecord): BuildTargetPlatform[] {
+  if (Array.isArray(batch.requestedPlatforms) && batch.requestedPlatforms.length > 0) {
+    return batch.requestedPlatforms.filter(
+      (p): p is BuildTargetPlatform => p === 'android' || p === 'ios'
+    );
+  }
+  const inferred: BuildTargetPlatform[] = [];
+  if (batch.platforms.android.status !== 'idle') inferred.push('android');
+  if (batch.platforms.ios.status !== 'idle') inferred.push('ios');
+  return inferred.length > 0 ? inferred : ['android', 'ios'];
+}
+
 export function computeOverallBatchStatus(
   android: PlatformBuildRunState,
-  ios: PlatformBuildRunState
+  ios: PlatformBuildRunState,
+  requestedPlatforms?: BuildTargetPlatform[]
 ): OverallBatchStatus {
-  const androidActive = isPlatformActive(android);
-  const iosActive = isPlatformActive(ios);
-  if (androidActive || iosActive) {
-    if (android.status === 'queued' && ios.status === 'queued') {
+  const targets =
+    Array.isArray(requestedPlatforms) && requestedPlatforms.length > 0
+      ? requestedPlatforms
+      : ([
+          ...(android.status !== 'idle' ? (['android'] as const) : []),
+          ...(ios.status !== 'idle' ? (['ios'] as const) : []),
+        ]);
+  const includeAndroid = targets.length === 0 ? true : targets.includes('android');
+  const includeIos = targets.length === 0 ? true : targets.includes('ios');
+
+  const states: PlatformBuildRunState[] = [];
+  if (includeAndroid) states.push(android);
+  if (includeIos) states.push(ios);
+
+  const anyActive = states.some((s) => isPlatformActive(s));
+  if (anyActive) {
+    if (states.every((s) => s.status === 'queued')) {
       return 'queued';
     }
     return 'building';
   }
-  if (android.status === 'succeeded' && ios.status === 'succeeded' && ios.artifactVerified) {
+
+  const androidOk = !includeAndroid || android.status === 'succeeded';
+  const iosOk = !includeIos || (ios.status === 'succeeded' && ios.artifactVerified);
+  if (androidOk && iosOk) {
     return 'succeeded';
   }
-  if (
-    android.status === 'blocked_missing_credentials' &&
-    ios.status === 'blocked_missing_credentials'
-  ) {
+
+  if (states.every((s) => s.status === 'blocked_missing_credentials')) {
     return 'blocked_missing_credentials';
   }
+
   const anySucceeded =
-    android.status === 'succeeded' || (ios.status === 'succeeded' && ios.artifactVerified);
+    (includeAndroid && android.status === 'succeeded') ||
+    (includeIos && ios.status === 'succeeded' && ios.artifactVerified);
   if (anySucceeded) {
     return 'partial';
   }
-  if (ios.status === 'blocked_missing_credentials' && android.status === 'failed') {
+
+  if (includeIos && ios.status === 'blocked_missing_credentials' && includeAndroid && android.status === 'failed') {
     return 'failed';
   }
-  if (ios.status === 'blocked_missing_credentials') {
+  if (includeIos && ios.status === 'blocked_missing_credentials') {
     return 'blocked_missing_credentials';
   }
   return 'failed';
@@ -413,7 +471,7 @@ export class AppBuildsOrchestrator {
         ...batch,
         updatedAt: nowIso,
         completedAt: nowIso,
-        overallStatus: computeOverallBatchStatus(android, ios),
+        overallStatus: computeOverallBatchStatus(android, ios, getBatchRequestedPlatforms(batch)),
         platforms: { android, ios },
       };
     });
@@ -427,6 +485,24 @@ export class AppBuildsOrchestrator {
         (b) => isPlatformActive(b.platforms.android) || isPlatformActive(b.platforms.ios)
       ) || null
     );
+  }
+
+  private findActiveBatchForPlatform(
+    history: BuildBatchRecord[],
+    platform: BuildTargetPlatform
+  ): BuildBatchRecord | null {
+    return history.find((b) => isPlatformActive(b.platforms[platform])) || null;
+  }
+
+  private findLatestStateForPlatform(
+    history: BuildBatchRecord[],
+    platform: BuildTargetPlatform
+  ): PlatformBuildRunState | null {
+    const match = history.find((b) => {
+      const requested = getBatchRequestedPlatforms(b);
+      return requested.includes(platform) && b.platforms[platform].status !== 'idle';
+    });
+    return match ? match.platforms[platform] : null;
   }
 
   private async githubRequest(
@@ -671,10 +747,12 @@ export class AppBuildsOrchestrator {
     let working = expired.history;
     let mutated = expired.changed;
 
-    const active = this.findActiveBatch(working);
+    const activeBatches = working.filter(
+      (b) => isPlatformActive(b.platforms.android) || isPlatformActive(b.platforms.ios)
+    );
     const nowMs = this.now();
     if (
-      active &&
+      activeBatches.length > 0 &&
       cfg.configured &&
       (forceRefresh || nowMs - this.lastPollAtMs >= this.pollCooldownMs)
     ) {
@@ -685,34 +763,44 @@ export class AppBuildsOrchestrator {
         if (item.platforms.ios.runId) claimedRunIds.add(item.platforms.ios.runId);
       }
 
-      const [androidRes, iosRes] = await Promise.allSettled([
-        this.refreshPlatformState(cfg, active, 'android', claimedRunIds),
-        this.refreshPlatformState(cfg, active, 'ios', claimedRunIds),
-      ]);
+      const updatedById = new Map<string, BuildBatchRecord>();
+      for (const active of activeBatches) {
+        const [androidRes, iosRes] = await Promise.allSettled([
+          this.refreshPlatformState(cfg, active, 'android', claimedRunIds),
+          this.refreshPlatformState(cfg, active, 'ios', claimedRunIds),
+        ]);
 
-      const nextAndroid =
-        androidRes.status === 'fulfilled' ? androidRes.value.state : active.platforms.android;
-      const nextIos = iosRes.status === 'fulfilled' ? iosRes.value.state : active.platforms.ios;
-      const platChanged =
-        (androidRes.status === 'fulfilled' && androidRes.value.changed) ||
-        (iosRes.status === 'fulfilled' && iosRes.value.changed);
+        const nextAndroid =
+          androidRes.status === 'fulfilled' ? androidRes.value.state : active.platforms.android;
+        const nextIos = iosRes.status === 'fulfilled' ? iosRes.value.state : active.platforms.ios;
+        const platChanged =
+          (androidRes.status === 'fulfilled' && androidRes.value.changed) ||
+          (iosRes.status === 'fulfilled' && iosRes.value.changed);
 
-      if (platChanged) {
-        const nextOverall = computeOverallBatchStatus(nextAndroid, nextIos);
-        const stillActive = isPlatformActive(nextAndroid) || isPlatformActive(nextIos);
-        const nowIso = new Date(this.now()).toISOString();
-        const updatedBatch: BuildBatchRecord = {
-          ...active,
-          updatedAt: nowIso,
-          completedAt: stillActive ? undefined : nowIso,
-          overallStatus: nextOverall,
-          platforms: {
-            android: nextAndroid,
-            ios: nextIos,
-          },
-        };
-        working = working.map((b) => (b.batchId === active.batchId ? updatedBatch : b));
-        mutated = true;
+        if (platChanged) {
+          const nextOverall = computeOverallBatchStatus(
+            nextAndroid,
+            nextIos,
+            getBatchRequestedPlatforms(active)
+          );
+          const stillActive = isPlatformActive(nextAndroid) || isPlatformActive(nextIos);
+          const nowIso = new Date(this.now()).toISOString();
+          updatedById.set(active.batchId, {
+            ...active,
+            updatedAt: nowIso,
+            completedAt: stillActive ? undefined : nowIso,
+            overallStatus: nextOverall,
+            platforms: {
+              android: nextAndroid,
+              ios: nextIos,
+            },
+          });
+          mutated = true;
+        }
+      }
+
+      if (updatedById.size > 0) {
+        working = working.map((b) => updatedById.get(b.batchId) || b);
       }
     }
 
@@ -737,7 +825,11 @@ export class AppBuildsOrchestrator {
       missingPrerequisites: cfg.missingPrerequisites,
       configSummary: toPublicConfigSummary(cfg),
       activeBatch,
+      activeAndroidBatch: this.findActiveBatchForPlatform(history, 'android'),
+      activeIosBatch: this.findActiveBatchForPlatform(history, 'ios'),
       latestBatch: history[0] || null,
+      latestAndroidState: this.findLatestStateForPlatform(history, 'android'),
+      latestIosState: this.findLatestStateForPlatform(history, 'ios'),
       history,
       polledAt: new Date(this.now()).toISOString(),
     };
@@ -765,6 +857,15 @@ export class AppBuildsOrchestrator {
   }
 
   public async triggerAll(input: TriggerAllInput): Promise<TriggerAllResult> {
+    const platforms = normalizeTargetPlatforms(input.platforms);
+    if (!platforms) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Invalid target platform(s). Allowed values: android, ios.',
+      };
+    }
+
     const cfg = this.getConfig();
     if (!cfg.configured) {
       return {
@@ -800,19 +901,30 @@ export class AppBuildsOrchestrator {
       };
     }
 
+    const includeAndroid = platforms.includes('android');
+    const includeIos = platforms.includes('ios');
     const exportMethod = normalizeExportMethod(input.exportMethod);
     const uploadToTestflight = Boolean(input.uploadToTestflight);
 
     this.dispatchInFlight = true;
     try {
       const expired = this.expireStaleBatches(this.readHistory());
-      const activeBatch = this.findActiveBatch(expired.history);
-      if (activeBatch) {
+      const conflictingBatch =
+        (includeAndroid ? this.findActiveBatchForPlatform(expired.history, 'android') : null) ||
+        (includeIos ? this.findActiveBatchForPlatform(expired.history, 'ios') : null);
+      if (conflictingBatch) {
+        const busyLabel =
+          includeAndroid && isPlatformActive(conflictingBatch.platforms.android) &&
+          includeIos && isPlatformActive(conflictingBatch.platforms.ios)
+            ? 'Android & iOS builds are'
+            : includeAndroid && isPlatformActive(conflictingBatch.platforms.android)
+              ? 'An Android build is'
+              : 'An iPhone (iOS) build is';
         return {
           ok: false,
           status: 409,
-          error: `Build batch ${activeBatch.batchId} (v${activeBatch.version}) is already running. Wait for it to finish before starting another.`,
-          activeBatch,
+          error: `${busyLabel} already running in batch ${conflictingBatch.batchId} (v${conflictingBatch.version}). Wait for it to finish before starting another.`,
+          activeBatch: conflictingBatch,
         };
       }
 
@@ -821,81 +933,119 @@ export class AppBuildsOrchestrator {
       const batchId = createReleaseBatchId(version, nowMs);
 
       const [androidDispatch, iosDispatch] = await Promise.all([
-        this.dispatchWorkflow(cfg, cfg.androidWorkflow, {
-          version_name: version,
-          release_batch_id: batchId,
-        }),
-        this.dispatchWorkflow(cfg, cfg.iosWorkflow, {
-          version_name: version,
-          release_batch_id: batchId,
-          export_method: exportMethod,
-          upload_to_testflight: uploadToTestflight,
-        }),
+        includeAndroid
+          ? this.dispatchWorkflow(cfg, cfg.androidWorkflow, {
+              version_name: version,
+              release_batch_id: batchId,
+            })
+          : Promise.resolve(null),
+        includeIos
+          ? this.dispatchWorkflow(cfg, cfg.iosWorkflow, {
+              version_name: version,
+              release_batch_id: batchId,
+              export_method: exportMethod,
+              upload_to_testflight: uploadToTestflight,
+            })
+          : Promise.resolve(null),
       ]);
 
-      const androidState: PlatformBuildRunState = androidDispatch.ok
+      const androidState: PlatformBuildRunState = !includeAndroid
         ? {
             platform: 'android',
             workflowFile: cfg.androidWorkflow,
-            status: 'queued',
-            progressPct: 5,
-            currentStep: 'Dispatched to GitHub Actions',
+            status: 'idle',
+            progressPct: 0,
+            currentStep: 'Not requested in this batch',
             version,
-            dispatchedAt: nowIso,
             updatedAt: nowIso,
             nativeArtifactPublished: false,
             artifactVerified: false,
           }
-        : {
-            platform: 'android',
-            workflowFile: cfg.androidWorkflow,
-            status: 'failed',
-            progressPct: 0,
-            currentStep: 'Dispatch failed',
-            version,
-            updatedAt: nowIso,
-            completedAt: nowIso,
-            errorMessage: androidDispatch.error,
-            nativeArtifactPublished: false,
-            artifactVerified: false,
-          };
+        : androidDispatch?.ok
+          ? {
+              platform: 'android',
+              workflowFile: cfg.androidWorkflow,
+              status: 'queued',
+              progressPct: 5,
+              currentStep: 'Dispatched to GitHub Actions',
+              version,
+              dispatchedAt: nowIso,
+              updatedAt: nowIso,
+              nativeArtifactPublished: false,
+              artifactVerified: false,
+            }
+          : {
+              platform: 'android',
+              workflowFile: cfg.androidWorkflow,
+              status: 'failed',
+              progressPct: 0,
+              currentStep: 'Dispatch failed',
+              version,
+              updatedAt: nowIso,
+              completedAt: nowIso,
+              errorMessage: androidDispatch?.error || 'Failed to dispatch Android workflow.',
+              nativeArtifactPublished: false,
+              artifactVerified: false,
+            };
 
-      const iosState: PlatformBuildRunState = iosDispatch.ok
+      const iosState: PlatformBuildRunState = !includeIos
         ? {
             platform: 'ios',
             workflowFile: cfg.iosWorkflow,
-            status: 'queued',
-            progressPct: 5,
-            currentStep: 'Dispatched to GitHub Actions (macOS)',
+            status: 'idle',
+            progressPct: 0,
+            currentStep: 'Not requested in this batch',
             version,
             exportMethod,
             testflightRequested: uploadToTestflight,
-            dispatchedAt: nowIso,
             updatedAt: nowIso,
             nativeArtifactPublished: false,
             artifactVerified: false,
           }
-        : {
-            platform: 'ios',
-            workflowFile: cfg.iosWorkflow,
-            status: 'failed',
-            progressPct: 0,
-            currentStep: 'Dispatch failed',
-            version,
-            exportMethod,
-            testflightRequested: uploadToTestflight,
-            updatedAt: nowIso,
-            completedAt: nowIso,
-            errorMessage: iosDispatch.error,
-            nativeArtifactPublished: false,
-            artifactVerified: false,
-          };
+        : iosDispatch?.ok
+          ? {
+              platform: 'ios',
+              workflowFile: cfg.iosWorkflow,
+              status: 'queued',
+              progressPct: 5,
+              currentStep: 'Dispatched to GitHub Actions (macOS)',
+              version,
+              exportMethod,
+              testflightRequested: uploadToTestflight,
+              dispatchedAt: nowIso,
+              updatedAt: nowIso,
+              nativeArtifactPublished: false,
+              artifactVerified: false,
+            }
+          : {
+              platform: 'ios',
+              workflowFile: cfg.iosWorkflow,
+              status: 'failed',
+              progressPct: 0,
+              currentStep: 'Dispatch failed',
+              version,
+              exportMethod,
+              testflightRequested: uploadToTestflight,
+              updatedAt: nowIso,
+              completedAt: nowIso,
+              errorMessage: iosDispatch?.error || 'Failed to dispatch iOS workflow.',
+              nativeArtifactPublished: false,
+              artifactVerified: false,
+            };
 
-      if (!androidDispatch.ok && !iosDispatch.ok) {
+      const anyDispatchedOk = Boolean(androidDispatch?.ok || iosDispatch?.ok);
+      if (!anyDispatchedOk) {
+        const reasons: string[] = [];
+        if (includeAndroid && androidDispatch && !androidDispatch.ok) {
+          reasons.push(`Android: ${androidDispatch.error}`);
+        }
+        if (includeIos && iosDispatch && !iosDispatch.ok) {
+          reasons.push(`iOS: ${iosDispatch.error}`);
+        }
         return {
           ok: false,
           status: 502,
-          error: `Could not dispatch workflows. Android: ${androidDispatch.error} | iOS: ${iosDispatch.error}`,
+          error: `Could not dispatch workflow(s). ${reasons.join(' | ')}`,
         };
       }
 
@@ -905,9 +1055,10 @@ export class AppBuildsOrchestrator {
         ref: cfg.ref,
         requestedByEmail: input.requestedByEmail,
         requestedByUid: input.requestedByUid,
+        requestedPlatforms: platforms,
         createdAt: nowIso,
         updatedAt: nowIso,
-        overallStatus: computeOverallBatchStatus(androidState, iosState),
+        overallStatus: computeOverallBatchStatus(androidState, iosState, platforms),
         platforms: {
           android: androidState,
           ios: iosState,
