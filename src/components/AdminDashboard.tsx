@@ -1689,73 +1689,67 @@ export function AdminDashboard({
   };
 
   const handlePublishAppRelease = async (sendNotifications = true) => {
-    const cleanLatest = getAutoDetectedLatestVersion();
-    const effectiveNotes =
-      releaseForm.releaseNotes.trim() ||
-      'Performance, reliability, and security improvements across Qismat Draw.';
     setBusyId('publish_and_notify');
     setFeedback('');
     try {
-      // Verify the actual hosted APK before advertising any Android release version.
+      // Always verify the latest successful GitHub Android build before publishing.
       const liveCfg = await fetchMobileAppConfig(true);
       const hostedVer = normalizeAppVersion(liveCfg.androidApkVersion || '');
-      const hostedUrl =
-        liveCfg.androidApkUrl && liveCfg.androidApkUrl !== '/'
-          ? liveCfg.androidApkUrl
-          : '/downloads/qismatdraw.apk';
+      const hostedUrl = String(liveCfg.androidApkUrl || '').trim();
+      const sha256 = String(liveCfg.androidApkSha256 || '').trim();
+      const sizeBytes = Number(liveCfg.androidApkSizeBytes || 0);
 
       setHostedApkMeta({
         version: hostedVer,
         versionCode: liveCfg.androidVersionCode || 0,
         source: liveCfg.androidApkSource,
         releaseTag: liveCfg.androidReleaseTag || '',
-        sizeBytes: liveCfg.androidApkSizeBytes || 0,
-        url: hostedUrl,
+        sizeBytes,
+        url: hostedUrl || '/downloads/qismatdraw.apk',
         available: Boolean(liveCfg.androidApkAvailable),
-        sha256: liveCfg.androidApkSha256 || '',
+        sha256,
       });
 
-      if (!liveCfg.androidApkAvailable || !hostedVer || !liveCfg.androidApkUrl || liveCfg.androidApkUrl === '/') {
+      const isValidGithubReleaseUrl =
+        /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/[^/]+\/.+\.apk(?:[?#].*)?$/i.test(
+          hostedUrl
+        );
+      const isValidSha256 = /^[a-f0-9]{64}$/i.test(sha256);
+
+      if (!liveCfg.androidApkAvailable || !hostedVer || !hostedUrl || hostedUrl === '/') {
         setFeedback(
-          'Cannot publish Android update: no verified APK is currently available at /downloads/qismatdraw.apk.'
+          'Cannot update app: no verified successful GitHub Android APK was found. Run Build App and wait for it to succeed first.'
         );
         return;
       }
 
-      const isServerVerifiedGithubRelease =
-        liveCfg.androidApkSource === 'github_release' &&
-        Boolean(liveCfg.androidApkSha256) &&
-        hostedUrl.startsWith('https://github.com/');
-
-      if (!isServerVerifiedGithubRelease) {
-        try {
-          const headResp = await fetch(hostedUrl, { method: 'HEAD', cache: 'no-store' });
-          const ct = (headResp.headers.get('content-type') || '').toLowerCase();
-          if (!headResp.ok || ct.includes('text/html') || ct.includes('application/json')) {
-            setFeedback(
-              `Cannot publish Android update: download URL ${hostedUrl} did not return a valid APK (HTTP ${headResp.status}${ct ? `, ${ct}` : ''}).`
-            );
-            return;
-          }
-        } catch {
-          setFeedback(
-            `Cannot publish Android update: could not verify download URL ${hostedUrl}. Check server connectivity and try again.`
-          );
-          return;
-        }
-      }
-
-      if (compareSemver(cleanLatest, hostedVer) > 0) {
+      if (
+        liveCfg.androidApkSource !== 'github_release' ||
+        !isValidGithubReleaseUrl ||
+        !isValidSha256 ||
+        sizeBytes < 1_000_000
+      ) {
         setFeedback(
-          `Publish blocked: hosted Android APK is still v${hostedVer}, so v${cleanLatest} cannot be advertised yet. Build and sign v${cleanLatest} with the original release keystore, upload it to /downloads/qismatdraw.apk, and verify it before publishing.`
+          'Cannot update app: the latest Android build on GitHub is missing a verified APK or checksum. Wait for a successful Build App run before clicking Update App.'
         );
         return;
       }
+
+      const rawNotes = releaseForm.releaseNotes.trim();
+      const isStaleAutoNote =
+        /^Verified Qismat Draw v\d+\.\d+\.\d+ release(?: synced automatically)?\.?$/i.test(rawNotes);
+      const effectiveNotes =
+        !rawNotes || isStaleAutoNote
+          ? `Verified Qismat Draw v${hostedVer} release.`
+          : rawNotes;
+
+      const preservedIosVersion =
+        normalizeAppVersion(appRelease?.iosVersion || releaseForm.iosVersion || '') || hostedVer;
 
       const published = await publishAppRelease(
         {
           ...releaseForm,
-          latestVersion: cleanLatest,
+          latestVersion: hostedVer,
           androidVersion: hostedVer,
           androidApkUrl: hostedUrl,
           androidChannel:
@@ -1764,8 +1758,8 @@ export function AdminDashboard({
             releaseForm.androidChannel === 'play_store'
               ? releaseForm.androidPlayStoreUrl
               : '',
-          iosVersion: cleanLatest,
-          webVersion: cleanLatest,
+          iosVersion: preservedIosVersion,
+          webVersion: hostedVer,
           releaseNotes: effectiveNotes,
           minSupportedVersion: normalizeAppVersion(releaseForm.minSupportedVersion) || '1.0.0',
         },
@@ -1773,6 +1767,15 @@ export function AdminDashboard({
         admin.email,
         gwForm
       );
+
+      setReleaseForm((prev) => ({
+        ...prev,
+        latestVersion: published.latestVersion,
+        androidVersion: published.androidVersion,
+        androidApkUrl: published.androidApkUrl || hostedUrl,
+        webVersion: published.webVersion,
+        releaseNotes: published.releaseNotes,
+      }));
 
       setGwForm((prev) => ({
         ...prev,
@@ -5957,34 +5960,39 @@ export function AdminDashboard({
                     onAndroidBuildCompleted={() => void refreshLiveReleaseDiagnostics()}
                   />
 
-                  {/* Single Primary Action: Publish New Update (+ Gateway Form Save) */}
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={
-                        busyId === 'gateways' ||
-                        busyId === 'publish_release' ||
-                        busyId === 'publish_and_notify'
-                      }
-                      onClick={() => void handlePublishAppRelease(true)}
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-lg cursor-pointer shadow-xs"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      {busyId === 'publish_and_notify' || busyId === 'publish_release'
-                        ? 'Publishing Update...'
-                        : 'Publish New Update'}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={
-                        busyId === 'gateways' ||
-                        busyId === 'publish_release' ||
-                        busyId === 'publish_and_notify'
-                      }
-                      className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      {busyId === 'gateways' ? 'Saving...' : 'Save Payment Settings'}
-                    </button>
+                  {/* Single Primary Action: Update App (+ Gateway Form Save) */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        disabled={
+                          busyId === 'gateways' ||
+                          busyId === 'publish_release' ||
+                          busyId === 'publish_and_notify'
+                        }
+                        onClick={() => void handlePublishAppRelease(true)}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[var(--qd-buy-btn)] hover:bg-[var(--qd-buy-btn-hover)] disabled:opacity-60 text-[var(--qd-buy-btn-text)] text-xs font-bold rounded-lg cursor-pointer shadow-xs"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {busyId === 'publish_and_notify' || busyId === 'publish_release'
+                          ? 'Updating App...'
+                          : 'Update App'}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={
+                          busyId === 'gateways' ||
+                          busyId === 'publish_release' ||
+                          busyId === 'publish_and_notify'
+                        }
+                        className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                      >
+                        {busyId === 'gateways' ? 'Saving...' : 'Save Payment Settings'}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      Update App publishes the latest verified successful GitHub Android build (actual version and direct APK URL) to the live website and customer update notifications. Failed or missing APKs are never published.
+                    </p>
                   </div>
                 </>
               );

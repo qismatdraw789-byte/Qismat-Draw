@@ -716,7 +716,7 @@ export function AboutAppModal({
         getInstalledMobileAppVersion();
       await runSameWindowInstall(
         actualApkVersion,
-        ['/downloads/qismatdraw.apk', serverApkUrl].filter((u) => Boolean(u && u !== '/')),
+        [serverApkUrl, '/downloads/qismatdraw.apk'].filter((u) => Boolean(u && u !== '/')),
         true
       );
     } finally {

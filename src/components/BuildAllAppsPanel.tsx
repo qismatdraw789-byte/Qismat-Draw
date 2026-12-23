@@ -252,8 +252,8 @@ export function BuildAllAppsPanel({
   const androidRunning = isPlatformActive(statusData?.activeAndroidBatch?.platforms.android);
   const iosRunning = isPlatformActive(statusData?.activeIosBatch?.platforms.ios);
   const anyRunning = androidRunning || iosRunning;
-  const githubAndroidVersion =
-    statusData?.latestGithubAndroidVersion || statusData?.nextAndroidVersion || '';
+  const githubAndroidVersion = statusData?.latestGithubAndroidVersion || '';
+  const nextAndroidVersion = statusData?.nextAndroidVersion || '';
 
   useEffect(() => {
     if (!onAndroidBuildCompleted) return;
@@ -298,7 +298,7 @@ export function BuildAllAppsPanel({
 
     const payload =
       scope === 'android'
-        ? { autoIncrement: false }
+        ? { autoIncrement: true }
         : {
             version: targetVersion,
             exportMethod: 'app-store',
@@ -436,16 +436,25 @@ export function BuildAllAppsPanel({
           <span className="text-zinc-500 font-mono-tabular">{progressPct}%</span>
         </div>
 
-        {platform === 'android' && githubAndroidVersion && (
-          <div className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5 self-start">
-            GitHub firmware version: v{githubAndroidVersion} (single source of truth · no auto-bump)
+        {platform === 'android' && (githubAndroidVersion || nextAndroidVersion) && (
+          <div className="space-y-1">
+            {githubAndroidVersion && (
+              <div className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5 self-start">
+                Latest GitHub APK: v{githubAndroidVersion}
+              </div>
+            )}
+            {nextAndroidVersion && (
+              <div className="text-[10px] font-semibold text-zinc-700 bg-zinc-100 border border-zinc-200 rounded px-2 py-0.5 self-start">
+                Next build: v{nextAndroidVersion} (auto-increments versionName &amp; versionCode)
+              </div>
+            )}
           </div>
         )}
 
         <div className="text-[11px] text-zinc-600 break-words">
           {state?.currentStep ||
             (platform === 'android'
-              ? 'Builds signed Release APK & AAB using the latest firmware version saved in GitHub.'
+              ? 'Builds a signed Release APK & AAB and syncs to GitHub. Does not publish automatically — use Update App below when ready.'
               : 'Builds signed iOS .ipa on macOS runner independently.')}
         </div>
 
@@ -453,7 +462,7 @@ export function BuildAllAppsPanel({
           <div className="flex flex-wrap items-center gap-2 text-[10px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-md px-2 py-1">
             <span className="inline-flex items-center gap-1 font-semibold">
               <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-              GitHub {state.releaseTag} ready — click Publish New Update below to notify customers.
+              GitHub {state.releaseTag} ready — click Update App below to publish to users.
             </span>
             {isSafeGithubUrl(state.releaseUrl) && (
               <a
@@ -594,8 +603,8 @@ export function BuildAllAppsPanel({
         {renderPlatformCard(
           'android',
           'Android (APK & AAB)',
-          'Build & Update Android',
-          'Starting Android...',
+          'Build App',
+          'Starting Build...',
           androidState,
           androidRunning
         )}

@@ -977,9 +977,14 @@ export class AppBuildsOrchestrator {
     const activeBatch = this.findActiveBatch(history);
     const baseVer = normalizeBuildSemver(this.readDefaultVersion()) || '1.0.9';
     const hostedVer = normalizeBuildSemver(this.readHostedApkVersion?.());
+    const localKnown = this.collectKnownAndroidVersions(history);
     const ghKnown = cfg.configured ? await this.fetchGithubReleaseVersions(cfg) : [];
     const sortedGh = [...ghKnown].sort((a, b) => compareBuildSemver(b, a));
     const latestGithubAndroidVersion = sortedGh[0] || hostedVer || baseVer;
+    const nextAndroidVersion = resolveNextAndroidVersion({
+      baseVersion: baseVer,
+      knownVersions: [hostedVer, ...localKnown, ...ghKnown],
+    });
     return {
       ok: true,
       configured: cfg.configured,
@@ -993,7 +998,7 @@ export class AppBuildsOrchestrator {
       latestIosState: this.findLatestStateForPlatform(history, 'ios'),
       history,
       latestGithubAndroidVersion,
-      nextAndroidVersion: latestGithubAndroidVersion,
+      nextAndroidVersion,
       polledAt: new Date(this.now()).toISOString(),
     };
   }
@@ -1066,7 +1071,8 @@ export class AppBuildsOrchestrator {
 
     const includeAndroid = platforms.includes('android');
     const includeIos = platforms.includes('ios');
-    const shouldAutoIncrementAndroid = includeAndroid && input.autoIncrement === true;
+    const shouldAutoIncrementAndroid =
+      includeAndroid && (input.autoIncrement === true || (!includeIos && !hasExplicitVersion));
     const exportMethod = normalizeExportMethod(input.exportMethod);
     const uploadToTestflight = Boolean(input.uploadToTestflight);
 

@@ -305,14 +305,27 @@ export function AppUpdatePrompt({
           ? effectiveVersionInfo?.androidApkSha256
           : '') ||
         '';
+      const verifiedGithubUrl = [
+        matchingVerInfo?.androidApkSource === 'github_release'
+          ? matchingVerInfo.androidApkUrl
+          : '',
+        matchingConfig?.androidApkSource === 'github_release'
+          ? matchingConfig.androidApkUrl
+          : '',
+      ].find(
+        (u) =>
+          typeof u === 'string' &&
+          /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//i.test(u.trim())
+      );
       const rawDirectApkUrl =
-        updateInfo.directApkUrl && !updateInfo.directApkUrl.endsWith('/')
+        verifiedGithubUrl ||
+        (updateInfo.directApkUrl && !updateInfo.directApkUrl.endsWith('/')
           ? updateInfo.directApkUrl
           : resolveSafeUpdateUrl(
               '/downloads/qismatdraw.apk',
               paymentSettings.publicShareOrigin || publicShareOrigin,
               '/downloads/qismatdraw.apk'
-            );
+            ));
       const effectiveApkUrl = isRetry
         ? (() => {
             try {

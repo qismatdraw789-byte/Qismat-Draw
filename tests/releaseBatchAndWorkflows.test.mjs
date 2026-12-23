@@ -139,13 +139,13 @@ test('iOS macOS workflow fails fast when Apple secrets are missing and cleans up
   assert.ok(!wf.includes('ANDROID_KEYSTORE_BASE64'), 'iOS workflow must not reference Android keystore');
 });
 
-test('AdminDashboard clarifies Web/PWA live settings while preserving Publish New Update and Save Payment Settings', () => {
+test('AdminDashboard clarifies Web/PWA live settings while preserving Update App and Save Payment Settings', () => {
   const adminSrc = fs.readFileSync(
     path.join(rootDir, 'src', 'components', 'AdminDashboard.tsx'),
     'utf8'
   );
   assert.ok(adminSrc.includes('Settings live automatically'));
-  assert.ok(adminSrc.includes("Publish New Update"));
+  assert.ok(adminSrc.includes("'Update App'"));
   assert.ok(adminSrc.includes('Save Payment Settings'));
   assert.ok(adminSrc.includes('Native iOS IPA not published'));
 });
@@ -183,7 +183,7 @@ test('automatic Android versioning bumps patch strictly above package.json, host
   );
   assert.ok(androidWf.includes('releases?per_page=30'));
   assert.ok(androidWf.includes('select(.draft == false) | .tag_name'));
-  assert.ok(!androidWf.includes('(tag[2] + 1)'), 'Workflow must not auto-increment patch version on rebuild');
+  assert.ok(androidWf.includes('tag[2] + 1'), 'Workflow must auto-increment patch version strictly above latest non-draft GitHub release');
   assert.ok(androidWf.includes("versionName='${RESOLVED_VERSION}'"));
   assert.ok(androidWf.includes("versionCode='${VERSION_CODE}'"));
   assert.ok(androidWf.includes("name='app.qismatdraw.mobile'"));

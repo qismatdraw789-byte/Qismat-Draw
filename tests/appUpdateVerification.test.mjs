@@ -25,7 +25,7 @@ function makeStorage() {
   };
 }
 
-test('AdminDashboard has single Publish New Update action and AppUpdatePrompt only exposes Update Now / Later', () => {
+test('AdminDashboard has single Update App action and AppUpdatePrompt only exposes Update Now / Later', () => {
   const adminSrc = fs.readFileSync(
     path.join(rootDir, 'src', 'components', 'AdminDashboard.tsx'),
     'utf8'
@@ -35,9 +35,9 @@ test('AdminDashboard has single Publish New Update action and AppUpdatePrompt on
     'utf8'
   );
 
-  // Single primary Publish New Update action (no manual version inputs left in the manager section)
-  const publishMatches = adminSrc.match(/: 'Publish New Update'/g) || [];
-  assert.equal(publishMatches.length, 1, 'Expected exactly one Publish New Update button label');
+  // Single primary Update App action (no manual version inputs left in the manager section)
+  const publishMatches = adminSrc.match(/: 'Update App'/g) || [];
+  assert.equal(publishMatches.length, 1, 'Expected exactly one Update App button label');
   assert.ok(adminSrc.includes('Save Payment Settings'), 'Save Payment Settings button must remain intact');
 
   // Filter out users already on >= latestVersion before sending in-app notifications
@@ -394,9 +394,12 @@ test('APK download UIs, admin publish gate, and CI signing enforce integrity, re
   assert.ok(bannerSrc.includes('result.errorDetail'));
   assert.ok(aboutModalSrc.includes('res.message'));
 
-  assert.ok(adminSrc.includes('compareSemver(cleanLatest, hostedVer) > 0'));
-  assert.ok(adminSrc.includes("method: 'HEAD'"));
-  assert.ok(adminSrc.includes('Publish blocked: hosted Android APK is still'));
+  assert.ok(adminSrc.includes("liveCfg.androidApkSource !== 'github_release'"));
+  assert.ok(adminSrc.includes('isValidGithubReleaseUrl'));
+  assert.ok(adminSrc.includes('isValidSha256'));
+  assert.ok(adminSrc.includes('sizeBytes < 1_000_000'));
+  assert.ok(adminSrc.includes('latestVersion: hostedVer'));
+  assert.ok(adminSrc.includes('androidVersion: hostedVer'));
 
   const expectedCert = 'b53167953273011b46a9a519654d6870dc570d3014d4c2074f1d1ff331542fb3';
   for (const [name, wf] of [
