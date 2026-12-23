@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  compareBuildSemver,
   createReleaseBatchId,
   normalizeBuildSemver,
   normalizeReleaseBatchId,
@@ -98,6 +99,7 @@ export interface BuildStatusResponse {
   latestAndroidState: PlatformBuildRunState | null;
   latestIosState: PlatformBuildRunState | null;
   history: BuildBatchRecord[];
+  latestGithubAndroidVersion?: string;
   nextAndroidVersion?: string;
   polledAt: string;
 }
@@ -967,12 +969,10 @@ export class AppBuildsOrchestrator {
     const history = await this.refreshHistoryIfNeeded(rawHistory, cfg, forceRefresh);
     const activeBatch = this.findActiveBatch(history);
     const baseVer = normalizeBuildSemver(this.readDefaultVersion()) || '1.0.9';
-    const localKnown = this.collectKnownAndroidVersions(history);
+    const hostedVer = normalizeBuildSemver(this.readHostedApkVersion?.());
     const ghKnown = cfg.configured ? await this.fetchGithubReleaseVersions(cfg) : [];
-    const nextAndroidVersion = resolveNextAndroidVersion({
-      baseVersion: baseVer,
-      knownVersions: [...localKnown, ...ghKnown],
-    });
+    const sortedGh = [...ghKnown].sort((a, b) => compareBuildSemver(b, a));
+    const latestGithubAndroidVersion = sortedGh[0] || hostedVer || baseVer;
     return {
       ok: true,
       configured: cfg.configured,
@@ -985,7 +985,8 @@ export class AppBuildsOrchestrator {
       latestAndroidState: this.findLatestStateForPlatform(history, 'android'),
       latestIosState: this.findLatestStateForPlatform(history, 'ios'),
       history,
-      nextAndroidVersion,
+      latestGithubAndroidVersion,
+      nextAndroidVersion: latestGithubAndroidVersion,
       polledAt: new Date(this.now()).toISOString(),
     };
   }
@@ -1058,8 +1059,7 @@ export class AppBuildsOrchestrator {
 
     const includeAndroid = platforms.includes('android');
     const includeIos = platforms.includes('ios');
-    const shouldAutoIncrementAndroid =
-      includeAndroid && (input.autoIncrement === true || (!includeIos && !hasExplicitVersion));
+    const shouldAutoIncrementAndroid = includeAndroid && input.autoIncrement === true;
     const exportMethod = normalizeExportMethod(input.exportMethod);
     const uploadToTestflight = Boolean(input.uploadToTestflight);
 
@@ -1086,7 +1086,7 @@ export class AppBuildsOrchestrator {
       }
 
       let version = requestedVersion;
-      if (shouldAutoIncrementAndroid) {
+      if (includeAndroid && shouldAutoIncrementAndroid) {
         const localKnown = this.collectKnownAndroidVersions(expired.history);
         const ghKnown = await this.fetchGithubReleaseVersions(cfg);
         version = resolveNextAndroidVersion({
@@ -1097,6 +1097,11 @@ export class AppBuildsOrchestrator {
             ...ghKnown,
           ],
         });
+      } else if (includeAndroid && !hasExplicitVersion) {
+        const ghKnown = await this.fetchGithubReleaseVersions(cfg);
+        const sortedGh = [...ghKnown].sort((a, b) => compareBuildSemver(b, a));
+        const hostedVer = normalizeBuildSemver(this.readHostedApkVersion?.());
+        version = sortedGh[0] || hostedVer || requestedVersion;
       }
 
       const nowMs = this.now();

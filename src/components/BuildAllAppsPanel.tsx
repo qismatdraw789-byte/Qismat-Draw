@@ -89,6 +89,7 @@ interface BuildStatusPayload {
   latestAndroidState?: PlatformBuildState | null;
   latestIosState?: PlatformBuildState | null;
   history: BuildBatchRecord[];
+  latestGithubAndroidVersion?: string;
   nextAndroidVersion?: string;
   polledAt: string;
 }
@@ -251,7 +252,8 @@ export function BuildAllAppsPanel({
   const androidRunning = isPlatformActive(statusData?.activeAndroidBatch?.platforms.android);
   const iosRunning = isPlatformActive(statusData?.activeIosBatch?.platforms.ios);
   const anyRunning = androidRunning || iosRunning;
-  const nextAndroidVersion = statusData?.nextAndroidVersion || '';
+  const githubAndroidVersion =
+    statusData?.latestGithubAndroidVersion || statusData?.nextAndroidVersion || '';
 
   useEffect(() => {
     if (!onAndroidBuildCompleted) return;
@@ -296,7 +298,7 @@ export function BuildAllAppsPanel({
 
     const payload =
       scope === 'android'
-        ? { autoIncrement: true }
+        ? { autoIncrement: false }
         : {
             version: targetVersion,
             exportMethod: 'app-store',
@@ -428,22 +430,22 @@ export function BuildAllAppsPanel({
 
         <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
           <span className="font-mono-tabular font-semibold text-zinc-800">
-            v{state?.version || (platform === 'android' ? nextAndroidVersion || targetVersion : targetVersion)}
+            v{state?.version || (platform === 'android' ? githubAndroidVersion || targetVersion : targetVersion)}
             {state?.buildNumber ? ` (code ${state.buildNumber})` : ''}
           </span>
           <span className="text-zinc-500 font-mono-tabular">{progressPct}%</span>
         </div>
 
-        {platform === 'android' && nextAndroidVersion && (
+        {platform === 'android' && githubAndroidVersion && (
           <div className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5 self-start">
-            Next auto-version: v{nextAndroidVersion} (auto-increments versionName &amp; versionCode)
+            GitHub firmware version: v{githubAndroidVersion} (single source of truth · no auto-bump)
           </div>
         )}
 
         <div className="text-[11px] text-zinc-600 break-words">
           {state?.currentStep ||
             (platform === 'android'
-              ? 'Builds signed Release APK & AAB with automatic version bump.'
+              ? 'Builds signed Release APK & AAB using the latest firmware version saved in GitHub.'
               : 'Builds signed iOS .ipa on macOS runner independently.')}
         </div>
 

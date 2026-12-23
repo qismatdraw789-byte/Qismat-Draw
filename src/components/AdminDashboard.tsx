@@ -656,16 +656,29 @@ export function AdminDashboard({
         fetchIosStoreLookup(),
       ]);
       if (cfgRes.status === 'fulfilled') {
+        const ghVer = normalizeAppVersion(cfgRes.value.androidApkVersion);
+        const ghUrl = cfgRes.value.androidApkUrl || '';
         setHostedApkMeta({
-          version: normalizeAppVersion(cfgRes.value.androidApkVersion),
+          version: ghVer,
           versionCode: cfgRes.value.androidVersionCode || 0,
           source: cfgRes.value.androidApkSource,
           releaseTag: cfgRes.value.androidReleaseTag || '',
           sizeBytes: cfgRes.value.androidApkSizeBytes || 0,
-          url: cfgRes.value.androidApkUrl || '',
+          url: ghUrl,
           available: Boolean(cfgRes.value.androidApkAvailable),
           sha256: cfgRes.value.androidApkSha256 || '',
         });
+        if (cfgRes.value.androidApkSource === 'github_release' && ghVer && ghUrl.startsWith('https://github.com/')) {
+          setReleaseForm((prev) =>
+            prev.androidVersion === ghVer && prev.androidApkUrl === ghUrl
+              ? prev
+              : {
+                  ...prev,
+                  androidVersion: ghVer,
+                  androidApkUrl: ghUrl,
+                }
+          );
+        }
       }
       if (verRes.status === 'fulfilled' && verRes.value) {
         setAdminVersionInfo(verRes.value);
@@ -5837,7 +5850,7 @@ export function AdminDashboard({
                       </div>
                       <div className="text-[10px] text-zinc-500">
                         {hostedApkMeta?.source === 'github_release'
-                          ? `Verified GitHub Release ${hostedApkMeta.releaseTag || ''} (auto-synced)`
+                          ? `Verified GitHub Release ${hostedApkMeta.releaseTag || ''} (single source of truth)`
                           : 'Verified signed APK (direct download & auto-update)'}
                       </div>
                     </div>

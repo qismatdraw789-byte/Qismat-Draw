@@ -230,9 +230,18 @@ export function computeAndroidUpdateState(params: {
     effectiveOrigin,
     '/download?autodownload=1'
   );
-  const rawPreferredApkUrl = hasExternalUpdateUrl
-    ? customTrimmed
-    : params.serverApkUrl || '/downloads/qismatdraw.apk';
+  const prefersVerifiedGithubServerApk = Boolean(
+    params.serverApkSource === 'github_release' &&
+      hasExternalServerApk &&
+      srvVersion &&
+      latestVersion &&
+      compareSemver(srvVersion, latestVersion) === 0
+  );
+  const rawPreferredApkUrl = prefersVerifiedGithubServerApk
+    ? String(params.serverApkUrl || '').trim()
+    : hasExternalUpdateUrl
+      ? customTrimmed
+      : params.serverApkUrl || '/downloads/qismatdraw.apk';
   const resolvedPreferredApkUrl = resolveSafeUpdateUrl(
     rawPreferredApkUrl,
     effectiveOrigin,
@@ -1219,10 +1228,21 @@ function buildPublicDirectApkCandidates(
     const ghUrl = getPublicGithubReleaseApkUrl(targetVersion || updateInfo.latestVersion);
     if (ghUrl) pushCandidate(ghUrl);
   } else {
-    if (updateInfo.directApkUrl) pushCandidate(updateInfo.directApkUrl);
-    pushCandidate(PUBLIC_PROD_DIRECT_APK_URL);
     const ghUrl = getPublicGithubReleaseApkUrl(targetVersion || updateInfo.latestVersion);
-    if (ghUrl) pushCandidate(ghUrl);
+    const directIsGithubRelease = Boolean(
+      updateInfo.directApkUrl &&
+        /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//i.test(
+          updateInfo.directApkUrl.trim()
+        )
+    );
+    if (directIsGithubRelease && updateInfo.directApkUrl) {
+      pushCandidate(updateInfo.directApkUrl);
+      if (ghUrl) pushCandidate(ghUrl);
+    } else {
+      if (updateInfo.directApkUrl) pushCandidate(updateInfo.directApkUrl);
+      if (ghUrl) pushCandidate(ghUrl);
+      pushCandidate(PUBLIC_PROD_DIRECT_APK_URL);
+    }
   }
 
   return Array.from(new Set([...primaryDirect, ...fallbackProxy]));
@@ -1281,13 +1301,23 @@ export async function startSameWindowApkUpdate(params: {
   const useNativeInstaller = !saveToDownloadsOnly && isNative && isNativeApkUpdaterAvailable();
 
   if (useNativeDownloadsFolder || useNativeInstaller) {
+    const stripQueryAndHash = (url: string): string => {
+      try {
+        const parsed = new URL(url, 'https://qismatdraw.ai.studio');
+        return `${parsed.origin}${parsed.pathname}`.toLowerCase();
+      } catch {
+        return url.split(/[?#]/)[0].trim().toLowerCase();
+      }
+    };
     const isServerReportedApkCandidate = (candidateUrl: string): boolean => {
-      const normalized = candidateUrl.toLowerCase();
+      const normalized = stripQueryAndHash(candidateUrl);
+      const ghUrl = getPublicGithubReleaseApkUrl(targetVersion);
       return (
         normalized.includes('qismatdraw.ai.studio/downloads/') ||
-        normalized.startsWith('/downloads/') ||
+        candidateUrl.trim().toLowerCase().startsWith('/downloads/') ||
         (Boolean(updateInfo.directApkUrl) &&
-          normalized === updateInfo.directApkUrl.trim().toLowerCase())
+          normalized === stripQueryAndHash(updateInfo.directApkUrl)) ||
+        (Boolean(ghUrl) && normalized === stripQueryAndHash(ghUrl))
       );
     };
 

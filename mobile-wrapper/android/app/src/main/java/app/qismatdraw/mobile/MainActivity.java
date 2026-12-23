@@ -834,6 +834,30 @@ public class MainActivity extends BridgeActivity {
         if (apkFile == null || !apkFile.exists() || !apkFile.isFile()) {
             return "Downloaded APK file was not found.";
         }
+        if (apkFile.length() < 100_000L) {
+            return "Downloaded APK file is incomplete or corrupted.";
+        }
+        try (java.util.zip.ZipFile zipFile = new java.util.zip.ZipFile(apkFile)) {
+            if (zipFile.getEntry("AndroidManifest.xml") == null) {
+                return "Downloaded APK is missing AndroidManifest.xml.";
+            }
+            boolean hasDex = zipFile.getEntry("classes.dex") != null;
+            if (!hasDex) {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zipFile.entries();
+                while (entries.hasMoreElements()) {
+                    String name = entries.nextElement().getName();
+                    if (name != null && name.startsWith("classes") && name.endsWith(".dex")) {
+                        hasDex = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasDex) {
+                return "Downloaded APK archive is incomplete (missing DEX bytecode).";
+            }
+        } catch (Throwable zipErr) {
+            return "Downloaded APK archive is corrupted or incomplete. Please retry the update.";
+        }
         try {
             PackageManager pm = getPackageManager();
             int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -906,6 +930,8 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         try {
+            //noinspection ResultOfMethodCallIgnored
+            apkFile.setReadable(true, false);
             Uri apkUri = FileProvider.getUriForFile(
                 this,
                 getPackageName() + ".fileprovider",
@@ -913,6 +939,7 @@ public class MainActivity extends BridgeActivity {
             );
             Intent installIntent = new Intent(Intent.ACTION_VIEW);
             installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            installIntent.setClipData(android.content.ClipData.newRawUri("", apkUri));
             installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(installIntent);
             emitUpdateEvent("installer_launched", 100, apkFile.length(), apkFile.length(), "");
@@ -1349,22 +1376,32 @@ public class MainActivity extends BridgeActivity {
                         conn.setReadTimeout(60_000);
                         conn.setRequestMethod("GET");
                         conn.setRequestProperty("User-Agent", "QismatDraw-Android-Downloader/1.0");
-                        String cookies = cookieManager.getCookie(currentUrl);
-                        if (cookies != null && !cookies.isEmpty()) {
-                            conn.setRequestProperty("Cookie", cookies);
+                        conn.setRequestProperty("Accept-Encoding", "identity");
+                        String dlHost = parsed.getHost() == null ? "" : parsed.getHost().toLowerCase();
+                        boolean isGithubCdnHost =
+                            dlHost.equals("github.com") ||
+                            dlHost.endsWith(".github.com") ||
+                            dlHost.endsWith(".githubusercontent.com");
+                        if (!isGithubCdnHost) {
+                            String cookies = cookieManager.getCookie(currentUrl);
+                            if (cookies != null && !cookies.isEmpty()) {
+                                conn.setRequestProperty("Cookie", cookies);
+                            }
                         }
                         conn.connect();
 
-                        for (java.util.Map.Entry<String, java.util.List<String>> header : conn.getHeaderFields().entrySet()) {
-                            if (header.getKey() != null && "Set-Cookie".equalsIgnoreCase(header.getKey()) && header.getValue() != null) {
-                                for (String sc : header.getValue()) {
-                                    if (sc != null && !sc.isEmpty()) {
-                                        cookieManager.setCookie(currentUrl, sc);
+                        if (!isGithubCdnHost) {
+                            for (java.util.Map.Entry<String, java.util.List<String>> header : conn.getHeaderFields().entrySet()) {
+                                if (header.getKey() != null && "Set-Cookie".equalsIgnoreCase(header.getKey()) && header.getValue() != null) {
+                                    for (String sc : header.getValue()) {
+                                        if (sc != null && !sc.isEmpty()) {
+                                            cookieManager.setCookie(currentUrl, sc);
+                                        }
                                     }
                                 }
                             }
+                            cookieManager.flush();
                         }
-                        cookieManager.flush();
 
                         int code = conn.getResponseCode();
                         if (
@@ -1412,6 +1449,12 @@ public class MainActivity extends BridgeActivity {
                         contentType.contains("text/plain")
                     ) {
                         emitUpdateEvent("cookie_blocked", 0, 0, 0, "Server returned HTML instead of APK package.");
+                        return;
+                    }
+
+                    String contentEncoding = conn.getContentEncoding() != null ? conn.getContentEncoding().trim().toLowerCase() : "";
+                    if (!contentEncoding.isEmpty() && !"identity".equals(contentEncoding)) {
+                        emitUpdateEvent("error", 0, 0, 0, "Unexpected compressed APK encoding '" + contentEncoding + "'. Please retry.");
                         return;
                     }
 
@@ -1619,22 +1662,32 @@ public class MainActivity extends BridgeActivity {
                         conn.setReadTimeout(60_000);
                         conn.setRequestMethod("GET");
                         conn.setRequestProperty("User-Agent", "QismatDraw-Android-Updater/1.0");
-                        String cookies = cookieManager.getCookie(currentUrl);
-                        if (cookies != null && !cookies.isEmpty()) {
-                            conn.setRequestProperty("Cookie", cookies);
+                        conn.setRequestProperty("Accept-Encoding", "identity");
+                        String updHost = parsed.getHost() == null ? "" : parsed.getHost().toLowerCase();
+                        boolean isGithubCdnHost =
+                            updHost.equals("github.com") ||
+                            updHost.endsWith(".github.com") ||
+                            updHost.endsWith(".githubusercontent.com");
+                        if (!isGithubCdnHost) {
+                            String cookies = cookieManager.getCookie(currentUrl);
+                            if (cookies != null && !cookies.isEmpty()) {
+                                conn.setRequestProperty("Cookie", cookies);
+                            }
                         }
                         conn.connect();
 
-                        for (java.util.Map.Entry<String, java.util.List<String>> header : conn.getHeaderFields().entrySet()) {
-                            if (header.getKey() != null && "Set-Cookie".equalsIgnoreCase(header.getKey()) && header.getValue() != null) {
-                                for (String sc : header.getValue()) {
-                                    if (sc != null && !sc.isEmpty()) {
-                                        cookieManager.setCookie(currentUrl, sc);
+                        if (!isGithubCdnHost) {
+                            for (java.util.Map.Entry<String, java.util.List<String>> header : conn.getHeaderFields().entrySet()) {
+                                if (header.getKey() != null && "Set-Cookie".equalsIgnoreCase(header.getKey()) && header.getValue() != null) {
+                                    for (String sc : header.getValue()) {
+                                        if (sc != null && !sc.isEmpty()) {
+                                            cookieManager.setCookie(currentUrl, sc);
+                                        }
                                     }
                                 }
                             }
+                            cookieManager.flush();
                         }
-                        cookieManager.flush();
 
                         int code = conn.getResponseCode();
                         if (
@@ -1682,6 +1735,12 @@ public class MainActivity extends BridgeActivity {
                         contentType.contains("text/plain")
                     ) {
                         emitUpdateEvent("cookie_blocked", 0, 0, 0, "Expected APK binary but server returned Content-Type '" + contentType + "' from " + resolvedUrlAfterConnect);
+                        return;
+                    }
+
+                    String contentEncoding = conn.getContentEncoding() != null ? conn.getContentEncoding().trim().toLowerCase() : "";
+                    if (!contentEncoding.isEmpty() && !"identity".equals(contentEncoding)) {
+                        emitUpdateEvent("error", 0, 0, 0, "Unexpected compressed APK encoding '" + contentEncoding + "' from update server. Please retry.");
                         return;
                     }
 
@@ -1741,7 +1800,7 @@ public class MainActivity extends BridgeActivity {
                         out.flush();
                     }
 
-                    if (!magicChecked || receivedBytes < 50_000 || (totalBytes > 0 && receivedBytes < totalBytes)) {
+                    if (!magicChecked || receivedBytes < 100_000L || (totalBytes > 0 && receivedBytes != totalBytes)) {
                         emitUpdateEvent(
                             "error",
                             0,
@@ -1757,6 +1816,8 @@ public class MainActivity extends BridgeActivity {
                         //noinspection ResultOfMethodCallIgnored
                         partFile.delete();
                     }
+                    //noinspection ResultOfMethodCallIgnored
+                    finalFile.setReadable(true, false);
 
                     if (!expectedSha.isEmpty()) {
                         String actualSha = computeFileSha256Hex(finalFile);

@@ -60,7 +60,7 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Resolve release version from package.json
+      - name: Resolve release version from GitHub (single source of truth)
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -73,12 +73,12 @@ jobs:
           if [ -n "$CLEAN_INPUT" ]; then
             RESOLVED_VER="$CLEAN_INPUT"
           else
-            # Auto-increment patch version strictly above the highest existing GitHub Release tag
+            # Use the latest non-draft GitHub Release version as the single source of truth (no auto-increment)
             HIGHEST_TAG=""
             if command -v gh >/dev/null 2>&1 && [ -n "${GITHUB_REPOSITORY:-}" ]; then
-              TAGS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq '.[].tag_name' 2>/dev/null || true)
+              TAGS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq '.[] | select(.draft == false) | .tag_name' 2>/dev/null || true)
               HIGHEST_TAG=$(
-                PKG_VER="$PKG_VER" TAGS_RAW="$TAGS_JSON" node -e "
+                TAGS_RAW="$TAGS_JSON" node -e "
                   const re = /^(\\d+)\\.(\\d+)\\.(\\d+)$/;
                   const parse = (s) => {
                     const c = String(s || '').trim().replace(/^v/i, '');
@@ -101,14 +101,9 @@ jobs:
                   const m = c.match(re);
                   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
                 };
-                const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
                 const pkg = parse(process.env.PKG_VER) || [1, 0, 9];
                 const tag = parse(process.env.HIGHEST_TAG);
-                if (tag && cmp(tag, pkg) >= 0) {
-                  console.log(tag[0] + '.' + tag[1] + '.' + (tag[2] + 1));
-                } else {
-                  console.log(pkg.join('.'));
-                }
+                console.log((tag || pkg).join('.'));
               "
             )
           fi

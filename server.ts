@@ -5764,14 +5764,8 @@ async function startServer() {
         exportMethod?: unknown;
         uploadToTestflight?: unknown;
       };
-      const isAndroidOnly =
-        forcedPlatforms?.length === 1 && forcedPlatforms[0] === 'android';
       const autoIncrement =
-        typeof body.autoIncrement === 'boolean'
-          ? body.autoIncrement
-          : isAndroidOnly
-            ? true
-            : undefined;
+        typeof body.autoIncrement === 'boolean' ? body.autoIncrement : false;
       const result = await appBuildsOrchestrator.triggerAll({
         version: typeof body.version === 'string' ? body.version : undefined,
         autoIncrement,

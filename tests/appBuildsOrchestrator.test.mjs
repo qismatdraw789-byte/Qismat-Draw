@@ -464,8 +464,8 @@ test('server.ts registers all admin-only build routes in safe order and UI prese
   assert.ok(adminSrc.includes('Save Payment Settings'));
 });
 
-test('Android autoIncrement advances strictly above GitHub releases, hosted APK, and history while iOS stays unchanged', async () => {
-  const { dir, filePath } = makeTempStorePath('qd-builds-autover-');
+test('Android rebuild reuses latest GitHub release version as single source of truth without auto-increment', async () => {
+  const { dir, filePath } = makeTempStorePath('qd-builds-ghver-');
   try {
     const dispatched = [];
     let nowMs = Date.parse('2026-12-23T11:00:00.000Z');
@@ -476,7 +476,7 @@ test('Android autoIncrement advances strictly above GitHub releases, hosted APK,
       now: () => nowMs,
       pollCooldownMs: 0,
       env: {
-        GITHUB_TOKEN: 'gh-test-token-autover',
+        GITHUB_TOKEN: 'gh-test-token-ghver',
         GITHUB_REPO_OWNER: 'qismatdraw789-byte',
         GITHUB_REPO_NAME: 'Qismat-Draw',
       },
@@ -490,6 +490,7 @@ test('Android autoIncrement advances strictly above GitHub releases, hosted APK,
           return makeJsonResponse(200, [
             { tag_name: 'v1.0.9', draft: false },
             { tag_name: 'v1.0.10', draft: false },
+            { tag_name: 'v1.0.99', draft: true },
           ]);
         }
         return makeJsonResponse(200, { workflow_runs: [] });
@@ -497,24 +498,26 @@ test('Android autoIncrement advances strictly above GitHub releases, hosted APK,
     });
 
     const initialStatus = await orch.getStatus(false);
-    assert.equal(initialStatus.nextAndroidVersion, '1.0.11');
+    assert.equal(initialStatus.latestGithubAndroidVersion, '1.0.10');
+    assert.equal(initialStatus.nextAndroidVersion, '1.0.10');
 
-    // Android auto-increment picks 1.0.11 (above GitHub v1.0.10 and hosted 1.0.9)
+    // Default Android rebuild reuses latest non-draft GitHub Release (1.0.10) — no bump, ignores drafts
     const r1 = await orch.triggerAll({
-      autoIncrement: true,
+      autoIncrement: false,
       platforms: ['android'],
       requestedByEmail: 'qismatdraw789@gmail.com',
       requestedByUid: 'admin-uid',
     });
     assert.equal(r1.ok, true);
-    assert.equal(r1.batch.version, '1.0.11');
-    assert.equal(dispatched[0].body.inputs.version_name, '1.0.11');
+    assert.equal(r1.batch.version, '1.0.10');
+    assert.equal(dispatched[0].body.inputs.version_name, '1.0.10');
 
-    // Next status sees active batch v1.0.11 -> previews 1.0.12
+    // Status still reports latest GitHub firmware version 1.0.10 (no auto-bump)
     const afterTrigger = await orch.getStatus(false);
-    assert.equal(afterTrigger.nextAndroidVersion, '1.0.12');
+    assert.equal(afterTrigger.latestGithubAndroidVersion, '1.0.10');
+    assert.equal(afterTrigger.nextAndroidVersion, '1.0.10');
 
-    // iOS build stays pinned to explicit version (not auto-bumped)
+    // iOS build stays pinned to explicit version
     nowMs += 1000;
     const rIos = await orch.triggerAll({
       version: '1.0.9',

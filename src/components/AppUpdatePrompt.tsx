@@ -292,14 +292,18 @@ export function AppUpdatePrompt({
       const apkSize =
         matchingVerInfo?.androidApkSizeBytes ||
         matchingConfig?.androidApkSizeBytes ||
-        mobileConfig?.androidApkSizeBytes ||
-        effectiveVersionInfo?.androidApkSizeBytes ||
+        (!mobileConfig?.androidApkBundledVersion ? mobileConfig?.androidApkSizeBytes : 0) ||
+        (!effectiveVersionInfo?.androidApkBundledVersion
+          ? effectiveVersionInfo?.androidApkSizeBytes
+          : 0) ||
         0;
       const expectedSha256 =
         matchingVerInfo?.androidApkSha256 ||
         matchingConfig?.androidApkSha256 ||
-        mobileConfig?.androidApkSha256 ||
-        effectiveVersionInfo?.androidApkSha256 ||
+        (!mobileConfig?.androidApkBundledVersion ? mobileConfig?.androidApkSha256 : '') ||
+        (!effectiveVersionInfo?.androidApkBundledVersion
+          ? effectiveVersionInfo?.androidApkSha256
+          : '') ||
         '';
       const rawDirectApkUrl =
         updateInfo.directApkUrl && !updateInfo.directApkUrl.endsWith('/')

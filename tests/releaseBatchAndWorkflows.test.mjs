@@ -182,11 +182,23 @@ test('automatic Android versioning bumps patch strictly above package.json, host
     'utf8'
   );
   assert.ok(androidWf.includes('releases?per_page=30'));
+  assert.ok(androidWf.includes('select(.draft == false) | .tag_name'));
+  assert.ok(!androidWf.includes('(tag[2] + 1)'), 'Workflow must not auto-increment patch version on rebuild');
   assert.ok(androidWf.includes("versionName='${RESOLVED_VERSION}'"));
   assert.ok(androidWf.includes("versionCode='${VERSION_CODE}'"));
   assert.ok(androidWf.includes("name='app.qismatdraw.mobile'"));
   assert.ok(androidWf.includes('b53167953273011b46a9a519654d6870dc570d3014d4c2074f1d1ff331542fb3'));
   assert.ok(androidWf.includes('ANDROID_VERSION_CODE=$((10100 + ${GITHUB_RUN_NUMBER:-1}))'));
+
+  const mainActivity = fs.readFileSync(
+    path.join(rootDir, 'mobile-wrapper', 'android', 'app', 'src', 'main', 'java', 'app', 'qismatdraw', 'mobile', 'MainActivity.java'),
+    'utf8'
+  );
+  assert.ok(mainActivity.includes('conn.setRequestProperty("Accept-Encoding", "identity")'));
+  assert.ok(mainActivity.includes('ClipData.newRawUri'));
+  assert.ok(mainActivity.includes('ZipFile zipFile = new java.util.zip.ZipFile(apkFile)'));
+  assert.ok(mainActivity.includes('receivedBytes != totalBytes'));
+  assert.ok(mainActivity.includes('.githubusercontent.com'));
 
   const promptSrc = fs.readFileSync(
     path.join(rootDir, 'src', 'components', 'AppUpdatePrompt.tsx'),
