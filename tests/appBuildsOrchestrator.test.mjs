@@ -463,3 +463,99 @@ test('server.ts registers all admin-only build routes in safe order and UI prese
   assert.ok(adminSrc.includes("Publish New Update"));
   assert.ok(adminSrc.includes('Save Payment Settings'));
 });
+
+test('Android autoIncrement advances strictly above GitHub releases, hosted APK, and history while iOS stays unchanged', async () => {
+  const { dir, filePath } = makeTempStorePath('qd-builds-autover-');
+  try {
+    const dispatched = [];
+    let nowMs = Date.parse('2026-12-23T11:00:00.000Z');
+    const orch = new AppBuildsOrchestrator({
+      storeFilePath: filePath,
+      readDefaultVersion: () => '1.0.9',
+      readHostedApkVersion: () => '1.0.9',
+      now: () => nowMs,
+      pollCooldownMs: 0,
+      env: {
+        GITHUB_TOKEN: 'gh-test-token-autover',
+        GITHUB_REPO_OWNER: 'qismatdraw789-byte',
+        GITHUB_REPO_NAME: 'Qismat-Draw',
+      },
+      fetchImpl: async (url, init) => {
+        const u = String(url);
+        if (init?.method === 'POST' && u.includes('/dispatches')) {
+          dispatched.push({ url: u, body: JSON.parse(String(init.body)) });
+          return makeJsonResponse(204, null);
+        }
+        if (u.includes('/releases?per_page=30')) {
+          return makeJsonResponse(200, [
+            { tag_name: 'v1.0.9', draft: false },
+            { tag_name: 'v1.0.10', draft: false },
+          ]);
+        }
+        return makeJsonResponse(200, { workflow_runs: [] });
+      },
+    });
+
+    const initialStatus = await orch.getStatus(false);
+    assert.equal(initialStatus.nextAndroidVersion, '1.0.11');
+
+    // Android auto-increment picks 1.0.11 (above GitHub v1.0.10 and hosted 1.0.9)
+    const r1 = await orch.triggerAll({
+      autoIncrement: true,
+      platforms: ['android'],
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.batch.version, '1.0.11');
+    assert.equal(dispatched[0].body.inputs.version_name, '1.0.11');
+
+    // Next status sees active batch v1.0.11 -> previews 1.0.12
+    const afterTrigger = await orch.getStatus(false);
+    assert.equal(afterTrigger.nextAndroidVersion, '1.0.12');
+
+    // iOS build stays pinned to explicit version (not auto-bumped)
+    nowMs += 1000;
+    const rIos = await orch.triggerAll({
+      version: '1.0.9',
+      platforms: ['ios'],
+      requestedByEmail: 'qismatdraw789@gmail.com',
+      requestedByUid: 'admin-uid',
+    });
+    assert.equal(rIos.ok, true);
+    assert.equal(rIos.batch.version, '1.0.9');
+    assert.equal(dispatched[1].body.inputs.version_name, '1.0.9');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('computeAndroidUpdateState holds unpublished github_release APK until admin publishes', async () => {
+  const { computeAndroidUpdateState } = await import('../src/lib/mobileAppConfig.ts');
+
+  const unpublished = computeAndroidUpdateState({
+    installedVersion: '1.0.9',
+    androidLatestVersion: '1.0.9',
+    serverApkVersion: '1.0.10',
+    serverApkUrl: 'https://github.com/qismatdraw789-byte/Qismat-Draw/releases/download/v1.0.10/qismatdraw.apk',
+    serverApkSource: 'github_release',
+    serverConfigChecked: true,
+  });
+  assert.equal(unpublished.hasUpdate, false, 'Must not prompt customers before manual Publish');
+
+  const published = computeAndroidUpdateState({
+    installedVersion: '1.0.9',
+    androidLatestVersion: '1.0.10',
+    androidUpdateUrl: 'https://github.com/qismatdraw789-byte/Qismat-Draw/releases/download/v1.0.10/qismatdraw.apk',
+    serverApkVersion: '1.0.10',
+    serverApkUrl: 'https://github.com/qismatdraw789-byte/Qismat-Draw/releases/download/v1.0.10/qismatdraw.apk',
+    serverApkSource: 'github_release',
+    serverConfigChecked: true,
+  });
+  assert.equal(published.hasUpdate, true);
+  assert.equal(published.latestVersion, '1.0.10');
+  assert.equal(
+    published.directApkUrl,
+    'https://github.com/qismatdraw789-byte/Qismat-Draw/releases/download/v1.0.10/qismatdraw.apk'
+  );
+});

@@ -4,6 +4,7 @@ import {
   createReleaseBatchId,
   normalizeBuildSemver,
   normalizeReleaseBatchId,
+  resolveNextAndroidVersion,
   type PlatformBuildStatus,
 } from '../src/lib/releaseBatch.ts';
 
@@ -39,6 +40,10 @@ export interface PlatformBuildRunState {
   artifactVerified: boolean;
   artifactName?: string;
   artifactSizeBytes?: number;
+  releaseTag?: string;
+  releaseUrl?: string;
+  apkDownloadUrl?: string;
+  apkSha256?: string;
   missingPrerequisites?: string[];
   exportMethod?: BuildExportMethod;
   testflightRequested?: boolean;
@@ -93,11 +98,13 @@ export interface BuildStatusResponse {
   latestAndroidState: PlatformBuildRunState | null;
   latestIosState: PlatformBuildRunState | null;
   history: BuildBatchRecord[];
+  nextAndroidVersion?: string;
   polledAt: string;
 }
 
 export interface TriggerAllInput {
   version?: string;
+  autoIncrement?: boolean;
   platforms?: unknown;
   exportMethod?: string;
   uploadToTestflight?: boolean;
@@ -171,6 +178,20 @@ const ACTIVE_STATUS_SET = new Set<PlatformBuildStatus>([
 const ACTIVE_STALE_TIMEOUT_MS = 50 * 60 * 1000;
 const MAX_HISTORY_ITEMS = 25;
 const DEFAULT_POLL_COOLDOWN_MS = 5000;
+const PERMANENT_ANDROID_CERT_SHA256 =
+  'b53167953273011b46a9a519654d6870dc570d3014d4c2074f1d1ff331542fb3';
+
+interface GithubReleaseSummary {
+  tag_name?: string;
+  html_url?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets?: Array<{
+    name?: string;
+    size?: number;
+    browser_download_url?: string;
+  }>;
+}
 
 function isConfiguredSecretValue(raw: string | undefined): raw is string {
   const trimmed = String(raw || '').trim();
@@ -368,6 +389,8 @@ function mapGithubApiErrorMessage(status: number, context: string): string {
 export interface AppBuildsOrchestratorOptions {
   storeFilePath: string;
   readDefaultVersion: () => string;
+  readHostedApkVersion?: () => string;
+  onAndroidReleaseSucceeded?: () => void;
   fetchImpl?: typeof fetch;
   env?: Record<string, string | undefined>;
   pollCooldownMs?: number;
@@ -377,6 +400,8 @@ export interface AppBuildsOrchestratorOptions {
 export class AppBuildsOrchestrator {
   private readonly storeFilePath: string;
   private readonly readDefaultVersion: () => string;
+  private readonly readHostedApkVersion?: () => string;
+  private readonly onAndroidReleaseSucceeded?: () => void;
   private readonly fetchImpl: typeof fetch;
   private readonly env: Record<string, string | undefined>;
   private readonly pollCooldownMs: number;
@@ -387,6 +412,8 @@ export class AppBuildsOrchestrator {
   constructor(options: AppBuildsOrchestratorOptions) {
     this.storeFilePath = options.storeFilePath;
     this.readDefaultVersion = options.readDefaultVersion;
+    this.readHostedApkVersion = options.readHostedApkVersion;
+    this.onAndroidReleaseSucceeded = options.onAndroidReleaseSucceeded;
     this.fetchImpl = options.fetchImpl || globalThis.fetch;
     this.env = options.env || process.env;
     this.pollCooldownMs = options.pollCooldownMs ?? DEFAULT_POLL_COOLDOWN_MS;
@@ -567,6 +594,112 @@ export class AppBuildsOrchestrator {
     }
   }
 
+  private collectKnownAndroidVersions(history: BuildBatchRecord[]): string[] {
+    const known: string[] = [];
+    const hosted = normalizeBuildSemver(this.readHostedApkVersion?.());
+    if (hosted) known.push(hosted);
+    for (const batch of history) {
+      const st = batch.platforms.android;
+      if (!st || st.status === 'idle') continue;
+      // Count any active, completed, or started run so we never reuse an in-flight or released version
+      if (st.status !== 'failed' || Boolean(st.runId)) {
+        const ver = normalizeBuildSemver(st.version);
+        if (ver) known.push(ver);
+      }
+    }
+    return known;
+  }
+
+  private async fetchGithubReleaseVersions(cfg: GithubBuildConfig): Promise<string[]> {
+    if (!cfg.configured) return [];
+    const apiPath = `/repos/${encodeURIComponent(cfg.repoOwner)}/${encodeURIComponent(
+      cfg.repoName
+    )}/releases?per_page=30`;
+    try {
+      const res = await this.githubRequest(cfg, apiPath);
+      if (!res.ok || !Array.isArray(res.data)) return [];
+      const versions: string[] = [];
+      for (const rel of res.data as GithubReleaseSummary[]) {
+        if (!rel || rel.draft) continue;
+        const ver = normalizeBuildSemver(rel.tag_name);
+        if (ver) versions.push(ver);
+      }
+      return versions;
+    } catch {
+      return [];
+    }
+  }
+
+  private async fetchAndroidReleaseMetadata(
+    cfg: GithubBuildConfig,
+    version: string
+  ): Promise<{
+    releaseTag?: string;
+    releaseUrl?: string;
+    apkDownloadUrl?: string;
+    apkSizeBytes?: number;
+    apkSha256?: string;
+    versionCode?: number;
+  }> {
+    const safeVer = normalizeBuildSemver(version);
+    if (!safeVer || !cfg.configured) return {};
+    const tag = `v${safeVer}`;
+    const apiPath = `/repos/${encodeURIComponent(cfg.repoOwner)}/${encodeURIComponent(
+      cfg.repoName
+    )}/releases/tags/${encodeURIComponent(tag)}`;
+    try {
+      const res = await this.githubRequest(cfg, apiPath);
+      if (!res.ok || !res.data || typeof res.data !== 'object') return {};
+      const rel = res.data as GithubReleaseSummary;
+      const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      const apkAsset = assets.find((a) => a && a.name === 'qismatdraw.apk');
+      const manifestAsset = assets.find((a) => a && a.name === 'release-manifest.json');
+      const safeDownloadUrl = isSafeGithubRunUrl(apkAsset?.browser_download_url);
+      let apkSha256: string | undefined;
+      let versionCode: number | undefined;
+      if (manifestAsset?.browser_download_url && isSafeGithubRunUrl(manifestAsset.browser_download_url)) {
+        try {
+          const mResp = await this.fetchImpl(manifestAsset.browser_download_url, {
+            headers: { Accept: 'application/json', 'User-Agent': 'QismatDraw-Build-Orchestrator' },
+          });
+          if (mResp.ok) {
+            const manifest = (await mResp.json()) as {
+              packageId?: string;
+              signingCertSha256?: string;
+              apkSha256?: string;
+              versionCode?: number;
+            };
+            if (
+              manifest.packageId === 'app.qismatdraw.mobile' &&
+              String(manifest.signingCertSha256 || '').toLowerCase() === PERMANENT_ANDROID_CERT_SHA256
+            ) {
+              if (typeof manifest.apkSha256 === 'string' && /^[a-f0-9]{64}$/i.test(manifest.apkSha256.trim())) {
+                apkSha256 = manifest.apkSha256.trim().toLowerCase();
+              }
+              if (typeof manifest.versionCode === 'number' && Number.isInteger(manifest.versionCode) && manifest.versionCode > 10000) {
+                versionCode = manifest.versionCode;
+              }
+            }
+          }
+        } catch {
+          // Optional manifest fetch failure is non-fatal
+        }
+      }
+      return {
+        releaseTag: tag,
+        releaseUrl: isSafeGithubRunUrl(rel.html_url),
+        apkDownloadUrl: safeDownloadUrl,
+        ...(typeof apkAsset?.size === 'number' && apkAsset.size > 0
+          ? { apkSizeBytes: apkAsset.size }
+          : {}),
+        ...(apkSha256 ? { apkSha256 } : {}),
+        ...(versionCode ? { versionCode } : {}),
+      };
+    } catch {
+      return {};
+    }
+  }
+
   private async refreshPlatformState(
     cfg: GithubBuildConfig,
     batch: BuildBatchRecord,
@@ -697,6 +830,20 @@ export class AppBuildsOrchestrator {
             next.artifactName = verifiedArtifact.name;
             next.artifactSizeBytes = verifiedArtifact.size_in_bytes;
           }
+          if (platform === 'android') {
+            const relMeta = await this.fetchAndroidReleaseMetadata(cfg, next.version);
+            if (relMeta.releaseTag) next.releaseTag = relMeta.releaseTag;
+            if (relMeta.releaseUrl) next.releaseUrl = relMeta.releaseUrl;
+            if (relMeta.apkDownloadUrl) next.apkDownloadUrl = relMeta.apkDownloadUrl;
+            if (relMeta.apkSha256) next.apkSha256 = relMeta.apkSha256;
+            if (relMeta.apkSizeBytes) next.artifactSizeBytes = relMeta.apkSizeBytes;
+            if (relMeta.versionCode) next.buildNumber = relMeta.versionCode;
+            try {
+              this.onAndroidReleaseSucceeded?.();
+            } catch {
+              // Non-fatal cache invalidation callback
+            }
+          }
           next.errorMessage = undefined;
         }
       } else {
@@ -819,6 +966,13 @@ export class AppBuildsOrchestrator {
     const rawHistory = this.readHistory();
     const history = await this.refreshHistoryIfNeeded(rawHistory, cfg, forceRefresh);
     const activeBatch = this.findActiveBatch(history);
+    const baseVer = normalizeBuildSemver(this.readDefaultVersion()) || '1.0.9';
+    const localKnown = this.collectKnownAndroidVersions(history);
+    const ghKnown = cfg.configured ? await this.fetchGithubReleaseVersions(cfg) : [];
+    const nextAndroidVersion = resolveNextAndroidVersion({
+      baseVersion: baseVer,
+      knownVersions: [...localKnown, ...ghKnown],
+    });
     return {
       ok: true,
       configured: cfg.configured,
@@ -831,6 +985,7 @@ export class AppBuildsOrchestrator {
       latestAndroidState: this.findLatestStateForPlatform(history, 'android'),
       latestIosState: this.findLatestStateForPlatform(history, 'ios'),
       history,
+      nextAndroidVersion,
       polledAt: new Date(this.now()).toISOString(),
     };
   }
@@ -889,11 +1044,11 @@ export class AppBuildsOrchestrator {
       };
     }
 
-    const version =
-      input.version !== undefined && String(input.version).trim() !== ''
-        ? normalizeBuildSemver(input.version)
-        : normalizeBuildSemver(this.readDefaultVersion()) || '1.0.9';
-    if (!version) {
+    const hasExplicitVersion = input.version !== undefined && String(input.version).trim() !== '';
+    const requestedVersion = hasExplicitVersion
+      ? normalizeBuildSemver(input.version)
+      : normalizeBuildSemver(this.readDefaultVersion()) || '1.0.9';
+    if (!requestedVersion) {
       return {
         ok: false,
         status: 400,
@@ -903,6 +1058,8 @@ export class AppBuildsOrchestrator {
 
     const includeAndroid = platforms.includes('android');
     const includeIos = platforms.includes('ios');
+    const shouldAutoIncrementAndroid =
+      includeAndroid && (input.autoIncrement === true || (!includeIos && !hasExplicitVersion));
     const exportMethod = normalizeExportMethod(input.exportMethod);
     const uploadToTestflight = Boolean(input.uploadToTestflight);
 
@@ -926,6 +1083,20 @@ export class AppBuildsOrchestrator {
           error: `${busyLabel} already running in batch ${conflictingBatch.batchId} (v${conflictingBatch.version}). Wait for it to finish before starting another.`,
           activeBatch: conflictingBatch,
         };
+      }
+
+      let version = requestedVersion;
+      if (shouldAutoIncrementAndroid) {
+        const localKnown = this.collectKnownAndroidVersions(expired.history);
+        const ghKnown = await this.fetchGithubReleaseVersions(cfg);
+        version = resolveNextAndroidVersion({
+          baseVersion: requestedVersion,
+          knownVersions: [
+            normalizeBuildSemver(this.readDefaultVersion()),
+            ...localKnown,
+            ...ghKnown,
+          ],
+        });
       }
 
       const nowMs = this.now();

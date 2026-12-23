@@ -63,13 +63,55 @@ jobs:
       - name: Resolve release version from package.json
         id: version
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_RELEASE_BATCH_ID: ${{ inputs.release_batch_id }}
         run: |
           set -euo pipefail
           PKG_VER=$(node -p "String(require('./package.json').version || '').trim().replace(/^v/i, '')")
-          RAW_VER="${INPUT_VERSION_NAME:-$PKG_VER}"
-          RESOLVED_VER=$(echo "$RAW_VER" | tr -d '[:space:]' | sed 's/^[vV]//')
+          CLEAN_INPUT=$(echo "${INPUT_VERSION_NAME:-}" | tr -d '[:space:]' | sed 's/^[vV]//')
+          if [ -n "$CLEAN_INPUT" ]; then
+            RESOLVED_VER="$CLEAN_INPUT"
+          else
+            # Auto-increment patch version strictly above the highest existing GitHub Release tag
+            HIGHEST_TAG=""
+            if command -v gh >/dev/null 2>&1 && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+              TAGS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq '.[].tag_name' 2>/dev/null || true)
+              HIGHEST_TAG=$(
+                PKG_VER="$PKG_VER" TAGS_RAW="$TAGS_JSON" node -e "
+                  const re = /^(\\d+)\\.(\\d+)\\.(\\d+)$/;
+                  const parse = (s) => {
+                    const c = String(s || '').trim().replace(/^v/i, '');
+                    const m = c.match(re);
+                    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+                  };
+                  const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+                  const tags = String(process.env.TAGS_RAW || '').split(/\\r?\\n/).map(parse).filter(Boolean);
+                  if (tags.length === 0) process.exit(0);
+                  tags.sort((a, b) => cmp(b, a));
+                  console.log(tags[0].join('.'));
+                " 2>/dev/null || true
+              )
+            fi
+            RESOLVED_VER=$(
+              PKG_VER="$PKG_VER" HIGHEST_TAG="$HIGHEST_TAG" node -e "
+                const re = /^(\\d+)\\.(\\d+)\\.(\\d+)$/;
+                const parse = (s) => {
+                  const c = String(s || '').trim().replace(/^v/i, '');
+                  const m = c.match(re);
+                  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+                };
+                const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+                const pkg = parse(process.env.PKG_VER) || [1, 0, 9];
+                const tag = parse(process.env.HIGHEST_TAG);
+                if (tag && cmp(tag, pkg) >= 0) {
+                  console.log(tag[0] + '.' + tag[1] + '.' + (tag[2] + 1));
+                } else {
+                  console.log(pkg.join('.'));
+                }
+              "
+            )
+          fi
           if ! [[ "$RESOLVED_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Invalid release version '${RESOLVED_VER:-empty}'. Expected semver like 1.0.9."
             exit 1
@@ -329,6 +371,7 @@ jobs:
           fi
 
           # Verify package ID, versionName, and versionCode via aapt2 when available
+          VERSION_CODE=$((10100 + ${GITHUB_RUN_NUMBER:-1}))
           AAPT2_BIN="$(dirname "$APKSIGNER_BIN")/aapt2"
           if [ -x "$AAPT2_BIN" ]; then
             BADGING=$("$AAPT2_BIN" dump badging "artifacts/qismatdraw.apk" | head -n 5 || true)
@@ -337,12 +380,19 @@ jobs:
               echo "::error::Unexpected package ID inside artifacts/qismatdraw.apk! Expected app.qismatdraw.mobile."
               exit 1
             fi
+            if ! echo "$BADGING" | grep -q "versionName='${RESOLVED_VERSION}'"; then
+              echo "::error::Unexpected versionName inside artifacts/qismatdraw.apk! Expected ${RESOLVED_VERSION}."
+              exit 1
+            fi
+            if ! echo "$BADGING" | grep -q "versionCode='${VERSION_CODE}'"; then
+              echo "::error::Unexpected versionCode inside artifacts/qismatdraw.apk! Expected ${VERSION_CODE}."
+              exit 1
+            fi
           fi
 
           APK_SIZE=$(du -h "artifacts/qismatdraw.apk" | cut -f1)
           APK_SIZE_BYTES=$(wc -c < "artifacts/qismatdraw.apk" | tr -d '[:space:]')
           APK_SHA256=$(sha256sum "artifacts/qismatdraw.apk" | awk '{print $1}')
-          VERSION_CODE=$((10100 + ${GITHUB_RUN_NUMBER:-1}))
           RELEASE_TAG="v${RESOLVED_VERSION}"
           APK_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/qismatdraw.apk"
           RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"

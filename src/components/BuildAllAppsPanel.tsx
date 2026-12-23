@@ -43,6 +43,10 @@ interface PlatformBuildState {
   artifactVerified: boolean;
   artifactName?: string;
   artifactSizeBytes?: number;
+  releaseTag?: string;
+  releaseUrl?: string;
+  apkDownloadUrl?: string;
+  apkSha256?: string;
   missingPrerequisites?: string[];
   exportMethod?: string;
   testflightRequested?: boolean;
@@ -85,6 +89,7 @@ interface BuildStatusPayload {
   latestAndroidState?: PlatformBuildState | null;
   latestIosState?: PlatformBuildState | null;
   history: BuildBatchRecord[];
+  nextAndroidVersion?: string;
   polledAt: string;
 }
 
@@ -181,13 +186,20 @@ function formatScopeLabel(platforms?: TargetPlatform[]): string {
   return 'Android + iPhone';
 }
 
-export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) {
+export function BuildAllAppsPanel({
+  targetVersion,
+  onAndroidBuildCompleted,
+}: {
+  targetVersion: string;
+  onAndroidBuildCompleted?: () => void;
+}) {
   const [statusData, setStatusData] = useState<BuildStatusPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [triggerScope, setTriggerScope] = useState<TriggerScope | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
   const triggeringRef = useRef<Set<TriggerScope>>(new Set());
+  const lastNotifiedAndroidBatchRef = useRef<string>('');
 
   const getAuthHeader = useCallback(async (): Promise<Record<string, string> | null> => {
     const token = await auth.currentUser?.getIdToken().catch(() => '');
@@ -239,6 +251,22 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
   const androidRunning = isPlatformActive(statusData?.activeAndroidBatch?.platforms.android);
   const iosRunning = isPlatformActive(statusData?.activeIosBatch?.platforms.ios);
   const anyRunning = androidRunning || iosRunning;
+  const nextAndroidVersion = statusData?.nextAndroidVersion || '';
+
+  useEffect(() => {
+    if (!onAndroidBuildCompleted) return;
+    if (
+      androidState?.status === 'succeeded' &&
+      androidState.artifactVerified &&
+      androidState.version
+    ) {
+      const marker = `${androidState.version}:${androidState.buildNumber || 0}:${androidState.completedAt || ''}`;
+      if (lastNotifiedAndroidBatchRef.current && lastNotifiedAndroidBatchRef.current !== marker) {
+        onAndroidBuildCompleted();
+      }
+      lastNotifiedAndroidBatchRef.current = marker;
+    }
+  }, [androidState, onAndroidBuildCompleted]);
 
   useEffect(() => {
     if (!anyRunning) return;
@@ -268,7 +296,7 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
 
     const payload =
       scope === 'android'
-        ? { version: targetVersion }
+        ? { autoIncrement: true }
         : {
             version: targetVersion,
             exportMethod: 'app-store',
@@ -400,18 +428,43 @@ export function BuildAllAppsPanel({ targetVersion }: { targetVersion: string }) 
 
         <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
           <span className="font-mono-tabular font-semibold text-zinc-800">
-            v{state?.version || targetVersion}
-            {state?.buildNumber ? ` (build #${state.buildNumber})` : ''}
+            v{state?.version || (platform === 'android' ? nextAndroidVersion || targetVersion : targetVersion)}
+            {state?.buildNumber ? ` (code ${state.buildNumber})` : ''}
           </span>
           <span className="text-zinc-500 font-mono-tabular">{progressPct}%</span>
         </div>
 
+        {platform === 'android' && nextAndroidVersion && (
+          <div className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5 self-start">
+            Next auto-version: v{nextAndroidVersion} (auto-increments versionName &amp; versionCode)
+          </div>
+        )}
+
         <div className="text-[11px] text-zinc-600 break-words">
           {state?.currentStep ||
             (platform === 'android'
-              ? 'Builds signed Release APK & AAB independently.'
+              ? 'Builds signed Release APK & AAB with automatic version bump.'
               : 'Builds signed iOS .ipa on macOS runner independently.')}
         </div>
+
+        {platform === 'android' && state?.status === 'succeeded' && state.releaseTag && (
+          <div className="flex flex-wrap items-center gap-2 text-[10px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-md px-2 py-1">
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+              GitHub {state.releaseTag} ready — click Publish New Update below to notify customers.
+            </span>
+            {isSafeGithubUrl(state.releaseUrl) && (
+              <a
+                href={isSafeGithubUrl(state.releaseUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-blue-700 hover:underline inline-flex items-center gap-0.5 ml-auto"
+              >
+                Release <ExternalLink className="w-2.5 h-2.5" />
+              </a>
+            )}
+          </div>
+        )}
 
         {platform === 'ios' && (
           <div

@@ -281,9 +281,26 @@ export function AppUpdatePrompt({
       });
       reportStatus('updating');
 
-      const apkSize = mobileConfig?.androidApkSizeBytes || effectiveVersionInfo?.androidApkSizeBytes || 0;
+      const matchingConfig =
+        mobileConfig && mobileConfig.androidApkBundledVersion === updateInfo.latestVersion
+          ? mobileConfig
+          : null;
+      const matchingVerInfo =
+        effectiveVersionInfo && effectiveVersionInfo.androidApkBundledVersion === updateInfo.latestVersion
+          ? effectiveVersionInfo
+          : null;
+      const apkSize =
+        matchingVerInfo?.androidApkSizeBytes ||
+        matchingConfig?.androidApkSizeBytes ||
+        mobileConfig?.androidApkSizeBytes ||
+        effectiveVersionInfo?.androidApkSizeBytes ||
+        0;
       const expectedSha256 =
-        mobileConfig?.androidApkSha256 || effectiveVersionInfo?.androidApkSha256 || '';
+        matchingVerInfo?.androidApkSha256 ||
+        matchingConfig?.androidApkSha256 ||
+        mobileConfig?.androidApkSha256 ||
+        effectiveVersionInfo?.androidApkSha256 ||
+        '';
       const rawDirectApkUrl =
         updateInfo.directApkUrl && !updateInfo.directApkUrl.endsWith('/')
           ? updateInfo.directApkUrl
@@ -405,7 +422,7 @@ export function AppUpdatePrompt({
             </div>
             <div className="min-w-0">
               <div className="text-xs font-extrabold leading-tight truncate">
-                A New Version Is Available · v{updateInfo.latestVersion}
+                Update Available · v{updateInfo.latestVersion}
               </div>
               <div className="text-[11px] text-white/80 leading-tight truncate">
                 Current: v{updateInfo.installedVersion}
@@ -436,7 +453,7 @@ export function AppUpdatePrompt({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="A New Version of Qismat Draw Is Available"
+      aria-label="Update Available"
       className="fixed inset-0 z-[70] bg-zinc-950/65 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div className="bg-white rounded-3xl max-w-sm w-full overflow-hidden shadow-2xl border border-zinc-200">
@@ -461,8 +478,11 @@ export function AppUpdatePrompt({
             </span>
           </div>
           <h2 className="text-lg font-extrabold font-display tracking-tight leading-snug">
-            A New Version of Qismat Draw Is Available!
+            Update Available
           </h2>
+          <p className="text-xs text-white/85 mt-0.5">
+            Qismat Draw v{updateInfo.latestVersion} is ready to install.
+          </p>
           <div className="mt-2.5 inline-flex items-center gap-2 text-xs font-mono-tabular bg-white/15 px-3 py-1 rounded-full">
             <span className="opacity-85">Current: v{updateInfo.installedVersion}</span>
             <span>→</span>

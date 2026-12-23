@@ -542,6 +542,9 @@ export function AdminDashboard({
 
   const [hostedApkMeta, setHostedApkMeta] = useState<{
     version: string;
+    versionCode?: number;
+    source?: 'github_release' | 'hosted_apk';
+    releaseTag?: string;
     sizeBytes: number;
     url: string;
     available: boolean;
@@ -655,6 +658,9 @@ export function AdminDashboard({
       if (cfgRes.status === 'fulfilled') {
         setHostedApkMeta({
           version: normalizeAppVersion(cfgRes.value.androidApkVersion),
+          versionCode: cfgRes.value.androidVersionCode || 0,
+          source: cfgRes.value.androidApkSource,
+          releaseTag: cfgRes.value.androidReleaseTag || '',
           sizeBytes: cfgRes.value.androidApkSizeBytes || 0,
           url: cfgRes.value.androidApkUrl || '',
           available: Boolean(cfgRes.value.androidApkAvailable),
@@ -1687,6 +1693,9 @@ export function AdminDashboard({
 
       setHostedApkMeta({
         version: hostedVer,
+        versionCode: liveCfg.androidVersionCode || 0,
+        source: liveCfg.androidApkSource,
+        releaseTag: liveCfg.androidReleaseTag || '',
         sizeBytes: liveCfg.androidApkSizeBytes || 0,
         url: hostedUrl,
         available: Boolean(liveCfg.androidApkAvailable),
@@ -1700,20 +1709,27 @@ export function AdminDashboard({
         return;
       }
 
-      try {
-        const headResp = await fetch(hostedUrl, { method: 'HEAD', cache: 'no-store' });
-        const ct = (headResp.headers.get('content-type') || '').toLowerCase();
-        if (!headResp.ok || ct.includes('text/html') || ct.includes('application/json')) {
+      const isServerVerifiedGithubRelease =
+        liveCfg.androidApkSource === 'github_release' &&
+        Boolean(liveCfg.androidApkSha256) &&
+        hostedUrl.startsWith('https://github.com/');
+
+      if (!isServerVerifiedGithubRelease) {
+        try {
+          const headResp = await fetch(hostedUrl, { method: 'HEAD', cache: 'no-store' });
+          const ct = (headResp.headers.get('content-type') || '').toLowerCase();
+          if (!headResp.ok || ct.includes('text/html') || ct.includes('application/json')) {
+            setFeedback(
+              `Cannot publish Android update: download URL ${hostedUrl} did not return a valid APK (HTTP ${headResp.status}${ct ? `, ${ct}` : ''}).`
+            );
+            return;
+          }
+        } catch {
           setFeedback(
-            `Cannot publish Android update: download URL ${hostedUrl} did not return a valid APK (HTTP ${headResp.status}${ct ? `, ${ct}` : ''}).`
+            `Cannot publish Android update: could not verify download URL ${hostedUrl}. Check server connectivity and try again.`
           );
           return;
         }
-      } catch {
-        setFeedback(
-          `Cannot publish Android update: could not verify download URL ${hostedUrl}. Check server connectivity and try again.`
-        );
-        return;
       }
 
       if (compareSemver(cleanLatest, hostedVer) > 0) {
@@ -5813,9 +5829,16 @@ export function AdminDashboard({
                       <div className="text-[11px] font-semibold text-zinc-500">Android</div>
                       <div className="font-mono-tabular font-bold text-zinc-900">
                         v{hostedApkMeta?.version || detectedVersion}
+                        {hostedApkMeta?.versionCode ? (
+                          <span className="ml-1 text-[10px] font-semibold text-zinc-500">
+                            (code {hostedApkMeta.versionCode})
+                          </span>
+                        ) : null}
                       </div>
                       <div className="text-[10px] text-zinc-500">
-                        Verified signed APK (direct download &amp; auto-update)
+                        {hostedApkMeta?.source === 'github_release'
+                          ? `Verified GitHub Release ${hostedApkMeta.releaseTag || ''} (auto-synced)`
+                          : 'Verified signed APK (direct download & auto-update)'}
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
@@ -5916,7 +5939,10 @@ export function AdminDashboard({
                   </div>
 
                   {/* Centralized Build & Update All Apps Orchestration Panel */}
-                  <BuildAllAppsPanel targetVersion={detectedVersion} />
+                  <BuildAllAppsPanel
+                    targetVersion={detectedVersion}
+                    onAndroidBuildCompleted={() => void refreshLiveReleaseDiagnostics()}
+                  />
 
                   {/* Single Primary Action: Publish New Update (+ Gateway Form Save) */}
                   <div className="flex flex-wrap items-center gap-3">

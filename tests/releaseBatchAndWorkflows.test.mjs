@@ -5,12 +5,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PLATFORM_BUILD_PREREQUISITES,
+  bumpPatchSemver,
+  compareBuildSemver,
   createReleaseBatchId,
   isSafeReleaseBatchId,
   isSafeSemver,
   normalizeBuildSemver,
   normalizePlatformManifestSummary,
   normalizeReleaseBatchId,
+  resolveNextAndroidVersion,
 } from '../src/lib/releaseBatch.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -145,4 +148,50 @@ test('AdminDashboard clarifies Web/PWA live settings while preserving Publish Ne
   assert.ok(adminSrc.includes("Publish New Update"));
   assert.ok(adminSrc.includes('Save Payment Settings'));
   assert.ok(adminSrc.includes('Native iOS IPA not published'));
+});
+
+test('automatic Android versioning bumps patch strictly above package.json, hosted APK, and GitHub tags', () => {
+  assert.equal(compareBuildSemver('1.0.10', '1.0.9'), 1);
+  assert.equal(compareBuildSemver('1.0.9', '1.0.9'), 0);
+  assert.equal(compareBuildSemver('1.0.9', '1.0.10'), -1);
+
+  assert.equal(bumpPatchSemver('1.0.9'), '1.0.10');
+  assert.equal(bumpPatchSemver('1.0.99'), '1.0.100');
+  assert.throws(() => bumpPatchSemver('invalid'));
+
+  assert.equal(resolveNextAndroidVersion({ baseVersion: '1.0.9', knownVersions: [] }), '1.0.10');
+  assert.equal(
+    resolveNextAndroidVersion({ baseVersion: '1.0.9', knownVersions: ['1.0.9'] }),
+    '1.0.10'
+  );
+  assert.equal(
+    resolveNextAndroidVersion({ baseVersion: '1.0.9', knownVersions: ['1.0.9', '1.0.10'] }),
+    '1.0.11'
+  );
+  assert.equal(
+    resolveNextAndroidVersion({ baseVersion: '1.1.0', knownVersions: ['1.0.9', '1.0.12'] }),
+    '1.1.0'
+  );
+  assert.equal(
+    resolveNextAndroidVersion({ baseVersion: '1.1.0', knownVersions: ['1.0.9', '1.1.0'] }),
+    '1.1.1'
+  );
+
+  const androidWf = fs.readFileSync(
+    path.join(rootDir, '.github', 'workflows', 'build-android-apk.yml'),
+    'utf8'
+  );
+  assert.ok(androidWf.includes('releases?per_page=30'));
+  assert.ok(androidWf.includes("versionName='${RESOLVED_VERSION}'"));
+  assert.ok(androidWf.includes("versionCode='${VERSION_CODE}'"));
+  assert.ok(androidWf.includes("name='app.qismatdraw.mobile'"));
+  assert.ok(androidWf.includes('b53167953273011b46a9a519654d6870dc570d3014d4c2074f1d1ff331542fb3'));
+  assert.ok(androidWf.includes('ANDROID_VERSION_CODE=$((10100 + ${GITHUB_RUN_NUMBER:-1}))'));
+
+  const promptSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'AppUpdatePrompt.tsx'),
+    'utf8'
+  );
+  assert.ok(promptSrc.includes('Update Available'));
+  assert.ok(promptSrc.includes('Update Now'));
 });

@@ -4353,6 +4353,7 @@ async function startServer() {
     sizeBytes: number;
     mtimeMs: number;
     versionName: string;
+    versionCode: number;
   } | null = null;
 
   let cachedApkSha256Meta: {
@@ -4388,22 +4389,26 @@ async function startServer() {
     }
   };
 
-  const extractApkManifestVersionName = (
+  const extractApkManifestVersionMeta = (
     fullPath: string,
     sizeBytes: number,
     mtimeMs: number
-  ): string => {
-    if (!fullPath || sizeBytes <= 0) return '';
+  ): { versionName: string; versionCode: number } => {
+    if (!fullPath || sizeBytes <= 0) return { versionName: '', versionCode: 0 };
     if (
       cachedApkVersionMeta &&
       cachedApkVersionMeta.fullPath === fullPath &&
       cachedApkVersionMeta.sizeBytes === sizeBytes &&
       cachedApkVersionMeta.mtimeMs === mtimeMs
     ) {
-      return cachedApkVersionMeta.versionName;
+      return {
+        versionName: cachedApkVersionMeta.versionName,
+        versionCode: cachedApkVersionMeta.versionCode,
+      };
     }
 
     let extracted = '';
+    let extractedCode = 0;
     try {
       const buf = fs.readFileSync(fullPath);
       let eocdOffset = buf.length - 22;
@@ -4480,7 +4485,8 @@ async function startServer() {
                   const rawValIdx = axml.readInt32LE(ap + 8);
                   const valType = axml[ap + 15];
                   const valData = axml.readInt32LE(ap + 16);
-                  if (strings[attrNameIdx] === 'versionName') {
+                  const attrName = strings[attrNameIdx];
+                  if (attrName === 'versionName') {
                     const candidate =
                       rawValIdx >= 0
                         ? strings[rawValIdx]
@@ -4491,10 +4497,11 @@ async function startServer() {
                     if (/^[0-9]+\.[0-9]+(\.[0-9]+)?$/.test(cleaned)) {
                       extracted = cleaned;
                     }
-                    break;
+                  } else if (attrName === 'versionCode' && (valType === 0x10 || valType === 0x11)) {
+                    if (valData > 0) extractedCode = valData;
                   }
                 }
-                if (extracted) break;
+                if (extracted || extractedCode > 0) break;
               }
             }
             off += chunkSize;
@@ -4503,6 +4510,7 @@ async function startServer() {
       }
     } catch {
       extracted = '';
+      extractedCode = 0;
     }
 
     cachedApkVersionMeta = {
@@ -4510,8 +4518,210 @@ async function startServer() {
       sizeBytes,
       mtimeMs,
       versionName: extracted,
+      versionCode: extractedCode,
     };
-    return extracted;
+    return { versionName: extracted, versionCode: extractedCode };
+  };
+
+  const extractApkManifestVersionName = (
+    fullPath: string,
+    sizeBytes: number,
+    mtimeMs: number
+  ): string => extractApkManifestVersionMeta(fullPath, sizeBytes, mtimeMs).versionName;
+
+  interface VerifiedGithubAndroidRelease {
+    version: string;
+    versionCode: number;
+    releaseTag: string;
+    releaseUrl: string;
+    apkDownloadUrl: string;
+    apkSizeBytes: number;
+    apkSha256: string;
+  }
+
+  let cachedGithubAndroidRelease: {
+    release: VerifiedGithubAndroidRelease | null;
+    fetchedAtMs: number;
+  } = { release: null, fetchedAtMs: 0 };
+
+  const PERMANENT_ANDROID_CERT_SHA256 =
+    'b53167953273011b46a9a519654d6870dc570d3014d4c2074f1d1ff331542fb3';
+
+  const compareServerSemver = (a: string, b: string): number => {
+    const parse = (s: string) =>
+      String(s || '')
+        .trim()
+        .replace(/^v/i, '')
+        .split('.')
+        .map((n) => parseInt(n, 10) || 0);
+    const pa = parse(a);
+    const pb = parse(b);
+    for (let i = 0; i < 3; i++) {
+      if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+      if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+  };
+
+  const fetchLatestVerifiedGithubAndroidRelease = async (
+    force = false
+  ): Promise<VerifiedGithubAndroidRelease | null> => {
+    const now = Date.now();
+    const ttlMs = cachedGithubAndroidRelease.release ? 60_000 : 30_000;
+    if (!force && cachedGithubAndroidRelease.fetchedAtMs > 0 && now - cachedGithubAndroidRelease.fetchedAtMs < ttlMs) {
+      return cachedGithubAndroidRelease.release;
+    }
+
+    const rawOwner = String(process.env.GITHUB_REPO_OWNER || 'qismatdraw789-byte').trim();
+    const rawRepo = String(process.env.GITHUB_REPO_NAME || 'Qismat-Draw').trim();
+    const owner = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(rawOwner) ? rawOwner : 'qismatdraw789-byte';
+    const repo = /^[A-Za-z0-9._-]{1,100}$/.test(rawRepo) ? rawRepo : 'Qismat-Draw';
+    const ghToken = String(process.env.GITHUB_TOKEN || '').trim();
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'QismatDraw-Release-Sync',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (ghToken && !ghToken.startsWith('MY_')) {
+      headers.Authorization = `Bearer ${ghToken}`;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const relResp = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`,
+        { headers, signal: controller.signal }
+      );
+      if (!relResp.ok) {
+        cachedGithubAndroidRelease = { release: cachedGithubAndroidRelease.release, fetchedAtMs: now };
+        return cachedGithubAndroidRelease.release;
+      }
+      const rel = (await relResp.json()) as {
+        tag_name?: string;
+        html_url?: string;
+        draft?: boolean;
+        assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
+      };
+      if (rel?.draft || !Array.isArray(rel?.assets)) {
+        cachedGithubAndroidRelease = { release: null, fetchedAtMs: now };
+        return null;
+      }
+      const apkAsset = rel.assets.find((a) => a && a.name === 'qismatdraw.apk');
+      const manifestAsset = rel.assets.find((a) => a && a.name === 'release-manifest.json');
+      if (
+        !apkAsset?.browser_download_url ||
+        !manifestAsset?.browser_download_url ||
+        typeof apkAsset.size !== 'number' ||
+        apkAsset.size < 1_000_000
+      ) {
+        cachedGithubAndroidRelease = { release: null, fetchedAtMs: now };
+        return null;
+      }
+      const expectedPrefix = `https://github.com/${owner}/${repo}/releases/download/`;
+      if (
+        !apkAsset.browser_download_url.startsWith(expectedPrefix) ||
+        !manifestAsset.browser_download_url.startsWith(expectedPrefix)
+      ) {
+        cachedGithubAndroidRelease = { release: null, fetchedAtMs: now };
+        return null;
+      }
+
+      const mResp = await fetch(manifestAsset.browser_download_url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'QismatDraw-Release-Sync' },
+        signal: controller.signal,
+      });
+      if (!mResp.ok) {
+        cachedGithubAndroidRelease = { release: cachedGithubAndroidRelease.release, fetchedAtMs: now };
+        return cachedGithubAndroidRelease.release;
+      }
+      const manifest = (await mResp.json()) as {
+        version?: string;
+        versionCode?: number;
+        packageId?: string;
+        signingCertSha256?: string;
+        apkSha256?: string;
+        apkSizeBytes?: number;
+        releaseTag?: string;
+        releaseUrl?: string;
+      };
+      const ver = normalizeServerSemver(manifest.version || rel.tag_name);
+      const code = Number(manifest.versionCode || 0);
+      const sha = String(manifest.apkSha256 || '').trim().toLowerCase();
+      if (
+        !ver ||
+        !Number.isInteger(code) ||
+        code < 10000 ||
+        manifest.packageId !== 'app.qismatdraw.mobile' ||
+        String(manifest.signingCertSha256 || '').trim().toLowerCase() !== PERMANENT_ANDROID_CERT_SHA256 ||
+        !/^[a-f0-9]{64}$/.test(sha)
+      ) {
+        cachedGithubAndroidRelease = { release: null, fetchedAtMs: now };
+        return null;
+      }
+
+      const verified: VerifiedGithubAndroidRelease = {
+        version: ver,
+        versionCode: code,
+        releaseTag: `v${ver}`,
+        releaseUrl:
+          typeof rel.html_url === 'string' && rel.html_url.startsWith(`https://github.com/${owner}/${repo}/releases/tag/`)
+            ? rel.html_url
+            : `https://github.com/${owner}/${repo}/releases/tag/v${ver}`,
+        apkDownloadUrl: apkAsset.browser_download_url,
+        apkSizeBytes: apkAsset.size,
+        apkSha256: sha,
+      };
+      cachedGithubAndroidRelease = { release: verified, fetchedAtMs: now };
+      return verified;
+    } catch {
+      cachedGithubAndroidRelease = { release: cachedGithubAndroidRelease.release, fetchedAtMs: now };
+      return cachedGithubAndroidRelease.release;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const resolveEffectiveAndroidApkInfo = async (force = false) => {
+    const localApk = resolveLocalPackage('.apk');
+    const localMeta = extractApkManifestVersionMeta(
+      localApk.fullPath,
+      localApk.sizeBytes,
+      localApk.mtimeMs
+    );
+    const localSha256 = computeApkSha256Hex(
+      localApk.fullPath,
+      localApk.sizeBytes,
+      localApk.mtimeMs
+    );
+    const ghRel = await fetchLatestVerifiedGithubAndroidRelease(force);
+    const ghIsNewer = Boolean(
+      ghRel &&
+        (!localMeta.versionName ||
+          compareServerSemver(ghRel.version, localMeta.versionName) > 0 ||
+          (compareServerSemver(ghRel.version, localMeta.versionName) === 0 &&
+            ghRel.versionCode > localMeta.versionCode))
+    );
+    if (ghIsNewer && ghRel) {
+      return {
+        versionName: ghRel.version,
+        versionCode: ghRel.versionCode,
+        url: ghRel.apkDownloadUrl,
+        sizeBytes: ghRel.apkSizeBytes,
+        sha256: ghRel.apkSha256,
+        source: 'github_release' as const,
+        releaseTag: ghRel.releaseTag,
+      };
+    }
+    return {
+      versionName: localMeta.versionName,
+      versionCode: localMeta.versionCode,
+      url: localApk.filename ? `/downloads/${encodeURIComponent(localApk.filename)}` : '',
+      sizeBytes: localApk.sizeBytes,
+      sha256: localSha256,
+      source: 'hosted_apk' as const,
+      releaseTag: localMeta.versionName ? `v${localMeta.versionName}` : '',
+    };
   };
 
   interface ServerAppReleaseDoc {
@@ -4658,14 +4868,11 @@ async function startServer() {
 
   app.get('/api/app-version', async (req: Request, res: Response) => {
     const force = req.query.force === '1' || req.query.force === 'true';
-    const [releaseDoc] = await Promise.all([hydrateAppReleaseFromFirestore(force)]);
+    const [releaseDoc, effectiveApk] = await Promise.all([
+      hydrateAppReleaseFromFirestore(force),
+      resolveEffectiveAndroidApkInfo(force),
+    ]);
     const webMeta = readBuiltWebVersionMeta();
-    const localApk = resolveLocalPackage('.apk');
-    const localApkBundledVersion = extractApkManifestVersionName(
-      localApk.fullPath,
-      localApk.sizeBytes,
-      localApk.mtimeMs
-    );
     const latestVersion = releaseDoc?.latestVersion || webMeta.version;
     const androidVersion = releaseDoc?.androidVersion || latestVersion;
     const iosVersion = releaseDoc?.iosVersion || latestVersion;
@@ -4692,14 +4899,13 @@ async function startServer() {
           ? releaseDoc.androidApkUrl
           : '') ||
         String(process.env.ANDROID_APK_URL || '').trim() ||
-        (localApk.filename ? `/downloads/${encodeURIComponent(localApk.filename)}` : ''),
-      androidApkBundledVersion: localApkBundledVersion || '',
-      androidApkSizeBytes: localApk.sizeBytes,
-      androidApkSha256: computeApkSha256Hex(
-        localApk.fullPath,
-        localApk.sizeBytes,
-        localApk.mtimeMs
-      ),
+        effectiveApk.url,
+      androidApkBundledVersion: effectiveApk.versionName || '',
+      androidVersionCode: effectiveApk.versionCode || 0,
+      androidApkSizeBytes: effectiveApk.sizeBytes,
+      androidApkSha256: effectiveApk.sha256,
+      androidApkSource: effectiveApk.source,
+      androidReleaseTag: effectiveApk.releaseTag,
       iosAppStoreUrl: releaseDoc?.iosAppStoreUrl || String(process.env.IOS_APP_STORE_URL || '').trim(),
       publishedAtMs: releaseDoc?.publishedAtMs || 0,
       checkedAt: new Date().toISOString(),
@@ -4775,23 +4981,20 @@ async function startServer() {
     }
   });
 
-  app.get('/api/mobile-app/config', async (_req: Request, res: Response) => {
-    const releaseDoc = await hydrateAppReleaseFromFirestore(false);
+  app.get('/api/mobile-app/config', async (req: Request, res: Response) => {
+    const force = req.query.force === '1' || req.query.force === 'true';
+    const [releaseDoc, effectiveApk] = await Promise.all([
+      hydrateAppReleaseFromFirestore(force),
+      resolveEffectiveAndroidApkInfo(force),
+    ]);
     const webMeta = readBuiltWebVersionMeta();
     const envApkUrl = String(process.env.ANDROID_APK_URL || '').trim();
-    const localApk = resolveLocalPackage('.apk');
-    const localApkBundledVersion = extractApkManifestVersionName(
-      localApk.fullPath,
-      localApk.sizeBytes,
-      localApk.mtimeMs
-    );
-    const androidApkUrl =
-      envApkUrl || (localApk.filename ? `/downloads/${encodeURIComponent(localApk.filename)}` : '');
+    const androidApkUrl = envApkUrl || effectiveApk.url;
     const androidApkAvailable = Boolean(androidApkUrl);
     const fallbackAppVersion = String(process.env.MOBILE_APP_VERSION || '1.0.9').trim();
     const effectiveAndroidApkVersion = envApkUrl
       ? releaseDoc?.androidVersion || fallbackAppVersion
-      : localApkBundledVersion || releaseDoc?.androidVersion || fallbackAppVersion;
+      : effectiveApk.versionName || releaseDoc?.androidVersion || fallbackAppVersion;
 
     const envIpaUrl = String(process.env.IOS_IPA_URL || '').trim();
     const localIpa = resolveLocalPackage('.ipa');
@@ -4815,14 +5018,13 @@ async function startServer() {
         iosBundleId: String(process.env.IOS_BUNDLE_ID || 'app.qismatdraw.mobile').trim(),
         androidApkUrl,
         androidApkAvailable,
-        androidApkSizeBytes: localApk.sizeBytes,
-        androidApkSha256: computeApkSha256Hex(
-          localApk.fullPath,
-          localApk.sizeBytes,
-          localApk.mtimeMs
-        ),
+        androidApkSizeBytes: effectiveApk.sizeBytes,
+        androidApkSha256: effectiveApk.sha256,
+        androidApkSource: envApkUrl ? 'hosted_apk' : effectiveApk.source,
+        androidReleaseTag: effectiveApk.releaseTag,
+        androidVersionCode: effectiveApk.versionCode || 0,
         androidApkVersion: effectiveAndroidApkVersion,
-        androidApkBundledVersion: localApkBundledVersion || effectiveAndroidApkVersion,
+        androidApkBundledVersion: effectiveApk.versionName || effectiveAndroidApkVersion,
         androidPlayStoreUrl: releaseDoc?.androidPlayStoreUrl || '',
         iosAppVersion: releaseDoc?.iosVersion || fallbackAppVersion,
         iosAppStoreUrl:
@@ -5522,6 +5724,17 @@ async function startServer() {
   const appBuildsOrchestrator = new AppBuildsOrchestrator({
     storeFilePath: path.join(path.dirname(pushDevicesFile), 'app-build-batches.json'),
     readDefaultVersion: () => readBuiltWebVersionMeta().version,
+    readHostedApkVersion: () => {
+      const localApk = resolveLocalPackage('.apk');
+      return extractApkManifestVersionName(
+        localApk.fullPath,
+        localApk.sizeBytes,
+        localApk.mtimeMs
+      );
+    },
+    onAndroidReleaseSucceeded: () => {
+      cachedGithubAndroidRelease = { release: null, fetchedAtMs: 0 };
+    },
   });
 
   const handleAdminBuildTrigger = async (
@@ -5538,12 +5751,22 @@ async function startServer() {
       }
       const body = (req.body || {}) as {
         version?: unknown;
+        autoIncrement?: unknown;
         platforms?: unknown;
         exportMethod?: unknown;
         uploadToTestflight?: unknown;
       };
+      const isAndroidOnly =
+        forcedPlatforms?.length === 1 && forcedPlatforms[0] === 'android';
+      const autoIncrement =
+        typeof body.autoIncrement === 'boolean'
+          ? body.autoIncrement
+          : isAndroidOnly
+            ? true
+            : undefined;
       const result = await appBuildsOrchestrator.triggerAll({
         version: typeof body.version === 'string' ? body.version : undefined,
+        autoIncrement,
         platforms: forcedPlatforms ?? body.platforms,
         exportMethod: typeof body.exportMethod === 'string' ? body.exportMethod : undefined,
         uploadToTestflight: body.uploadToTestflight === true,

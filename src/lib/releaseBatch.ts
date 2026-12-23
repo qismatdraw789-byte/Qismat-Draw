@@ -117,6 +117,59 @@ export function isSafeSemver(raw?: string | null): boolean {
   return normalizeBuildSemver(raw).length > 0;
 }
 
+export function compareBuildSemver(a?: string | null, b?: string | null): number {
+  const normA = normalizeBuildSemver(a);
+  const normB = normalizeBuildSemver(b);
+  if (!normA && !normB) return 0;
+  if (!normA) return -1;
+  if (!normB) return 1;
+  const partsA = normA.split('.').map((n) => parseInt(n, 10) || 0);
+  const partsB = normB.split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if (partsA[i] > partsB[i]) return 1;
+    if (partsA[i] < partsB[i]) return -1;
+  }
+  return 0;
+}
+
+export function bumpPatchSemver(raw?: string | null): string {
+  const norm = normalizeBuildSemver(raw);
+  if (!norm) {
+    throw new Error(`Cannot bump invalid semver version: ${String(raw ?? '')}`);
+  }
+  const [major, minor, patch] = norm.split('.').map((n) => parseInt(n, 10) || 0);
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+/**
+ * Picks the next Android versionName strictly higher than previously released/built versions.
+ * - If any known version is >= baseVersion, bumps patch from the highest known version.
+ * - If baseVersion is strictly greater than all known versions, keeps baseVersion (honors manual minor/major bump).
+ * - If no known versions exist yet, bumps patch from baseVersion so the new build exceeds installed devices.
+ */
+export function resolveNextAndroidVersion(params: {
+  baseVersion?: string | null;
+  knownVersions?: ReadonlyArray<string | null | undefined>;
+}): string {
+  const base = normalizeBuildSemver(params.baseVersion) || '1.0.9';
+  const validKnown = Array.isArray(params.knownVersions)
+    ? params.knownVersions.map((v) => normalizeBuildSemver(v)).filter(Boolean)
+    : [];
+  if (validKnown.length === 0) {
+    return bumpPatchSemver(base);
+  }
+  let highestKnown = validKnown[0];
+  for (const candidate of validKnown) {
+    if (compareBuildSemver(candidate, highestKnown) > 0) {
+      highestKnown = candidate;
+    }
+  }
+  if (compareBuildSemver(highestKnown, base) >= 0) {
+    return bumpPatchSemver(highestKnown);
+  }
+  return base;
+}
+
 export function normalizeReleaseBatchId(raw?: string | null): string {
   const cleaned = String(raw ?? '').trim();
   return RELEASE_BATCH_ID_REGEX.test(cleaned) ? cleaned : '';

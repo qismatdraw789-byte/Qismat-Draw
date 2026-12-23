@@ -13,6 +13,9 @@ export interface MobileAppConfig {
   androidApkAvailable: boolean;
   androidApkSizeBytes: number;
   androidApkSha256?: string;
+  androidApkSource?: 'github_release' | 'hosted_apk';
+  androidReleaseTag?: string;
+  androidVersionCode?: number;
   androidApkVersion: string;
   androidApkBundledVersion?: string;
   iosIpaUrl: string;
@@ -154,6 +157,7 @@ export function computeAndroidUpdateState(params: {
   publicShareOrigin?: string;
   serverApkVersion?: string;
   serverApkUrl?: string;
+  serverApkSource?: 'github_release' | 'hosted_apk';
   serverConfigChecked?: boolean;
   installedVersion?: string;
 }): AndroidUpdateState {
@@ -172,11 +176,21 @@ export function computeAndroidUpdateState(params: {
       !isSelfHostedDefaultUpdateUrl(params.serverApkUrl)
   );
   const usesExternalApkHost = hasExternalUpdateUrl || hasExternalServerApk;
+  const isUnpublishedGithubRelease = Boolean(
+    params.serverApkSource === 'github_release' &&
+      srvVersion &&
+      fsVersion &&
+      compareSemver(srvVersion, fsVersion) > 0
+  );
 
   let latestVersion = '';
   let hasUpdate = false;
 
-  if (usesExternalApkHost) {
+  if (isUnpublishedGithubRelease) {
+    // Keep customers on the manually published version until Admin clicks Publish New Update.
+    latestVersion = fsVersion;
+    hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, installedVersion) > 0);
+  } else if (usesExternalApkHost) {
     if (fsVersion && srvVersion) {
       latestVersion = compareSemver(fsVersion, srvVersion) >= 0 ? fsVersion : srvVersion;
     } else {
@@ -1269,7 +1283,12 @@ export async function startSameWindowApkUpdate(params: {
   if (useNativeDownloadsFolder || useNativeInstaller) {
     const isServerReportedApkCandidate = (candidateUrl: string): boolean => {
       const normalized = candidateUrl.toLowerCase();
-      return normalized.includes('qismatdraw.ai.studio/downloads/') || normalized.startsWith('/downloads/');
+      return (
+        normalized.includes('qismatdraw.ai.studio/downloads/') ||
+        normalized.startsWith('/downloads/') ||
+        (Boolean(updateInfo.directApkUrl) &&
+          normalized === updateInfo.directApkUrl.trim().toLowerCase())
+      );
     };
 
     const runSingleNativeAttempt = (rawUrl: string) => {
@@ -1525,7 +1544,7 @@ export async function fetchMobileAppConfig(force = false): Promise<MobileAppConf
       ? window.setTimeout(() => controller.abort(), 6000)
       : undefined;
 
-  inflightPromise = fetch('/api/mobile-app/config', {
+  inflightPromise = fetch(`/api/mobile-app/config${force ? '?force=1' : ''}`, {
     credentials: 'include',
     cache: 'no-store',
     headers: { Accept: 'application/json' },
@@ -1752,8 +1771,11 @@ export interface AppVersionApiResponse {
   androidPlayStoreUrl: string;
   androidApkUrl: string;
   androidApkBundledVersion?: string;
+  androidVersionCode?: number;
   androidApkSizeBytes?: number;
   androidApkSha256?: string;
+  androidApkSource?: 'github_release' | 'hosted_apk';
+  androidReleaseTag?: string;
   iosAppStoreUrl: string;
   publishedAtMs?: number;
   checkedAt?: string;
@@ -2171,6 +2193,9 @@ export function computeUniversalUpdateState(params: {
       normalizeAppVersion(params.mobileAppConfig?.androidApkBundledVersion) ||
       normalizeAppVersion(params.mobileAppConfig?.androidApkVersion);
 
+    const serverApkSource =
+      verInfo?.androidApkSource || params.mobileAppConfig?.androidApkSource;
+
     const androidState = computeAndroidUpdateState({
       androidLatestVersion: targetAndroidVersion,
       androidUpdateUrl: configuredApkUrl,
@@ -2179,6 +2204,7 @@ export function computeUniversalUpdateState(params: {
       publicShareOrigin: publicOrigin,
       serverApkVersion: hostedApkVer,
       serverApkUrl,
+      serverApkSource,
       serverConfigChecked: params.serverConfigChecked,
       installedVersion,
     });
