@@ -202,6 +202,29 @@ test('automatic Android versioning bumps patch strictly above package.json, host
   assert.ok(mainActivity.includes('ZipFile zipFile = new java.util.zip.ZipFile(apkFile)'));
   assert.ok(mainActivity.includes('receivedBytes != totalBytes'));
   assert.ok(mainActivity.includes('.githubusercontent.com'));
+  assert.ok(mainActivity.includes('PackageInstaller.Session'));
+  assert.ok(mainActivity.includes('protected void onNewIntent(Intent intent)'));
+  assert.ok(mainActivity.includes('ACTION_INSTALL_STATUS'));
+  assert.ok(mainActivity.includes('session.fsync(out)'));
+  assert.ok(mainActivity.includes('launchApkInstallerViaFileProvider'));
+
+  const filePathsXml = fs.readFileSync(
+    path.join(rootDir, 'mobile-wrapper', 'android', 'app', 'src', 'main', 'res', 'xml', 'file_paths.xml'),
+    'utf8'
+  );
+  assert.ok(
+    filePathsXml.indexOf('apk_updates') < filePathsXml.indexOf('my_cache_images'),
+    'file_paths.xml must declare apk_updates before wildcard cache-path'
+  );
+
+  const manifestXml = fs.readFileSync(
+    path.join(rootDir, 'mobile-wrapper', 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+    'utf8'
+  );
+  assert.ok(
+    manifestXml.includes('application/vnd.android.package-archive'),
+    'AndroidManifest.xml must declare package-archive installer queries for Android 11+'
+  );
 
   const promptSrc = fs.readFileSync(
     path.join(rootDir, 'src', 'components', 'AppUpdatePrompt.tsx'),

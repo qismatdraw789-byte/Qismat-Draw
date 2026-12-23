@@ -494,7 +494,7 @@ export function AppUpdatePrompt({
               {updateInfo.isMandatory ? 'Mandatory Security Update' : 'App Update'}
             </span>
           </div>
-          <h2 className="text-lg font-extrabold font-display tracking-tight leading-snug">
+          <h2 className="text-lg font-extrabold font-display tracking-tight leading-snug text-white qd-exempt-type">
             Update Available
           </h2>
           <p className="text-xs text-white/85 mt-0.5">

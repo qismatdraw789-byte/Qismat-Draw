@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.InstallSourceInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
@@ -64,6 +65,7 @@ import org.json.JSONObject;
 public class MainActivity extends BridgeActivity {
 
     private static final int REQ_CODE_POST_NOTIFICATIONS = 7092;
+    private static final String ACTION_INSTALL_STATUS = "app.qismatdraw.mobile.INSTALL_STATUS";
     private static final String PUSH_CHANNEL_ID = "qismatdraw_alerts";
     private static final String THEME_PREFS_NAME = "qismatdraw_native_theme";
     private static final String THEME_PREFS_KEY_JSON = "theme_json";
@@ -150,6 +152,55 @@ public class MainActivity extends BridgeActivity {
                     "Please allow app installation from this source, then tap Install."
                 );
             }
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent == null || !ACTION_INSTALL_STATUS.equals(intent.getAction())) {
+            return;
+        }
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, Integer.MIN_VALUE);
+        String statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirmIntent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
+                : intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirmIntent != null) {
+                try {
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(confirmIntent);
+                    File apk = pendingInstallApk;
+                    long sz = (apk != null && apk.exists()) ? apk.length() : 0L;
+                    emitUpdateEvent("installer_launched", 100, sz, sz, "");
+                } catch (Throwable err) {
+                    File apk = pendingInstallApk;
+                    if (apk != null && apk.exists()) {
+                        launchApkInstallerViaFileProvider(apk);
+                    } else {
+                        emitUpdateEvent("error", 0, 0, 0, "Could not open Android update confirmation dialog.");
+                    }
+                }
+            }
+        } else if (status == PackageInstaller.STATUS_SUCCESS) {
+            File apk = pendingInstallApk;
+            long sz = (apk != null && apk.exists()) ? apk.length() : 0L;
+            emitUpdateEvent("installer_launched", 100, sz, sz, "Update installed successfully.");
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            emitUpdateEvent("error", 0, 0, 0, "Update installation was cancelled.");
+        } else if (status != Integer.MIN_VALUE) {
+            File apk = pendingInstallApk;
+            if (status == PackageInstaller.STATUS_FAILURE_INVALID && apk != null && apk.exists()) {
+                launchApkInstallerViaFileProvider(apk);
+                return;
+            }
+            String friendly = (statusMessage != null && !statusMessage.trim().isEmpty())
+                ? "Android installer error: " + statusMessage.trim()
+                : "Android could not complete the update installation (code " + status + ").";
+            emitUpdateEvent("error", 0, 0, 0, friendly);
         }
     }
 
@@ -941,6 +992,83 @@ public class MainActivity extends BridgeActivity {
             apkFile.delete();
             pendingInstallApk = null;
             emitUpdateEvent("error", 0, 0, 0, verifyError);
+            return;
+        }
+        final long apkLength = apkFile.length();
+        // Primary path (Android 5.0+ / API 21+): stream directly into PackageInstaller.Session.
+        // This avoids FileProvider content:// URI parsing errors ("problem while parsing the package") on OEM ROMs.
+        updateExecutor.execute(() -> {
+            PackageInstaller packageInstaller = getPackageManager().getPackageInstaller();
+            PackageInstaller.Session session = null;
+            int sessionId = -1;
+            try {
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_FULL_INSTALL
+                );
+                params.setAppPackageName(getPackageName());
+                if (apkLength > 0L) {
+                    params.setSize(apkLength);
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+                }
+                sessionId = packageInstaller.createSession(params);
+                session = packageInstaller.openSession(sessionId);
+                try (
+                    InputStream in = new BufferedInputStream(new FileInputStream(apkFile));
+                    OutputStream out = session.openWrite("base.apk", 0, apkLength > 0L ? apkLength : -1L)
+                ) {
+                    byte[] buffer = new byte[65536];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    session.fsync(out);
+                }
+                Intent callbackIntent = new Intent(MainActivity.this, MainActivity.class);
+                callbackIntent.setPackage(getPackageName());
+                callbackIntent.setAction(ACTION_INSTALL_STATUS);
+                int pendingFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+                PendingIntent statusPendingIntent = PendingIntent.getActivity(
+                    MainActivity.this,
+                    sessionId,
+                    callbackIntent,
+                    pendingFlags
+                );
+                session.commit(statusPendingIntent.getIntentSender());
+                session.close();
+                session = null;
+                emitUpdateEvent("installer_launched", 100, apkLength, apkLength, "");
+            } catch (Throwable sessionErr) {
+                if (session != null) {
+                    try {
+                        session.abandon();
+                    } catch (Throwable ignored) {
+                        // Ignore abandon error
+                    }
+                    try {
+                        session.close();
+                    } catch (Throwable ignored) {
+                        // Ignore close error
+                    }
+                } else if (sessionId >= 0) {
+                    try {
+                        packageInstaller.abandonSession(sessionId);
+                    } catch (Throwable ignored) {
+                        // Ignore abandon error
+                    }
+                }
+                // Fallback to hardened FileProvider ACTION_VIEW installer if session creation fails
+                runOnUiThread(() -> launchApkInstallerViaFileProvider(apkFile));
+            }
+        });
+    }
+
+    private void launchApkInstallerViaFileProvider(File apkFile) {
+        if (apkFile == null || !apkFile.exists()) {
+            emitUpdateEvent("error", 0, 0, 0, "Downloaded APK file was not found.");
             return;
         }
         try {
