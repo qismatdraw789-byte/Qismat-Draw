@@ -459,7 +459,7 @@ test('server.ts registers all admin-only build routes in safe order and UI prese
     path.join(rootDir, 'src', 'components', 'AdminDashboard.tsx'),
     'utf8'
   );
-  assert.ok(adminSrc.includes('<BuildAllAppsPanel'));
+  assert.ok(!adminSrc.includes('<BuildAllAppsPanel'), 'Separate Build App panel must be removed from AdminDashboard');
   assert.ok(adminSrc.includes("'Update App'"));
   assert.ok(adminSrc.includes('Save Payment Settings'));
 });

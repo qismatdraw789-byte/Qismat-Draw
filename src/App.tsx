@@ -159,7 +159,6 @@ import {
   isBootstrappedAdminEmail,
   issueVerifiedGatewayTicketsTransaction,
   markAppUpdateNotificationsRead,
-  publishAppRelease,
   reconcilePrizePendingTickets,
   recordAdminPasswordResetAction,
   saveMaintenanceSettings,
@@ -167,7 +166,6 @@ import {
   savePublicShareOriginSetting,
   seedStarterCatalogIfEmpty,
   submitWalletTopupRequest,
-  updatePaymentSettingFields,
   updateUserProfile,
   uploadWinnerMediaFile,
   upsertUserAppUpdateStatus,
@@ -406,7 +404,6 @@ export default function App() {
   const latestPaymentSettingsUpdatedAtMsRef = useRef<number>(0);
   const refreshLiveAppearanceRef = useRef<((force?: boolean) => void) | null>(null);
   const refreshLiveCatalogRef = useRef<((force?: boolean) => void) | null>(null);
-  const [rawFirestoreAndroidVersion, setRawFirestoreAndroidVersion] = useState<string | null>(null);
   const [navServerApkVersion, setNavServerApkVersion] = useState<string>('');
   const [navMobileAppConfig, setNavMobileAppConfig] = useState<MobileAppConfig | null>(null);
   const [appRelease, setAppRelease] = useState<Omit<AppReleaseSettings, 'updatedAt'> | null>(() => ({
@@ -426,8 +423,7 @@ export default function App() {
   } | null>(null);
   const lastSyncedStatusKeyRef = useRef('');
   const lastPostUpdateVerifyKeyRef = useRef('');
-  const syncedReleaseVersionRef = useRef('');
-  const syncedAppReleaseRef = useRef('');
+  const lastLiveReleaseKeyRef = useRef('');
   const [maintenanceSettings, setMaintenanceSettings] = useState<MaintenanceSettings>({
     ...DEFAULT_MAINTENANCE_SETTINGS,
   });
@@ -2439,9 +2435,6 @@ export default function App() {
       if (!keepNewerTheme && themeEffectiveMs > latestThemeUpdatedAtMsRef.current) {
         latestThemeUpdatedAtMsRef.current = themeEffectiveMs;
       }
-      setRawFirestoreAndroidVersion(
-        typeof rawData.androidLatestVersion === 'string' ? rawData.androidLatestVersion : ''
-      );
       setPaymentSettings((prev) => {
         const mergedSettings: PaymentSettings = keepNewerTheme
           ? {
@@ -2574,8 +2567,6 @@ export default function App() {
           if (!active) return;
           if (snap.exists()) {
             applyIncomingPaymentSettings(snap.data() as PaymentSettings);
-          } else {
-            setRawFirestoreAndroidVersion('');
           }
         })
         .catch(() => {
@@ -2691,8 +2682,6 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           applyIncomingPaymentSettings(snap.data() as PaymentSettings);
-        } else {
-          setRawFirestoreAndroidVersion('');
         }
       },
       (err) => reportSnapshotError(err, OperationType.GET, 'settings/paymentConfig', false)
@@ -2841,173 +2830,43 @@ export default function App() {
     };
   }, []);
 
-  // Automatically sync mobile app release version with Firestore when verified Admin loads.
-  // When using the self-hosted /download route, keep androidLatestVersion aligned with the real
-  // APK binary on /downloads/qismatdraw.apk so existing mobile users never see a repeat update loop.
+  // When the Admin clicks "Update App" in Firestore, immediately force-refresh live GitHub APK
+  // metadata so customers who already have the app open see the update notification with the exact
+  // APK URL, size, versionCode, and SHA-256 right away without restarting.
+  // Never auto-publish anything to Firestore until the Admin explicitly presses "Update App".
   useEffect(() => {
-    if (
-      !authReady ||
-      !isAdmin ||
-      !userProfile ||
-      !auth.currentUser?.emailVerified ||
-      rawFirestoreAndroidVersion === null ||
-      !navServerConfigChecked
-    ) {
+    const releaseId = String(appRelease?.publishedReleaseId || '').trim();
+    const androidVer = normalizeAppVersion(appRelease?.androidVersion || '');
+    const key = `${releaseId}|${androidVer}`;
+    if (!releaseId && !androidVer) return;
+    if (!lastLiveReleaseKeyRef.current) {
+      lastLiveReleaseKeyRef.current = key;
       return;
     }
-    const localReleaseVersion = getInstalledMobileAppVersion();
-    const usesSelfHostedApk = isSelfHostedDefaultUpdateUrl(paymentSettings.androidUpdateUrl);
-    const publishableVersion =
-      usesSelfHostedApk && navServerApkVersion
-        ? compareSemver(localReleaseVersion, navServerApkVersion) > 0
-          ? navServerApkVersion
-          : localReleaseVersion
-        : localReleaseVersion;
+    if (lastLiveReleaseKeyRef.current === key) return;
+    lastLiveReleaseKeyRef.current = key;
 
-    const needsSelfHostedRollback = Boolean(
-      usesSelfHostedApk &&
-        navServerApkVersion &&
-        rawFirestoreAndroidVersion &&
-        compareSemver(rawFirestoreAndroidVersion, navServerApkVersion) > 0
-    );
-
-    const rawUpdateUrl = (paymentSettings.androidUpdateUrl || '').trim();
-    const hasUpdateUrl = Boolean(rawUpdateUrl && rawUpdateUrl !== '/');
-    const needsBumpUp =
-      !rawFirestoreAndroidVersion ||
-      compareSemver(publishableVersion, rawFirestoreAndroidVersion) > 0 ||
-      !hasUpdateUrl;
-
-    if (!needsSelfHostedRollback && !needsBumpUp) {
-      return;
-    }
-
-    const nextVersion = needsSelfHostedRollback
-      ? navServerApkVersion
-      : rawFirestoreAndroidVersion &&
-          compareSemver(rawFirestoreAndroidVersion, publishableVersion) > 0
-        ? rawFirestoreAndroidVersion
-        : publishableVersion;
-
-    const syncToken = `${nextVersion}|${navServerApkVersion}`;
-    if (syncedReleaseVersionRef.current === syncToken) {
-      return;
-    }
-    syncedReleaseVersionRef.current = syncToken;
-
-    const nextUpdateUrl =
-      (rawUpdateUrl && rawUpdateUrl !== '/' ? rawUpdateUrl : '') ||
-      resolveSafeUpdateUrl('/download?autodownload=1', paymentSettings.publicShareOrigin || publicShareOrigin);
-    void updatePaymentSettingFields(
-      {
-        androidLatestVersion: nextVersion,
-        androidUpdateUrl: nextUpdateUrl,
-      },
-      userProfile.uid,
-      userProfile.email,
-      paymentSettings
-    ).catch(() => {
-      // Non-blocking: admin can still update manually from Admin Dashboard
+    let active = true;
+    void Promise.allSettled([
+      fetchMobileAppConfig(true),
+      fetchAppVersionInfo(true),
+    ]).then(([cfgRes, verRes]) => {
+      if (!active) return;
+      if (cfgRes.status === 'fulfilled') {
+        const cfg = cfgRes.value;
+        setNavMobileAppConfig(cfg);
+        const v = normalizeAppVersion(cfg.androidApkVersion);
+        if (v) setNavServerApkVersion(v);
+      }
+      if (verRes.status === 'fulfilled' && verRes.value) {
+        setAppVersionInfo(verRes.value);
+      }
+      setNavServerConfigChecked(true);
     });
-  }, [
-    authReady,
-    isAdmin,
-    userProfile,
-    rawFirestoreAndroidVersion,
-    paymentSettings,
-    publicShareOrigin,
-    navServerApkVersion,
-    navServerConfigChecked,
-  ]);
-
-  // Also synchronize settings/appRelease with the verified hosted APK release once when verified Admin loads,
-  // so Admin Dashboard, Check for Updates, and live /api/app-version stay accurate without manual drift.
-  useEffect(() => {
-    if (
-      !authReady ||
-      !isAdmin ||
-      !userProfile ||
-      !auth.currentUser?.emailVerified ||
-      rawFirestoreAndroidVersion === null ||
-      !navServerConfigChecked ||
-      !navServerApkVersion ||
-      !appRelease
-    ) {
-      return;
-    }
-    const localReleaseVersion = getInstalledMobileAppVersion();
-    const usesSelfHostedApk = isSelfHostedDefaultUpdateUrl(
-      appRelease.androidApkUrl || paymentSettings.androidUpdateUrl
-    );
-    if (!usesSelfHostedApk) return;
-    // Never auto-overwrite settings/appRelease with a stale local /downloads/qismatdraw.apk URL
-    // when the server is serving a newer verified GitHub Release APK.
-    if (navMobileAppConfig?.androidApkSource === 'github_release') return;
-    // Only auto-sync when the real hosted APK binary matches or exceeds localReleaseVersion
-    if (compareSemver(navServerApkVersion, localReleaseVersion) < 0) return;
-
-    const targetVersion =
-      compareSemver(navServerApkVersion, localReleaseVersion) > 0
-        ? navServerApkVersion
-        : localReleaseVersion;
-
-    const releaseBehind =
-      compareSemver(appRelease.latestVersion || '0.0.0', targetVersion) < 0 ||
-      compareSemver(appRelease.androidVersion || '0.0.0', navServerApkVersion) < 0 ||
-      compareSemver(appRelease.webVersion || '0.0.0', localReleaseVersion) < 0 ||
-      (appRelease.androidChannel !== 'verified_apk' && appRelease.androidChannel !== 'play_store');
-
-    if (!releaseBehind) return;
-
-    const syncKey = `${targetVersion}|${navServerApkVersion}|${localReleaseVersion}|verified_apk`;
-    if (syncedAppReleaseRef.current === syncKey) return;
-    syncedAppReleaseRef.current = syncKey;
-
-    const effectiveChannel =
-      appRelease.androidChannel === 'play_store' ? 'play_store' : 'verified_apk';
-    const effectivePlayUrl =
-      effectiveChannel === 'play_store' ? appRelease.androidPlayStoreUrl || '' : '';
-    const resolvedApkUrl =
-      (navMobileAppConfig?.androidApkUrl && navMobileAppConfig.androidApkUrl !== '/'
-        ? navMobileAppConfig.androidApkUrl
-        : '') || '/downloads/qismatdraw.apk';
-
-    void publishAppRelease(
-      {
-        latestVersion: targetVersion,
-        androidVersion: navServerApkVersion,
-        webVersion: localReleaseVersion,
-        iosVersion:
-          appRelease.iosVersion && compareSemver(appRelease.iosVersion, localReleaseVersion) >= 0
-            ? appRelease.iosVersion
-            : localReleaseVersion,
-        minSupportedVersion: appRelease.minSupportedVersion || '1.0.0',
-        mandatory: Boolean(appRelease.mandatory),
-        releaseNotes:
-          appRelease.releaseNotes ||
-          `Verified Qismat Draw v${targetVersion} release synced automatically.`,
-        androidChannel: effectiveChannel,
-        androidPlayStoreUrl: effectivePlayUrl,
-        androidApkUrl: resolvedApkUrl,
-        iosAppStoreUrl: appRelease.iosAppStoreUrl || '',
-      },
-      userProfile.uid,
-      userProfile.email,
-      paymentSettings
-    ).catch(() => {
-      syncedAppReleaseRef.current = '';
-    });
-  }, [
-    authReady,
-    isAdmin,
-    userProfile,
-    rawFirestoreAndroidVersion,
-    navServerConfigChecked,
-    navServerApkVersion,
-    navMobileAppConfig,
-    appRelease,
-    paymentSettings,
-  ]);
+    return () => {
+      active = false;
+    };
+  }, [appRelease?.publishedReleaseId, appRelease?.androidVersion]);
 
   // 2b. Winner Media Listener (Public photos for everyone; announcement video clips strictly for each draw's winner or admin)
   useEffect(() => {

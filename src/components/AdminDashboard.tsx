@@ -174,7 +174,6 @@ import {
   type PaymentWebhookAuditSummary,
 } from '../lib/gharKaDastarkhwanClient';
 import { auth, formatUserFriendlyFirebaseError } from '../lib/firebase';
-import { BuildAllAppsPanel } from './BuildAllAppsPanel';
 import { AdminWinnerDetailsPanel } from './AdminWinnerDetailsPanel';
 import { CallingNumberInput } from './CallingNumberInput';
 import {
@@ -1718,7 +1717,7 @@ export function AdminDashboard({
 
       if (!liveCfg.androidApkAvailable || !hostedVer || !hostedUrl || hostedUrl === '/') {
         setFeedback(
-          'Cannot update app: no verified successful GitHub Android APK was found. Run Build App and wait for it to succeed first.'
+          'Cannot update app: no verified successful GitHub Android APK was found. Build a new signed APK in GitHub first, then click Update App.'
         );
         return;
       }
@@ -1730,7 +1729,7 @@ export function AdminDashboard({
         sizeBytes < 1_000_000
       ) {
         setFeedback(
-          'Cannot update app: the latest Android build on GitHub is missing a verified APK or checksum. Wait for a successful Build App run before clicking Update App.'
+          'Cannot update app: the latest Android build on GitHub is missing a verified APK or checksum. Wait for a successful GitHub release before clicking Update App.'
         );
         return;
       }
@@ -5782,9 +5781,12 @@ export function AdminDashboard({
           {/* Simplified Automatic App Update System (Android · iOS · Web) */}
           <div className="pt-4 border-t border-zinc-200 space-y-4">
             {(() => {
-              const detectedVersion = getAutoDetectedLatestVersion();
+              const detectedVersion =
+                (hostedApkMeta?.source === 'github_release' && hostedApkMeta.version) ||
+                getAutoDetectedLatestVersion();
               const publishedVersion =
-                normalizeAppVersion(appRelease?.latestVersion || '') || detectedVersion;
+                normalizeAppVersion(appRelease?.androidVersion || appRelease?.latestVersion || '') ||
+                detectedVersion;
               const isPublishedUpToDate =
                 Boolean(appRelease?.publishedReleaseId) &&
                 compareSemver(publishedVersion, detectedVersion) >= 0;
@@ -5809,7 +5811,7 @@ export function AdminDashboard({
                         Automatic App Update Manager
                       </h3>
                       <p className="text-xs text-zinc-500 mt-0.5">
-                        One click detects the latest build, syncs Android, iOS &amp; Web, and notifies all users automatically.
+                        Build your Android APK in GitHub, then click Update App to fetch the latest verified GitHub release, update the live website, and notify all existing Android customers.
                       </p>
                     </div>
                     <span
@@ -5826,7 +5828,7 @@ export function AdminDashboard({
                       />
                       {isPublishedUpToDate
                         ? `Live: v${publishedVersion}`
-                        : `Ready to Publish: v${detectedVersion}`}
+                        : `Ready to Update: v${detectedVersion}`}
                     </span>
                   </div>
 
@@ -5842,19 +5844,21 @@ export function AdminDashboard({
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
-                      <div className="text-[11px] font-semibold text-zinc-500">Android</div>
+                      <div className="text-[11px] font-semibold text-zinc-500">Android (GitHub Release)</div>
                       <div className="font-mono-tabular font-bold text-zinc-900">
                         v{hostedApkMeta?.version || detectedVersion}
                         {hostedApkMeta?.versionCode ? (
                           <span className="ml-1 text-[10px] font-semibold text-zinc-500">
-                            (code {hostedApkMeta.versionCode})
+                            (versionCode {hostedApkMeta.versionCode})
                           </span>
                         ) : null}
                       </div>
                       <div className="text-[10px] text-zinc-500">
                         {hostedApkMeta?.source === 'github_release'
-                          ? `Verified GitHub Release ${hostedApkMeta.releaseTag || ''} (single source of truth)`
-                          : 'Verified signed APK (direct download & auto-update)'}
+                          ? `Verified GitHub Release ${hostedApkMeta.releaseTag || ''}${hostedApkMeta.sizeBytes ? ` · ${(hostedApkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : ''}`
+                          : checkingReleaseMeta
+                            ? 'Checking latest GitHub release...'
+                            : 'No verified GitHub release detected yet'}
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-0.5">
@@ -5953,12 +5957,6 @@ export function AdminDashboard({
                       </div>
                     )}
                   </div>
-
-                  {/* Centralized Build & Update All Apps Orchestration Panel */}
-                  <BuildAllAppsPanel
-                    targetVersion={detectedVersion}
-                    onAndroidBuildCompleted={() => void refreshLiveReleaseDiagnostics()}
-                  />
 
                   {/* Single Primary Action: Update App (+ Gateway Form Save) */}
                   <div className="space-y-2">
