@@ -497,7 +497,7 @@ export function AppUpdatePrompt({
           <h2 className="text-lg font-extrabold font-display tracking-tight leading-snug text-white qd-exempt-type">
             Update Available
           </h2>
-          <p className="text-xs text-white/85 mt-0.5">
+          <p className="text-xs text-white/85 mt-0.5 qd-exempt-type">
             Qismat Draw v{updateInfo.latestVersion} is ready to install.
           </p>
           <div className="mt-2.5 inline-flex items-center gap-2 text-xs font-mono-tabular bg-white/15 px-3 py-1 rounded-full">
@@ -582,14 +582,26 @@ export function AppUpdatePrompt({
               </div>
 
               {resultMode === 'native_installer_launched' && (
-                <button
-                  type="button"
-                  onClick={() => triggerPendingNativeApkInstall()}
-                  className="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Open Installer Again</span>
-                </button>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => triggerPendingNativeApkInstall()}
+                    className="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Open Installer Again</span>
+                  </button>
+                  {isNative && readyDirectUrl && /^https:\/\//i.test(readyDirectUrl) && (
+                    <a
+                      href={readyDirectUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block text-center text-[11px] font-semibold text-emerald-900 underline underline-offset-2 hover:text-emerald-700"
+                    >
+                      Installer issue? Download APK directly in browser
+                    </a>
+                  )}
+                </div>
               )}
 
               {resultMode === 'native_permission_needed' && (

@@ -188,10 +188,7 @@ export function LiveDrawStage({
           p.drawStatus === 'completed' ||
           completedPrizeIds.has(p.id);
         if (isCompleted) return false;
-        if (isAdmin) {
-          return p.status !== 'cancelled';
-        }
-        if (p.isDisabled) return false;
+        if (!isAdmin && p.isDisabled) return false;
         return isSoldAwaitingDrawPrize(p, completedPrizeIds);
       })
       .sort((a, b) => {
@@ -1772,16 +1769,12 @@ export function LiveDrawStage({
           <h2 className="text-xl font-bold text-zinc-900 font-display">
             {draws.length > 0
               ? 'All Announced Draws Have Moved to the Winners Window'
-              : isAdmin
-                ? 'No Active Prizes Available for Draw Yet'
-                : 'No Sold-Out Prizes Ready for Draw Yet'}
+              : 'No Sold-Out Prizes Ready for Draw Yet'}
           </h2>
           <p className="text-sm text-zinc-600 leading-relaxed">
             {draws.length > 0
               ? 'Completed prize draws are automatically removed from the Draws window and published in the official Winners window. New sold-out prizes will appear here automatically.'
-              : isAdmin
-                ? 'Create a prize campaign in Admin Dashboard and sell at least 1 confirmed ticket to start a Live Draw Online & Reveal Winner anytime.'
-                : 'This Draws window displays sold-out prizes waiting for their live countdown and full-screen draw. Once all tickets for a campaign are sold, it moves here automatically.'}
+              : 'This Draws window displays sold-out prizes waiting for their live countdown and full-screen draw. Once all tickets for a campaign are sold, it moves here automatically.'}
           </p>
           {draws.length > 0 && onOpenWinnersWindow && (
             <div className="pt-2">

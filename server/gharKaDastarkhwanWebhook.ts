@@ -44,6 +44,25 @@ export interface GharKaDastarkhwanWebhookPayload {
   purchasedAt: string;
   purchasedAtPkt: string;
   purchasedAtEpochMs: number;
+  event_id: string;
+  order_reference: string;
+  payment_id: string;
+  payment_reference: string;
+  customer_name: string;
+  customer_email: string;
+  customer_phone: string;
+  ticket_id: string;
+  ticket_number: string;
+  ticket_ids: string[];
+  ticket_numbers: string[];
+  ticket_count: number;
+  prize_id: string;
+  prize_title: string;
+  amount_pkr: number;
+  transaction_reference: string;
+  payment_method: string;
+  payment_status: 'confirmed';
+  purchased_at: string;
 }
 
 export interface GharKaDastarkhwanWebhookRecord {
@@ -184,7 +203,7 @@ export function getGharKaDastarkhwanConfig(): {
   configError: string;
 } {
   const rawUrl = String(process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_URL || '').trim();
-  const webhookSecret = String(process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET || '').trim();
+  const webhookSecret = cleanInboundEnvCredential(process.env.QISMAT_DRAW_WEBHOOK_SECRET);
   const apiKey = String(process.env.GHAR_KA_DASTARKHWAN_API_KEY || '').trim();
 
   if (!rawUrl) {
@@ -270,7 +289,7 @@ export function getGharKaDastarkhwanConfig(): {
       apiKeyConfigured: Boolean(apiKey),
       configured: false,
       configError:
-        'GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET must be configured (at least 16 characters) for HMAC-SHA256 signing.',
+        'QISMAT_DRAW_WEBHOOK_SECRET must be configured (at least 16 characters) for HMAC-SHA256 signing.',
     };
   }
 
@@ -507,6 +526,25 @@ export function buildGharKaDastarkhwanPayload(
     purchasedAt: record.purchasedAt,
     purchasedAtPkt: record.purchasedAtPkt,
     purchasedAtEpochMs: record.purchasedAtEpochMs,
+    event_id: record.id,
+    order_reference: record.orderReference,
+    payment_id: record.paymentId,
+    payment_reference: record.transactionReference || record.paymentId || record.orderReference,
+    customer_name: record.customerName,
+    customer_email: record.customerEmail,
+    customer_phone: record.customerPhone,
+    ticket_id: record.ticketId || record.ticketNumber || record.paymentId,
+    ticket_number: record.ticketNumber,
+    ticket_ids: [...record.ticketIds],
+    ticket_numbers: [...record.ticketNumbers],
+    ticket_count: record.ticketCount,
+    prize_id: record.prizeId,
+    prize_title: record.prizeTitle,
+    amount_pkr: record.amountPkr,
+    transaction_reference: record.transactionReference,
+    payment_method: record.paymentMethod,
+    payment_status: 'confirmed',
+    purchased_at: record.purchasedAt,
   };
 }
 
@@ -856,6 +894,9 @@ export class GharKaDastarkhwanWebhookManager {
         record.lastError = cfg.configError || 'Ghar Ka Dastarkhwan webhook is not configured.';
         record.updatedAt = nowIso;
         this.saveStore();
+        console.error(
+          `[GharKaDastarkhwan] Delivery skipped for ${record.orderReference}: ${record.lastError}`
+        );
         return record;
       }
 
@@ -867,6 +908,7 @@ export class GharKaDastarkhwanWebhookManager {
         timestampSec,
         secret: cfg.webhookSecret,
       });
+      const signatureHex = signature.replace(/^sha256=/i, '');
 
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -878,10 +920,17 @@ export class GharKaDastarkhwanWebhookManager {
         'X-Webhook-Timestamp': timestampSec,
         'X-Webhook-Signature': signature,
         'X-QismatDraw-Signature': signature,
+        'X-Qismat-Event-Id': record.id,
+        'X-Qismat-Timestamp': timestampSec,
+        'X-Qismat-Signature': signatureHex,
+        'X-GKD-Event-Id': record.id,
+        'X-GKD-Timestamp': timestampSec,
+        'X-GKD-Signature': signatureHex,
       };
       if (cfg.apiKey) {
         headers.Authorization = `Bearer ${cfg.apiKey}`;
         headers['X-API-Key'] = cfg.apiKey;
+        headers['X-GKD-Api-Key'] = cfg.apiKey;
       }
 
       record.attempts += 1;

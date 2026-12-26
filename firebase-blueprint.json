@@ -82,6 +82,9 @@
         "ticketNumber": { "type": "string", "maxLength": 40, "pattern": "^QD-[A-Z0-9]+-[0-9]{4,6}$" },
         "ticketId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "prizeId", "ticketNumber", "ticketId", "userId", "createdAt"]
@@ -114,6 +117,9 @@
         "paymentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "pricePkr": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "confirmed", "cancelled", "won"] },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -148,6 +154,9 @@
         "status": { "type": "string", "enum": ["pending", "paid", "failed", "cancelled", "expired", "verified", "rejected"] },
         "verifiedBy": { "type": "string", "maxLength": 128 },
         "rejectionReason": { "type": "string", "maxLength": 300 },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -187,6 +196,15 @@
         "claimStatus": { "type": "string", "enum": ["unclaimed", "claimed", "claim_submitted", "processing", "dispatched", "delivered"] },
         "claimNotes": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["completed"] },
+        "winnerAnnouncedAt": { "type": "string", "maxLength": 64 },
+        "ticketCleanupAt": { "type": "string", "maxLength": 64 },
+        "ticketCleanupStatus": { "type": "string", "enum": ["pending", "processing", "completed"] },
+        "cleanedTicketCount": { "type": "number" },
+        "cleanedAt": { "type": "string", "maxLength": 64 },
+        "winningTicketPreserved": { "type": "boolean" },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -211,6 +229,9 @@
         "type": { "type": "string", "enum": ["ticket_pending", "ticket_confirmed", "payment_rejected", "prize_sold_out", "draw_scheduled", "draw_live", "winner_announced", "claim_update", "referral_reward", "password_reset", "wallet_topup_pending", "wallet_credited", "wallet_topup_rejected", "app_update"] },
         "prizeId": { "type": "string", "maxLength": 128 },
         "read": { "type": "boolean" },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -228,6 +249,9 @@
         "targetType": { "type": "string", "maxLength": 40 },
         "targetId": { "type": "string", "maxLength": 128 },
         "details": { "type": "string", "maxLength": 500 },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorId", "actorEmail", "action", "targetType", "targetId", "details", "createdAt"]
@@ -371,6 +395,9 @@
         "providerMessageId": { "type": "string", "maxLength": 160 },
         "errorMessage": { "type": "string", "maxLength": 500 },
         "triggeredBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -399,6 +426,9 @@
         "uploaderUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "uploaderName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "uploaderRole": { "type": "string", "enum": ["winner", "customer", "admin"] },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -451,6 +481,9 @@
         "referenceId": { "type": "string", "maxLength": 128 },
         "description": { "type": "string", "maxLength": 300 },
         "actorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isTesting": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["production", "testing"] },
+        "testRunId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -523,6 +556,49 @@
         "id", "userId", "platform", "installedVersion", "targetVersion",
         "buildId", "publishedReleaseId", "status", "errorMessage", "verifiedAt",
         "createdAt", "updatedAt"
+      ]
+    },
+    "TestingConfig": {
+      "title": "TestingConfig",
+      "description": "Admin-only Testing Mode toggle and isolated testing ticket serial counter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["testingConfig"] },
+        "enabled": { "type": "boolean" },
+        "nextTestSequence": { "type": "number" },
+        "activeTestRunId": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByEmail": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "enabled", "nextTestSequence", "updatedByUid", "updatedByEmail", "updatedAt"]
+    },
+    "TestingTicket": {
+      "title": "TestingTicket",
+      "description": "Completely isolated QA testing ticket stored separately from production tickets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketNumber": { "type": "string", "maxLength": 40, "pattern": "^TEST-[A-Z0-9]+-[0-9]{4,6}$" },
+        "sequenceNumber": { "type": "number" },
+        "prizeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeTitle": { "type": "string", "maxLength": 140 },
+        "label": { "type": "string", "enum": ["TEST TICKET"] },
+        "environment": { "type": "string", "enum": ["testing"] },
+        "isTesting": { "type": "boolean" },
+        "pricePkr": { "type": "number" },
+        "buyerDisplayName": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByEmail": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["testing"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ticketNumber", "sequenceNumber", "prizeId", "prizeTitle",
+        "label", "environment", "isTesting", "pricePkr", "buyerDisplayName",
+        "notes", "createdByUid", "createdByEmail", "status", "createdAt", "updatedAt"
       ]
     }
   },
@@ -610,6 +686,14 @@
     "/loginAliases/{aliasId}": {
       "schema": { "$ref": "#/entities/LoginAlias" },
       "description": "Zero-PII hashed email and mobile sign-in alias records storing server-encrypted auth identifiers."
+    },
+    "/settings/testingConfig": {
+      "schema": { "$ref": "#/entities/TestingConfig" },
+      "description": "Admin-only Testing Mode toggle and isolated test serial number sequence counter."
+    },
+    "/testingTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/TestingTicket" },
+      "description": "Admin-only testing tickets completely isolated from production tickets, serials, payments, and customers."
     }
   }
 }

@@ -55,6 +55,24 @@ service cloud.firestore {
       return isBootstrappedAdmin();
     }
 
+    function isValidOptionalTestingShape(data) {
+      return (!('isTesting' in data) || data.isTesting is bool)
+        && (!('environment' in data) || (data.environment is string && data.environment in ['production', 'testing']))
+        && (!('testRunId' in data) || (data.testRunId is string && isValidId(data.testRunId)))
+        && (
+          !('isTesting' in data)
+          || !('environment' in data)
+          || (data.isTesting == true && data.environment == 'testing')
+          || (data.isTesting == false && data.environment == 'production')
+        );
+    }
+
+    function isAuthorizedTestingCreate(data) {
+      return (!('isTesting' in data) || data.isTesting == false || isAdmin())
+        && (!('environment' in data) || data.environment == 'production' || isAdmin())
+        && (!('testRunId' in data) || isAdmin());
+    }
+
     function isValidReferralCodeStr(code) {
       return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^QD[A-Z0-9]{4,12}$');
     }
@@ -526,12 +544,13 @@ service cloud.firestore {
 
     function isValidTicketLock(data) {
       return data.keys().hasAll(['id', 'prizeId', 'ticketNumber', 'ticketId', 'userId', 'createdAt'])
-        && data.keys().hasOnly(['id', 'prizeId', 'ticketNumber', 'ticketId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'prizeId', 'ticketNumber', 'ticketId', 'userId', 'isTesting', 'environment', 'testRunId', 'createdAt'])
         && isValidLockId(data.id)
         && isValidId(data.prizeId)
         && data.ticketNumber is string && data.ticketNumber.size() >= 8 && data.ticketNumber.size() <= 40 && data.ticketNumber.matches('^QD-[A-Z0-9]+-[0-9]{4,6}$')
         && isValidId(data.ticketId)
         && isValidId(data.userId)
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp;
     }
 
@@ -552,7 +571,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ticketNumber', 'sequenceNumber', 'prizeId', 'prizeTitle',
-          'userId', 'buyerDisplayName', 'paymentId', 'pricePkr', 'status', 'createdAt', 'updatedAt'
+          'userId', 'buyerDisplayName', 'paymentId', 'pricePkr', 'status',
+          'isTesting', 'environment', 'testRunId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.ticketNumber is string && data.ticketNumber.size() >= 8 && data.ticketNumber.size() <= 40 && data.ticketNumber.matches('^QD-[A-Z0-9]+-[0-9]{4,6}$')
@@ -564,6 +585,7 @@ service cloud.firestore {
         && isValidId(data.paymentId)
         && data.pricePkr is number && data.pricePkr >= 10
         && data.status is string && data.status in ['pending', 'confirmed', 'cancelled', 'won']
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -580,7 +602,9 @@ service cloud.firestore {
           'ticketIds', 'ticketNumbers', 'ticketCount', 'amountPkr', 'method',
           'billingCountry', 'transactionId', 'senderAccount', 'receiptNote', 'receiptHash',
           'safepayOrderId', 'safepayCheckoutUrl', 'status',
-          'verifiedBy', 'rejectionReason', 'createdAt', 'updatedAt'
+          'verifiedBy', 'rejectionReason',
+          'isTesting', 'environment', 'testRunId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -603,6 +627,7 @@ service cloud.firestore {
         && data.status is string && data.status in ['pending', 'processing', 'paid', 'failed', 'cancelled', 'expired', 'verified', 'rejected']
         && data.verifiedBy is string && data.verifiedBy.size() <= 128
         && data.rejectionReason is string && data.rejectionReason.size() <= 300
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -622,7 +647,10 @@ service cloud.firestore {
           'winningTicketId', 'winningTicketNumber', 'winningIndex', 'winnerUserId',
           'winnerDisplayName', 'drawScheduledAt', 'executedAt', 'executedBy',
           'algorithm', 'serverSeedHash', 'auditDigest', 'claimStatus', 'claimNotes',
-          'status', 'createdAt', 'updatedAt'
+          'status', 'winnerAnnouncedAt', 'ticketCleanupAt', 'ticketCleanupStatus',
+          'cleanedTicketCount', 'cleanedAt', 'winningTicketPreserved',
+          'isTesting', 'environment', 'testRunId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.prizeId)
@@ -648,13 +676,20 @@ service cloud.firestore {
         && data.claimStatus is string && data.claimStatus in ['unclaimed', 'claimed', 'claim_submitted', 'processing', 'dispatched', 'delivered']
         && data.claimNotes is string && data.claimNotes.size() <= 500
         && data.status == 'completed'
+        && (!('winnerAnnouncedAt' in data) || (data.winnerAnnouncedAt is string && data.winnerAnnouncedAt.size() <= 64))
+        && (!('ticketCleanupAt' in data) || (data.ticketCleanupAt is string && data.ticketCleanupAt.size() <= 64))
+        && (!('ticketCleanupStatus' in data) || (data.ticketCleanupStatus is string && data.ticketCleanupStatus in ['pending', 'processing', 'completed']))
+        && (!('cleanedTicketCount' in data) || (data.cleanedTicketCount is number && data.cleanedTicketCount >= 0 && data.cleanedTicketCount <= 1000000))
+        && (!('cleanedAt' in data) || (data.cleanedAt is string && data.cleanedAt.size() <= 64))
+        && (!('winningTicketPreserved' in data) || data.winningTicketPreserved is bool)
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidNotification(data) {
       return data.keys().hasAll(['id', 'userId', 'title', 'message', 'type', 'prizeId', 'read', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'title', 'message', 'type', 'prizeId', 'read', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'title', 'message', 'type', 'prizeId', 'read', 'isTesting', 'environment', 'testRunId', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
@@ -662,13 +697,14 @@ service cloud.firestore {
         && data.type is string && data.type in ['ticket_pending', 'ticket_confirmed', 'payment_rejected', 'prize_sold_out', 'draw_scheduled', 'draw_live', 'winner_announced', 'claim_update', 'referral_reward', 'password_reset', 'wallet_topup_pending', 'wallet_credited', 'wallet_topup_rejected', 'app_update']
         && data.prizeId is string && data.prizeId.size() <= 128
         && data.read is bool
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidAuditLog(data) {
       return data.keys().hasAll(['id', 'actorId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt'])
-        && data.keys().hasOnly(['id', 'actorId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'isTesting', 'environment', 'testRunId', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.actorId)
         && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
@@ -676,6 +712,7 @@ service cloud.firestore {
         && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
         && data.details is string && data.details.size() >= 2 && data.details.size() <= 500
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp;
     }
 
@@ -836,7 +873,8 @@ service cloud.firestore {
           'id', 'eventType', 'functionName', 'recipientUid', 'recipientEmail',
           'recipientName', 'subject', 'textBody', 'htmlBody', 'prizeId',
           'referenceId', 'status', 'providerMessageId', 'errorMessage',
-          'triggeredBy', 'createdAt', 'updatedAt'
+          'triggeredBy', 'isTesting', 'environment', 'testRunId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.eventType is string && data.eventType in ['ticket_purchase', 'draw_winner']
@@ -853,6 +891,7 @@ service cloud.firestore {
         && data.providerMessageId is string && data.providerMessageId.size() <= 160
         && data.errorMessage is string && data.errorMessage.size() <= 500
         && isValidId(data.triggeredBy)
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -866,7 +905,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'drawId', 'winnerUserId', 'prizeId', 'prizeTitle', 'winningTicketNumber',
           'mediaType', 'mediaUrl', 'mimeType', 'caption',
-          'uploaderUid', 'uploaderName', 'uploaderRole', 'createdAt'
+          'uploaderUid', 'uploaderName', 'uploaderRole',
+          'isTesting', 'environment', 'testRunId',
+          'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.drawId)
@@ -881,6 +922,7 @@ service cloud.firestore {
         && isValidId(data.uploaderUid)
         && data.uploaderName is string && data.uploaderName.size() >= 2 && data.uploaderName.size() <= 100
         && data.uploaderRole is string && data.uploaderRole in ['winner', 'customer', 'admin']
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp;
     }
 
@@ -923,7 +965,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'type', 'amountPkr', 'balanceBeforePkr',
-          'balanceAfterPkr', 'referenceId', 'description', 'actorId', 'createdAt'
+          'balanceAfterPkr', 'referenceId', 'description', 'actorId',
+          'isTesting', 'environment', 'testRunId',
+          'createdAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -934,6 +978,7 @@ service cloud.firestore {
         && data.referenceId is string && data.referenceId.size() <= 128
         && data.description is string && data.description.size() >= 2 && data.description.size() <= 300
         && isValidId(data.actorId)
+        && isValidOptionalTestingShape(data)
         && data.createdAt is timestamp;
     }
 
@@ -1011,6 +1056,51 @@ service cloud.firestore {
         && data.status is string && data.status in ['up_to_date', 'update_available', 'updating', 'updated', 'failed']
         && data.errorMessage is string && data.errorMessage.size() <= 300
         && data.verifiedAt is string && data.verifiedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTestingConfig(data) {
+      return data.keys().hasAll([
+          'id', 'enabled', 'nextTestSequence', 'updatedByUid', 'updatedByEmail', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'enabled', 'nextTestSequence', 'activeTestRunId', 'updatedByUid', 'updatedByEmail', 'updatedAt'
+        ])
+        && data.id == 'testingConfig'
+        && data.enabled is bool
+        && data.nextTestSequence is number && data.nextTestSequence >= 1 && data.nextTestSequence <= 10000000
+        && (!('activeTestRunId' in data) || (data.activeTestRunId is string && data.activeTestRunId.size() <= 128 && (data.activeTestRunId == '' || isValidId(data.activeTestRunId))))
+        && isValidId(data.updatedByUid)
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTestingTicket(data) {
+      return data.keys().hasAll([
+          'id', 'ticketNumber', 'sequenceNumber', 'prizeId', 'prizeTitle',
+          'label', 'environment', 'isTesting', 'pricePkr', 'buyerDisplayName',
+          'notes', 'createdByUid', 'createdByEmail', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ticketNumber', 'sequenceNumber', 'prizeId', 'prizeTitle',
+          'label', 'environment', 'isTesting', 'pricePkr', 'buyerDisplayName',
+          'notes', 'createdByUid', 'createdByEmail', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ticketNumber is string && data.ticketNumber.size() >= 10 && data.ticketNumber.size() <= 40 && data.ticketNumber.matches('^TEST-[A-Z0-9]+-[0-9]{4,6}$')
+        && data.sequenceNumber is number && data.sequenceNumber >= 1 && data.sequenceNumber <= 10000000
+        && isValidId(data.prizeId)
+        && data.prizeTitle is string && data.prizeTitle.size() >= 2 && data.prizeTitle.size() <= 140
+        && data.label == 'TEST TICKET'
+        && data.environment == 'testing'
+        && data.isTesting == true
+        && data.pricePkr is number && data.pricePkr >= 0
+        && data.buyerDisplayName is string && data.buyerDisplayName.size() >= 2 && data.buyerDisplayName.size() <= 100
+        && data.notes is string && data.notes.size() <= 300
+        && isValidId(data.createdByUid)
+        && data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 160
+        && data.status == 'testing'
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1186,6 +1276,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidLockId(lockId)
         && isValidTicketLock(incoming())
+        && isAuthorizedTestingCreate(incoming())
         && incoming().id == lockId
         && incoming().userId == request.auth.uid
         && incoming().createdAt == request.time
@@ -1245,6 +1336,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(ticketId)
         && isValidTicket(incoming())
+        && isAuthorizedTestingCreate(incoming())
         && incoming().id == ticketId
         && incoming().userId == request.auth.uid
         && incoming().createdAt == request.time
@@ -1272,7 +1364,14 @@ service cloud.firestore {
           || isAtomicGatewayTicketUpdate()
         );
       allow delete: if isValidId(ticketId) && (
-        isAdmin()
+        (
+          isAdmin()
+          && (
+            existing().status != 'won'
+            || ('isTesting' in existing() && existing().isTesting == true)
+            || !existsAfter(/databases/$(database)/documents/prizes/$(existing().prizeId))
+          )
+        )
         || (
           isSignedIn()
           && existing().userId == request.auth.uid
@@ -1291,6 +1390,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(paymentId)
         && isValidPayment(incoming())
+        && isAuthorizedTestingCreate(incoming())
         && incoming().id == paymentId
         && incoming().userId == request.auth.uid
         && incoming().rejectionReason == ''
@@ -1378,7 +1478,10 @@ service cloud.firestore {
         && incoming().status == 'completed'
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['claimStatus', 'claimNotes', 'updatedAt', 'winnerDisplayName']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'claimStatus', 'claimNotes', 'updatedAt', 'winnerDisplayName',
+            'ticketCleanupStatus', 'cleanedTicketCount', 'cleanedAt', 'winningTicketPreserved'
+          ]))
           || (
             existing().winnerUserId == request.auth.uid
             && incoming().winnerDisplayName == existing().winnerDisplayName
@@ -1397,6 +1500,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(notificationId)
         && isValidNotification(incoming())
+        && isAuthorizedTestingCreate(incoming())
         && incoming().id == notificationId
         && incoming().read == false
         && incoming().createdAt == request.time
@@ -1428,9 +1532,9 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(logId);
     }
 
-    // 11. Settings (Payment Receiving Accounts, Maintenance Mode & App Release Control)
+    // 11. Settings (Payment Receiving Accounts, Maintenance Mode, App Release Control & Admin-Only Testing Mode)
     match /settings/{settingId} {
-      allow get: if isValidId(settingId);
+      allow get: if isValidId(settingId) && (settingId != 'testingConfig' || isAdmin());
       allow list: if false;
       allow create: if isAdmin()
         && isValidId(settingId)
@@ -1443,7 +1547,10 @@ service cloud.firestore {
           || (settingId == 'appRelease'
             && isValidAppReleaseSettings(incoming())
             && incoming().publishedByUid == request.auth.uid)
-          || (settingId != 'maintenance' && settingId != 'appRelease'
+          || (settingId == 'testingConfig'
+            && isValidTestingConfig(incoming())
+            && incoming().updatedByUid == request.auth.uid)
+          || (settingId != 'maintenance' && settingId != 'appRelease' && settingId != 'testingConfig'
             && isValidPaymentSettings(incoming()))
         );
       allow update: if isAdmin()
@@ -1457,7 +1564,10 @@ service cloud.firestore {
           || (settingId == 'appRelease'
             && isValidAppReleaseSettings(incoming())
             && incoming().publishedByUid == request.auth.uid)
-          || (settingId != 'maintenance' && settingId != 'appRelease'
+          || (settingId == 'testingConfig'
+            && isValidTestingConfig(incoming())
+            && incoming().updatedByUid == request.auth.uid)
+          || (settingId != 'maintenance' && settingId != 'appRelease' && settingId != 'testingConfig'
             && (
               (
                 incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1680,6 +1790,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(txId)
         && isValidWalletTransaction(incoming())
+        && isAuthorizedTestingCreate(incoming())
         && incoming().id == txId
         && incoming().createdAt == request.time
         && (
@@ -1755,6 +1866,31 @@ service cloud.firestore {
         ])
         && (isAdmin() || existing().userId == request.auth.uid);
       allow delete: if isAdmin() && isValidLimitId(statusId);
+    }
+
+    // 20. Testing Tickets (Strictly Admin-Only, Isolated from Production)
+    match /testingTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(ticketId)
+        && isValidTestingTicket(incoming())
+        && incoming().id == ticketId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(ticketId)
+        && isValidTestingTicket(incoming())
+        && incoming().id == existing().id
+        && incoming().ticketNumber == existing().ticketNumber
+        && incoming().sequenceNumber == existing().sequenceNumber
+        && incoming().prizeId == existing().prizeId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'buyerDisplayName', 'updatedAt']);
+      allow delete: if isValidId(ticketId) && isAdmin();
     }
   }
 }

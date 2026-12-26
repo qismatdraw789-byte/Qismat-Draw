@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -17,6 +18,7 @@ import {
   verifyCashmaalByCmTid,
 } from '../server/cashmaal.ts';
 import {
+  GharKaDastarkhwanWebhookManager,
   getGharKaDastarkhwanInboundAuthConfig,
   signGharKaDastarkhwanPayload,
   verifyGharKaDastarkhwanApiKey,
@@ -921,5 +923,150 @@ test('verifyCashmaalByCmTid uses official api.cmaal.com/verify_v2 and does not c
     assert.ok(String(out.error || '').includes('Web Id (0) is invalid'));
   } finally {
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('GharKaDastarkhwanWebhookManager signs with QISMAT_DRAW_WEBHOOK_SECRET, sends X-Qismat-* and compatibility headers, and fails safely when missing', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qd-gkd-webhook-'));
+  const prevUrl = process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_URL;
+  const prevQismatSecret = process.env.QISMAT_DRAW_WEBHOOK_SECRET;
+  const prevGkdSecret = process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET;
+  const prevApiKey = process.env.GHAR_KA_DASTARKHWAN_API_KEY;
+  const prevFetch = globalThis.fetch;
+
+  const qismatSecret = 'qismat_draw_outbound_hmac_secret_987654';
+  const differentGkdSecret = 'gkd_different_shared_ipn_secret_123456';
+  const apiKey = 'gkd_outbound_api_key_abcdef';
+  let capturedHeaders = null;
+  let capturedBody = '';
+  let fetchCalls = 0;
+
+  process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_URL = 'https://gkd.example.com/api/webhooks/qismat-draw';
+  process.env.QISMAT_DRAW_WEBHOOK_SECRET = qismatSecret;
+  process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET = differentGkdSecret;
+  process.env.GHAR_KA_DASTARKHWAN_API_KEY = apiKey;
+
+  globalThis.fetch = async (_url, init) => {
+    fetchCalls += 1;
+    capturedHeaders = Object.fromEntries(
+      Object.entries(init?.headers || {}).map(([k, v]) => [k, String(v)])
+    );
+    capturedBody = String(init?.body || '');
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    const manager = new GharKaDastarkhwanWebhookManager(tmpDir);
+    const out = await manager.dispatchConfirmedPurchase(
+      {
+        paymentId: 'pay_test_hmac_001',
+        userId: 'usr_test_1',
+        customerName: 'Test Buyer',
+        customerEmail: 'buyer@example.com',
+        customerPhone: '03001234567',
+        ticketIds: ['tkt_1'],
+        ticketNumbers: ['QD-0001'],
+        ticketCount: 1,
+        prizeId: 'prz_1',
+        prizeTitle: 'WIN CASH',
+        amountPkr: 100,
+        transactionReference: 'tx_hmac_001',
+        paymentMethod: 'wallet',
+        rawPaymentStatus: 'verified',
+      },
+      'client_confirmed'
+    );
+
+    assert.equal(out.ok, true);
+    assert.equal(fetchCalls, 1);
+    assert.ok(capturedHeaders);
+    const ts = capturedHeaders['X-Qismat-Timestamp'];
+    const expectedPrefixed = signGharKaDastarkhwanPayload({
+      rawBody: capturedBody,
+      timestampSec: ts,
+      secret: qismatSecret,
+    });
+    const expectedHex = expectedPrefixed.replace(/^sha256=/, '');
+    const wrongHex = signGharKaDastarkhwanPayload({
+      rawBody: capturedBody,
+      timestampSec: ts,
+      secret: differentGkdSecret,
+    }).replace(/^sha256=/, '');
+
+    assert.equal(capturedHeaders['X-Qismat-Signature'], expectedHex);
+    assert.notEqual(capturedHeaders['X-Qismat-Signature'], wrongHex);
+    assert.equal(capturedHeaders['X-Qismat-Timestamp'], ts);
+    assert.equal(capturedHeaders['X-Qismat-Event-Id'], capturedHeaders['X-Webhook-Event-Id']);
+    assert.equal(capturedHeaders['X-Webhook-Timestamp'], ts);
+    assert.equal(capturedHeaders['X-Webhook-Signature'], expectedPrefixed);
+    assert.equal(capturedHeaders['X-QismatDraw-Signature'], expectedPrefixed);
+    assert.equal(capturedHeaders['X-GKD-Timestamp'], ts);
+    assert.equal(capturedHeaders['X-GKD-Signature'], expectedHex);
+    assert.equal(capturedHeaders['X-GKD-Event-Id'], capturedHeaders['X-Webhook-Event-Id']);
+    assert.equal(capturedHeaders['X-GKD-Api-Key'], apiKey);
+    assert.equal(capturedHeaders['X-API-Key'], apiKey);
+    assert.equal(capturedHeaders.Authorization, `Bearer ${apiKey}`);
+
+    const verifyOut = verifyGharKaDastarkhwanWebhookSignature({
+      rawBody: capturedBody,
+      timestampHeader: capturedHeaders['X-Qismat-Timestamp'],
+      signatureHeader: capturedHeaders['X-Qismat-Signature'],
+      secret: qismatSecret,
+    });
+    assert.equal(verifyOut.valid, true);
+
+    const parsedPayload = JSON.parse(capturedBody);
+    assert.equal(parsedPayload.ticketId, 'tkt_1');
+    assert.equal(parsedPayload.ticket_id, 'tkt_1');
+    assert.equal(parsedPayload.transactionReference, 'tx_hmac_001');
+    assert.equal(parsedPayload.payment_reference, 'tx_hmac_001');
+    assert.equal(parsedPayload.payment_id, 'pay_test_hmac_001');
+    assert.equal(parsedPayload.amount_pkr, 100);
+    assert.equal(parsedPayload.customer_name, 'Test Buyer');
+    assert.equal(parsedPayload.customer_email, 'buyer@example.com');
+    assert.equal(parsedPayload.customer_phone, '03001234567');
+    assert.equal(parsedPayload.ticket_number, 'QD-0001');
+    assert.equal(parsedPayload.payment_status, 'confirmed');
+
+    // Missing QISMAT_DRAW_WEBHOOK_SECRET fails safely without making an HTTP call
+    delete process.env.QISMAT_DRAW_WEBHOOK_SECRET;
+    const missingOut = await manager.dispatchConfirmedPurchase(
+      {
+        paymentId: 'pay_test_hmac_missing',
+        userId: 'usr_test_1',
+        customerName: 'Test Buyer',
+        customerEmail: 'buyer@example.com',
+        customerPhone: '03001234567',
+        ticketIds: ['tkt_2'],
+        ticketNumbers: ['QD-0002'],
+        ticketCount: 1,
+        prizeId: 'prz_1',
+        prizeTitle: 'WIN CASH',
+        amountPkr: 100,
+        transactionReference: 'tx_hmac_002',
+        paymentMethod: 'wallet',
+        rawPaymentStatus: 'verified',
+      },
+      'client_confirmed'
+    );
+    assert.equal(missingOut.ok, false);
+    assert.equal(missingOut.record.status, 'failed');
+    assert.equal(missingOut.record.lastHttpStatus, 0);
+    assert.match(missingOut.record.lastError, /QISMAT_DRAW_WEBHOOK_SECRET/);
+    assert.equal(fetchCalls, 1);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevUrl === undefined) delete process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_URL;
+    else process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_URL = prevUrl;
+    if (prevQismatSecret === undefined) delete process.env.QISMAT_DRAW_WEBHOOK_SECRET;
+    else process.env.QISMAT_DRAW_WEBHOOK_SECRET = prevQismatSecret;
+    if (prevGkdSecret === undefined) delete process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET;
+    else process.env.GHAR_KA_DASTARKHWAN_WEBHOOK_SECRET = prevGkdSecret;
+    if (prevApiKey === undefined) delete process.env.GHAR_KA_DASTARKHWAN_API_KEY;
+    else process.env.GHAR_KA_DASTARKHWAN_API_KEY = prevApiKey;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

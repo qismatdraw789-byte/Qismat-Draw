@@ -51,6 +51,12 @@ export interface CloudFunctionEmailResponse {
   error?: string;
 }
 
+export interface TestingRecordMetadata {
+  isTesting: true;
+  environment: 'testing';
+  testRunId: string;
+}
+
 export interface TicketPurchaseEmailInput {
   payment: Payment;
   prize: Prize;
@@ -58,6 +64,7 @@ export interface TicketPurchaseEmailInput {
   recipientName: string;
   drawScheduledAt?: string;
   triggeredByUid: string;
+  testingMeta?: TestingRecordMetadata | null;
 }
 
 export interface DrawWinnerEmailInput {
@@ -66,6 +73,7 @@ export interface DrawWinnerEmailInput {
   winnerEmail: string;
   winnerName: string;
   triggeredByUid: string;
+  testingMeta?: TestingRecordMetadata | null;
 }
 
 export interface EmailDispatchResult {
@@ -241,6 +249,7 @@ async function queueAndInvokeEmailCloudFunction(params: {
   referenceId: string;
   triggeredByUid: string;
   metadata: Record<string, string | number | string[]>;
+  testingMeta?: TestingRecordMetadata | null;
 }): Promise<EmailDispatchResult> {
   const cleanEmail = params.recipientEmail.trim().slice(0, 160);
   if (!cleanEmail || !cleanEmail.includes('@') || isSyntheticPhoneAuthEmail(cleanEmail)) {
@@ -280,6 +289,13 @@ async function queueAndInvokeEmailCloudFunction(params: {
       ? ''
       : `Queued in Firestore /emailOutbox/${outboxId}; Cloud Function trigger ready.`.slice(0, 500),
     triggeredBy: params.triggeredByUid,
+    ...(params.testingMeta?.isTesting === true
+      ? {
+          isTesting: true,
+          environment: 'testing' as const,
+          testRunId: params.testingMeta.testRunId.slice(0, 128),
+        }
+      : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -378,6 +394,7 @@ export async function sendTicketPurchaseConfirmationEmail(
     prizeId: input.prize.id,
     referenceId: input.payment.id,
     triggeredByUid: input.triggeredByUid,
+    testingMeta: input.testingMeta ?? null,
     metadata: {
       paymentId: input.payment.id,
       transactionId: input.payment.transactionId,
@@ -413,6 +430,7 @@ export async function sendDrawWinnerNotificationEmail(
     prizeId: input.prize.id,
     referenceId: input.draw.id,
     triggeredByUid: input.triggeredByUid,
+    testingMeta: input.testingMeta ?? null,
     metadata: {
       drawId: input.draw.id,
       prizeId: input.prize.id,

@@ -4,9 +4,11 @@ import {
   deleteField,
   doc,
   enableNetwork,
+  getCountFromServer,
   getDoc,
   getDocFromServer,
   getDocs,
+  limit,
   query,
   runTransaction,
   serverTimestamp,
@@ -78,6 +80,8 @@ import type {
   PaymentMethod,
   PaymentSettings,
   Prize,
+  TestingModeSettings,
+  TestingTicket,
   Ticket,
   UserProfile,
   WalletTopup,
@@ -551,6 +555,128 @@ export const DEFAULT_MAINTENANCE_SETTINGS: Omit<MaintenanceSettings, 'updatedAt'
   updatedByUid: 'system',
 };
 
+export const DEFAULT_TESTING_MODE_SETTINGS: Omit<TestingModeSettings, 'updatedAt'> = {
+  id: 'testingConfig',
+  enabled: false,
+  nextTestSequence: 1,
+  activeTestRunId: '',
+  updatedByUid: 'system',
+  updatedByEmail: 'system@qismatdraw.local',
+};
+
+export const TESTING_TICKETS_COLLECTION = 'testingTickets';
+
+export const SHARED_TESTING_CLEANUP_COLLECTIONS = [
+  'tickets',
+  'ticketLocks',
+  'payments',
+  'draws',
+  'winnerMedia',
+  'notifications',
+  'emailOutbox',
+  'walletTransactions',
+  'auditLogs',
+] as const;
+
+export type SharedTestingCleanupCollection = (typeof SHARED_TESTING_CLEANUP_COLLECTIONS)[number];
+
+export interface ActiveTestingRunMeta {
+  isTesting: true;
+  environment: 'testing';
+  testRunId: string;
+}
+
+export function extractTestingMetaFromDoc(
+  data?: { isTesting?: boolean; testRunId?: string } | null
+): ActiveTestingRunMeta | null {
+  if (!data || data.isTesting !== true) {
+    return null;
+  }
+  const rawRunId = String(data.testRunId || '').trim();
+  const safeRunId = /^[a-zA-Z0-9_-]{1,128}$/.test(rawRunId) ? rawRunId : 'trun_legacy';
+  return {
+    isTesting: true,
+    environment: 'testing',
+    testRunId: safeRunId,
+  };
+}
+
+function buildTestingMetadataFields(
+  meta: ActiveTestingRunMeta | null
+): { isTesting: true; environment: 'testing'; testRunId: string } | Record<string, never> {
+  if (!meta) return {};
+  return {
+    isTesting: true,
+    environment: 'testing',
+    testRunId: meta.testRunId,
+  };
+}
+
+export function isVerifiedCurrentBootstrappedAdmin(
+  user?: Pick<UserProfile, 'uid' | 'email'> | null
+): boolean {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.emailVerified !== true) return false;
+  if (!isBootstrappedAdminEmail(currentUser.email)) return false;
+  if (user?.email && !isBootstrappedAdminEmail(user.email)) return false;
+  if (user?.uid && currentUser.uid !== user.uid) return false;
+  return true;
+}
+
+/**
+ * Resolves the active Testing Mode metadata ONLY for the signed-in, verified Admin account.
+ * Regular customers ALWAYS receive null immediately with zero extra Firestore reads.
+ */
+export async function resolveActiveAdminTestingRun(
+  user?: Pick<UserProfile, 'uid' | 'email'> | null
+): Promise<ActiveTestingRunMeta | null> {
+  if (!isVerifiedCurrentBootstrappedAdmin(user)) {
+    return null;
+  }
+  try {
+    const cfgSnap = await getDoc(doc(db, 'settings', 'testingConfig'));
+    if (!cfgSnap.exists()) return null;
+    const data = cfgSnap.data() as Partial<TestingModeSettings>;
+    if (data.enabled !== true) return null;
+    const rawRunId = String(data.activeTestRunId || '').trim();
+    const safeRunId = /^[a-zA-Z0-9_-]{1,128}$/.test(rawRunId) ? rawRunId : 'trun_active';
+    return {
+      isTesting: true,
+      environment: 'testing',
+      testRunId: safeRunId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function formatTestingTicketNumber(prizeCode: string, sequence: number): string {
+  const cleanCode = (prizeCode || 'TEST')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12) || 'TEST';
+  const padded = String(Math.max(1, Math.floor(sequence))).padStart(4, '0');
+  return `TEST-${cleanCode}-${padded}`;
+}
+
+export function formatTicketCleanupCountdown(
+  ticketCleanupAtIso?: string,
+  nowMs: number = Date.now()
+): string {
+  if (!ticketCleanupAtIso) return 'Pending schedule';
+  const targetMs = Date.parse(ticketCleanupAtIso);
+  if (!Number.isFinite(targetMs)) return 'Pending schedule';
+  const remainingMs = targetMs - nowMs;
+  if (remainingMs <= 0) return 'Due now';
+  const totalMinutes = Math.ceil(remainingMs / 60_000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days}d ${hours}h left`;
+  if (hours > 0) return `${hours}h ${minutes}m left`;
+  return `${minutes}m left`;
+}
+
 export async function ensureUserProfile(
   uid: string,
   email: string,
@@ -775,6 +901,8 @@ export async function purchaseTicketsTransaction(params: {
   }
 
   const paymentId = generateId('pay');
+  const testingMeta = await resolveActiveAdminTestingRun(user);
+  const testingFields = buildTestingMetadataFields(testingMeta);
 
   try {
     const allocatedNumbers: string[] = [];
@@ -871,6 +999,7 @@ export async function purchaseTicketsTransaction(params: {
           referenceId: normalizedTxId,
           description: `Purchased ${qty} ticket(s) for ${livePrize.title}`.slice(0, 300),
           actorId: user.uid,
+          ...testingFields,
           createdAt: serverTimestamp(),
         });
 
@@ -932,6 +1061,7 @@ export async function purchaseTicketsTransaction(params: {
           ticketNumber,
           ticketId,
           userId: user.uid,
+          ...testingFields,
           createdAt: serverTimestamp(),
         });
 
@@ -946,6 +1076,7 @@ export async function purchaseTicketsTransaction(params: {
           paymentId,
           pricePkr: livePrize.ticketPricePkr,
           status: isInstantWallet ? 'confirmed' : 'pending',
+          ...testingFields,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -980,6 +1111,7 @@ export async function purchaseTicketsTransaction(params: {
         status: isInstantWallet ? 'verified' : 'pending',
         verifiedBy: isInstantWallet ? 'wallet_auto' : '',
         rejectionReason: '',
+        ...testingFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1001,6 +1133,7 @@ export async function purchaseTicketsTransaction(params: {
         type: (isInstantWallet ? 'ticket_confirmed' : 'ticket_pending') as NotificationType,
         prizeId: livePrize.id,
         read: false,
+        ...testingFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1164,6 +1297,9 @@ export async function purchaseCartBundleTransaction(params: {
     normalizedTxId = verifyData.normalizedTransactionId;
   }
 
+  const testingMeta = await resolveActiveAdminTestingRun(user);
+  const testingFields = buildTestingMetadataFields(testingMeta);
+
   try {
     const paymentIds: string[] = [];
     const createdPayments: Payment[] = [];
@@ -1289,6 +1425,7 @@ export async function purchaseCartBundleTransaction(params: {
               300
             ),
             actorId: user.uid,
+            ...testingFields,
             createdAt: serverTimestamp(),
           });
 
@@ -1343,6 +1480,7 @@ export async function purchaseCartBundleTransaction(params: {
               ticketNumber,
               ticketId,
               userId: user.uid,
+              ...testingFields,
               createdAt: serverTimestamp(),
             });
 
@@ -1357,6 +1495,7 @@ export async function purchaseCartBundleTransaction(params: {
               paymentId,
               pricePkr: livePrize.ticketPricePkr,
               status: 'confirmed',
+              ...testingFields,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
@@ -1387,6 +1526,7 @@ export async function purchaseCartBundleTransaction(params: {
             status: 'verified',
             verifiedBy: 'wallet_auto',
             rejectionReason: '',
+            ...testingFields,
           };
 
           tx.set(doc(db, 'payments', paymentId), {
@@ -1409,6 +1549,7 @@ export async function purchaseCartBundleTransaction(params: {
             type: 'ticket_confirmed' as NotificationType,
             prizeId: livePrize.id,
             read: false,
+            ...testingFields,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -1624,6 +1765,7 @@ export async function purchaseCartBundleTransaction(params: {
             ticketNumber,
             ticketId,
             userId: user.uid,
+            ...testingFields,
             createdAt: serverTimestamp(),
           });
 
@@ -1638,6 +1780,7 @@ export async function purchaseCartBundleTransaction(params: {
             paymentId,
             pricePkr: livePrize.ticketPricePkr,
             status: 'pending',
+            ...testingFields,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -1673,6 +1816,7 @@ export async function purchaseCartBundleTransaction(params: {
           status: 'pending' as const,
           verifiedBy: '',
           rejectionReason: '',
+          ...testingFields,
         };
 
         tx.set(doc(db, 'payments', paymentId), {
@@ -1708,6 +1852,7 @@ export async function purchaseCartBundleTransaction(params: {
         type: 'ticket_pending' as NotificationType,
         prizeId: prepared[0]?.livePrize.id || '',
         read: false,
+        ...testingFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1802,6 +1947,8 @@ export async function issueVerifiedGatewayTicketsTransaction(params: {
     'Online Payment (PKR)'
   ).slice(0, 80);
   const resolvedCountry = 'Pakistan';
+  const testingMeta = await resolveActiveAdminTestingRun(user);
+  const testingFields = buildTestingMetadataFields(testingMeta);
 
   try {
     // Idempotency guard: if tickets were already issued for this verified orderId / tracker, return them without duplicating
@@ -2004,6 +2151,7 @@ export async function issueVerifiedGatewayTicketsTransaction(params: {
             ticketNumber,
             ticketId,
             userId: user.uid,
+            ...testingFields,
             createdAt: serverTimestamp(),
           });
 
@@ -2018,6 +2166,7 @@ export async function issueVerifiedGatewayTicketsTransaction(params: {
             paymentId,
             pricePkr: livePrize.ticketPricePkr,
             status: 'confirmed',
+            ...testingFields,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -2053,6 +2202,7 @@ export async function issueVerifiedGatewayTicketsTransaction(params: {
           status: 'paid',
           verifiedBy: 'gateway_auto',
           rejectionReason: '',
+          ...testingFields,
         };
 
         tx.set(doc(db, 'payments', paymentId), {
@@ -2075,6 +2225,7 @@ export async function issueVerifiedGatewayTicketsTransaction(params: {
           type: 'ticket_confirmed' as NotificationType,
           prizeId: livePrize.id,
           read: false,
+          ...testingFields,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -2141,6 +2292,7 @@ export async function verifyPaymentAndConfirmTickets(
   let buyerEmail = '';
   let buyerName = payment.userName;
   let confirmedPrize: Prize | null = null;
+  let paymentTestingMeta: ActiveTestingRunMeta | null = extractTestingMetaFromDoc(payment);
 
   try {
     await runTransaction(db, async (tx) => {
@@ -2218,6 +2370,10 @@ export async function verifyPaymentAndConfirmTickets(
         updatedAt: serverTimestamp(),
       });
 
+      const liveTestingMeta = extractTestingMetaFromDoc(livePayment);
+      paymentTestingMeta = liveTestingMeta;
+      const liveTestingFields = buildTestingMetadataFields(liveTestingMeta);
+
       const buyerNotifId = generateId('ntf');
       tx.set(doc(db, 'notifications', buyerNotifId), {
         id: buyerNotifId,
@@ -2227,6 +2383,7 @@ export async function verifyPaymentAndConfirmTickets(
         type: 'ticket_confirmed' as NotificationType,
         prizeId: livePrize.id,
         read: false,
+        ...liveTestingFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -2240,6 +2397,7 @@ export async function verifyPaymentAndConfirmTickets(
         targetType: 'payment',
         targetId: livePayment.id,
         details: `Verified ${livePayment.ticketCount} ticket(s) (${livePayment.amountPkr} PKR) for ${livePrize.title}${isNowSoldOut ? ' — PRIZE SOLD OUT, NEXT-DAY DRAW SCHEDULED' : ''}.`.slice(0, 500),
+        ...liveTestingFields,
         createdAt: serverTimestamp(),
       });
     });
@@ -2292,6 +2450,7 @@ export async function verifyPaymentAndConfirmTickets(
           recipientName: buyerName,
           drawScheduledAt: scheduledAt,
           triggeredByUid: adminUid,
+          testingMeta: paymentTestingMeta,
         });
       } catch (emailErr) {
         console.warn('Transactional purchase email dispatch deferred:', emailErr);
@@ -2368,6 +2527,10 @@ export async function rejectPaymentAndReleaseTickets(
         });
       }
 
+      const liveTestingFields = buildTestingMetadataFields(
+        extractTestingMetaFromDoc(livePayment)
+      );
+
       let refundedToWallet = false;
       if (livePayment.method === 'wallet' && buyerSnap && buyerSnap.exists()) {
         const currentWallet = Number((buyerSnap.data() as UserProfile).walletBalancePkr || 0);
@@ -2387,6 +2550,7 @@ export async function rejectPaymentAndReleaseTickets(
           referenceId: livePayment.transactionId,
           description: `Automatic refund for rejected ticket order (${livePrize.title})`.slice(0, 300),
           actorId: adminUid,
+          ...liveTestingFields,
           createdAt: serverTimestamp(),
         });
         refundedToWallet = true;
@@ -2405,6 +2569,7 @@ export async function rejectPaymentAndReleaseTickets(
         type: 'payment_rejected' as NotificationType,
         prizeId: livePrize.id,
         read: false,
+        ...liveTestingFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -2418,6 +2583,7 @@ export async function rejectPaymentAndReleaseTickets(
         targetType: 'payment',
         targetId: livePayment.id,
         details: `Rejected payment ${livePayment.transactionId} (${livePayment.ticketCount} tickets)${refundedToWallet ? ` · Refunded PKR ${livePayment.amountPkr} to Wallet` : ''} — Reason: ${cleanReason}`.slice(0, 500),
+        ...liveTestingFields,
         createdAt: serverTimestamp(),
       });
     });
@@ -2571,6 +2737,7 @@ export async function autoConfirmGatewayPayment(params: {
         type: 'ticket_confirmed' as NotificationType,
         prizeId: livePrize.id,
         read: false,
+        ...buildTestingMetadataFields(extractTestingMetaFromDoc(livePayment)),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -2877,6 +3044,22 @@ export async function executeLiveDrawServerBacked(
     const batch = writeBatch(db);
     const drawRef = doc(db, 'draws', drawId);
 
+    const announcedMs = Number.isFinite(Date.parse(result.executedAt))
+      ? Date.parse(result.executedAt)
+      : Date.now();
+    const winnerAnnouncedAtIso = new Date(announcedMs).toISOString();
+    const ticketCleanupAtIso = new Date(announcedMs + HISTORY_AUTO_CLEAR_MS).toISOString();
+
+    // Mark a draw as testing ONLY when EVERY eligible confirmed ticket in the draw is a verified testing ticket.
+    // Never tags a mixed or Production draw as testing.
+    const allConfirmedAreTesting =
+      confirmedTickets.length > 0 && confirmedTickets.every((t) => t.isTesting === true);
+    const winningTicketDoc = confirmedTickets.find((t) => t.id === winningTicket.id);
+    const drawTestingMeta: ActiveTestingRunMeta | null = allConfirmedAreTesting
+      ? extractTestingMetaFromDoc(winningTicketDoc || confirmedTickets[0])
+      : null;
+    const drawTestingFields = buildTestingMetadataFields(drawTestingMeta);
+
     const drawDocPayload = {
       id: drawId,
       prizeId: prize.id,
@@ -2902,6 +3085,13 @@ export async function executeLiveDrawServerBacked(
       claimStatus: 'unclaimed' as ClaimStatus,
       claimNotes: '',
       status: 'completed' as const,
+      winnerAnnouncedAt: winnerAnnouncedAtIso,
+      ticketCleanupAt: ticketCleanupAtIso,
+      ticketCleanupStatus: 'pending' as const,
+      cleanedTicketCount: 0,
+      cleanedAt: '',
+      winningTicketPreserved: true,
+      ...drawTestingFields,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -2931,6 +3121,7 @@ export async function executeLiveDrawServerBacked(
       targetType: 'draw',
       targetId: drawId,
       details: `Executed CSPRNG draw for ${prize.title}. Winner: ${winningTicket.ticketNumber} (${resolvedWinnerFullName}).`.slice(0, 500),
+      ...drawTestingFields,
       createdAt: serverTimestamp(),
     });
 
@@ -2954,6 +3145,7 @@ export async function executeLiveDrawServerBacked(
         type: 'winner_announced' as NotificationType,
         prizeId: prize.id,
         read: false,
+        ...drawTestingFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -2984,6 +3176,7 @@ export async function executeLiveDrawServerBacked(
           winnerEmail: winnerProfile.email,
           winnerName: winnerProfile.displayName || winningTicket.buyerDisplayName,
           triggeredByUid: adminUid,
+          testingMeta: drawTestingMeta,
         });
         outboxId = queuedEmail.outboxId;
       }
@@ -4156,12 +4349,27 @@ export async function clearAllSoldTicketHistoryByAdmin(
     const isWinnerAnnouncedForPrize = (prizeId: string): boolean =>
       announcedPrizeIds.has(prizeId) || !prizeById.has(prizeId);
 
+    const winningTicketIds = new Set<string>();
+    const winningTicketNumbers = new Set<string>();
+    drawsSnap.docs.forEach((dDoc) => {
+      const draw = dDoc.data() as DrawResult;
+      if (draw.winningTicketId) winningTicketIds.add(draw.winningTicketId);
+      if (draw.winningTicketNumber) winningTicketNumbers.add(draw.winningTicketNumber.trim().toUpperCase());
+    });
+
     const ticketsToDelete = ticketsSnap.docs.filter((d) => {
       const t = d.data() as Ticket;
-      const isHistoricalStatus =
-        t.status === 'confirmed' || t.status === 'won' || t.status === 'cancelled';
+      // Winning ticket records are permanently preserved and never deleted by ticket cleanup
+      if (
+        t.status === 'won' ||
+        winningTicketIds.has(d.id) ||
+        winningTicketNumbers.has(String(t.ticketNumber || '').trim().toUpperCase())
+      ) {
+        return false;
+      }
+      const isHistoricalStatus = t.status === 'confirmed' || t.status === 'cancelled';
       if (!isHistoricalStatus) return false;
-      return t.status === 'won' || isWinnerAnnouncedForPrize(t.prizeId);
+      return isWinnerAnnouncedForPrize(t.prizeId);
     });
     const ticketsToDeleteIdSet = new Set(ticketsToDelete.map((d) => d.id));
 
@@ -4592,6 +4800,200 @@ export async function clearAlertsHistoryByAdmin(
   }
 }
 
+export async function clearAuditLogsByAdmin(): Promise<{
+  deletedAuditLogsCount: number;
+}> {
+  try {
+    let deletedAuditLogsCount = 0;
+    const maxLoops = 25;
+
+    for (let i = 0; i < maxLoops; i += 1) {
+      const snap = await getDocs(
+        query(collection(db, 'auditLogs'), limit(BATCH_CHUNK_SIZE))
+      );
+      if (snap.empty) {
+        break;
+      }
+
+      const batch = writeBatch(db);
+      snap.docs.forEach((logDoc) => {
+        batch.delete(doc(db, 'auditLogs', logDoc.id));
+      });
+      await batch.commit();
+      deletedAuditLogsCount += snap.size;
+
+      if (snap.size < BATCH_CHUNK_SIZE) {
+        break;
+      }
+    }
+
+    return { deletedAuditLogsCount };
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('Missing or insufficient permissions')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.DELETE, 'auditLogs');
+  }
+}
+
+export async function runAutomaticTicketHistoryCleanup(params: {
+  actorUid: string;
+  actorEmail: string;
+  nowMs?: number;
+  targetDrawId?: string;
+}): Promise<{
+  processedDrawsCount: number;
+  deletedTicketsCount: number;
+  skippedDrawsCount: number;
+}> {
+  const nowMs = params.nowMs ?? Date.now();
+  const safeEmail = (params.actorEmail || 'qismatdraw@gmail.com').trim().slice(0, 160);
+  const STALE_LOCK_MS = 15 * 60 * 1000;
+
+  let processedDrawsCount = 0;
+  let deletedTicketsCount = 0;
+  let skippedDrawsCount = 0;
+
+  const [drawsSnap, prizesSnap] = await Promise.all([
+    getDocs(collection(db, 'draws')),
+    getDocs(collection(db, 'prizes')),
+  ]);
+
+  const prizeMap = new Map<string, Prize>();
+  prizesSnap.docs.forEach((pDoc) => {
+    const p = pDoc.data() as Prize;
+    if (p.id) prizeMap.set(p.id, p);
+  });
+
+  for (const dDoc of drawsSnap.docs) {
+    const draw = dDoc.data() as DrawResult;
+    if (params.targetDrawId && draw.id !== params.targetDrawId) continue;
+
+    const hasAnnouncement =
+      draw.status === 'completed' &&
+      Boolean(draw.id && draw.prizeId && draw.winningTicketId && draw.winningTicketNumber && draw.winnerUserId);
+    if (!hasAnnouncement) {
+      skippedDrawsCount += 1;
+      continue;
+    }
+
+    if (draw.ticketCleanupStatus === 'completed') {
+      skippedDrawsCount += 1;
+      continue;
+    }
+
+    if (draw.ticketCleanupStatus === 'processing') {
+      const lockAge = extractTimestampMillis(draw.updatedAt);
+      if (lockAge !== null && nowMs - lockAge < STALE_LOCK_MS) {
+        skippedDrawsCount += 1;
+        continue;
+      }
+    }
+
+    const prize = prizeMap.get(draw.prizeId);
+    if (
+      prize &&
+      (prize.status === 'active' ||
+        prize.status === 'sold_out' ||
+        prize.status === 'draw_scheduled' ||
+        prize.drawStatus === 'pending' ||
+        prize.drawStatus === 'scheduled' ||
+        prize.drawStatus === 'live')
+    ) {
+      skippedDrawsCount += 1;
+      continue;
+    }
+
+    const announcedMs =
+      extractTimestampMillis(draw.winnerAnnouncedAt) ??
+      extractTimestampMillis(draw.executedAt) ??
+      extractTimestampMillis(draw.createdAt);
+    const cleanupAtMs =
+      extractTimestampMillis(draw.ticketCleanupAt) ??
+      (announcedMs !== null ? announcedMs + HISTORY_AUTO_CLEAR_MS : null);
+
+    if (cleanupAtMs === null || nowMs < cleanupAtMs) {
+      skippedDrawsCount += 1;
+      continue;
+    }
+
+    const drawRef = doc(db, 'draws', draw.id);
+    try {
+      // Idempotent lock prevents duplicate concurrent execution
+      await updateDoc(drawRef, {
+        ticketCleanupStatus: 'processing',
+        winningTicketPreserved: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      let deletedForDraw = 0;
+      const normalizedWinnerSerial = String(draw.winningTicketNumber || '').trim().toUpperCase();
+
+      for (let loop = 0; loop < 10; loop += 1) {
+        const ticketsSnap = await getDocs(
+          query(collection(db, 'tickets'), where('prizeId', '==', draw.prizeId), limit(400))
+        );
+        const deletableDocs = ticketsSnap.docs.filter((tDoc) => {
+          const t = tDoc.data() as Ticket;
+          if (t.prizeId !== draw.prizeId) return false;
+          if (t.status === 'won') return false;
+          if (tDoc.id === draw.winningTicketId) return false;
+          if (String(t.ticketNumber || '').trim().toUpperCase() === normalizedWinnerSerial) return false;
+          return true;
+        });
+        if (deletableDocs.length === 0) break;
+
+        await commitBatchedWrites(
+          deletableDocs.map((tDoc) => (b) => b.delete(doc(db, 'tickets', tDoc.id)))
+        );
+        deletedForDraw += deletableDocs.length;
+        if (ticketsSnap.docs.length < 400) break;
+      }
+
+      const cleanedAtIso = new Date().toISOString();
+      const totalCleaned = Number(draw.cleanedTicketCount || 0) + deletedForDraw;
+      await updateDoc(drawRef, {
+        ticketCleanupStatus: 'completed',
+        cleanedTicketCount: totalCleaned,
+        cleanedAt: cleanedAtIso,
+        winningTicketPreserved: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      const logId = generateId('log');
+      await setDoc(doc(db, 'auditLogs', logId), {
+        id: logId,
+        actorId: params.actorUid,
+        actorEmail: safeEmail.length >= 3 ? safeEmail : 'qismatdraw@gmail.com',
+        action: 'AUTO_CLEAN_NON_WINNING_TICKETS',
+        targetType: 'draw',
+        targetId: draw.id,
+        details: `7-day cleanup removed ${deletedForDraw} non-winning ticket(s) for "${draw.prizeTitle}". Winning ticket ${draw.winningTicketNumber} (${draw.winnerDisplayName}) preserved permanently.`.slice(
+          0,
+          500
+        ),
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+
+      processedDrawsCount += 1;
+      deletedTicketsCount += deletedForDraw;
+    } catch (err) {
+      await updateDoc(drawRef, {
+        ticketCleanupStatus: 'pending',
+        winningTicketPreserved: true,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      throw err;
+    }
+  }
+
+  return {
+    processedDrawsCount,
+    deletedTicketsCount,
+    skippedDrawsCount,
+  };
+}
+
 export async function autoClearExpiredHistory(params: {
   actorUid: string;
   actorEmail: string;
@@ -4600,10 +5002,11 @@ export async function autoClearExpiredHistory(params: {
 }): Promise<{
   deletedPaymentsCount: number;
   deletedAlertsCount: number;
+  deletedNonWinningTicketsCount?: number;
 }> {
   const days = params.olderThanDays ?? HISTORY_AUTO_CLEAR_DAYS;
   if (params.isAdmin) {
-    const [payRes, alertRes] = await Promise.all([
+    const [payRes, alertRes, ticketRes] = await Promise.all([
       clearPaymentHistoryByAdmin(params.actorUid, params.actorEmail, {
         olderThanDays: days,
         isAuto: true,
@@ -4616,10 +5019,19 @@ export async function autoClearExpiredHistory(params: {
         olderThanDays: days,
         isAuto: true,
       }).catch(() => ({ deletedAlertsCount: 0 })),
+      runAutomaticTicketHistoryCleanup({
+        actorUid: params.actorUid,
+        actorEmail: params.actorEmail,
+      }).catch(() => ({
+        processedDrawsCount: 0,
+        deletedTicketsCount: 0,
+        skippedDrawsCount: 0,
+      })),
     ]);
     return {
       deletedPaymentsCount: payRes.deletedPaymentsCount,
       deletedAlertsCount: alertRes.deletedAlertsCount,
+      deletedNonWinningTicketsCount: ticketRes.deletedTicketsCount,
     };
   }
 
@@ -6254,6 +6666,7 @@ export async function createWinnerMediaEntry(params: {
     uploaderUid: user.uid,
     uploaderName: displayUploaderName.length >= 2 ? displayUploaderName : 'Admin',
     uploaderRole,
+    ...buildTestingMetadataFields(extractTestingMetaFromDoc(draw)),
     createdAt: serverTimestamp(),
   };
 
@@ -7371,5 +7784,345 @@ export async function clearSelectedUsersHistoryByAdmin(
       throw err;
     }
     handleFirestoreError(err, OperationType.DELETE, 'selected_users_history');
+  }
+}
+
+export async function saveTestingModeSettings(
+  adminUid: string,
+  adminEmail: string,
+  enabled: boolean
+): Promise<Omit<TestingModeSettings, 'updatedAt'>> {
+  const configRef = doc(db, 'settings', 'testingConfig');
+  const safeEmail = (adminEmail || 'qismatdraw@gmail.com').trim().slice(0, 160);
+  try {
+    let nextSeq = 1;
+    let activeTestRunId = '';
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(configRef);
+      const nextRunId = enabled ? generateId('trun') : '';
+      if (snap.exists()) {
+        const prev = snap.data() as Partial<TestingModeSettings>;
+        const existingSeq = Number(prev.nextTestSequence || 1);
+        nextSeq = Number.isFinite(existingSeq) && existingSeq >= 1 ? Math.floor(existingSeq) : 1;
+        activeTestRunId = enabled ? nextRunId : String(prev.activeTestRunId || '');
+        tx.update(configRef, {
+          enabled: Boolean(enabled),
+          activeTestRunId,
+          updatedByUid: adminUid,
+          updatedByEmail: safeEmail,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        activeTestRunId = nextRunId;
+        tx.set(configRef, {
+          id: 'testingConfig',
+          enabled: Boolean(enabled),
+          nextTestSequence: 1,
+          activeTestRunId,
+          updatedByUid: adminUid,
+          updatedByEmail: safeEmail,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    const logId = generateId('log');
+    await setDoc(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: adminUid,
+      actorEmail: safeEmail.length >= 3 ? safeEmail : 'qismatdraw@gmail.com',
+      action: enabled ? 'ENABLE_TESTING_MODE' : 'DISABLE_TESTING_MODE',
+      targetType: 'settings',
+      targetId: 'testingConfig',
+      details: `Admin turned Testing Mode ${enabled ? `ON (Run ${activeTestRunId})` : 'OFF'}. Regular customers remain strictly in Production mode.`.slice(
+        0,
+        500
+      ),
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+
+    return {
+      id: 'testingConfig',
+      enabled: Boolean(enabled),
+      nextTestSequence: nextSeq,
+      activeTestRunId,
+      updatedByUid: adminUid,
+      updatedByEmail: safeEmail,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'settings/testingConfig');
+    throw err;
+  }
+}
+
+export async function generateTestingTickets(params: {
+  prize: Pick<Prize, 'id' | 'code' | 'title' | 'ticketPricePkr'>;
+  quantity: number;
+  buyerDisplayName: string;
+  notes?: string;
+  adminUid: string;
+  adminEmail: string;
+}): Promise<Array<Omit<TestingTicket, 'createdAt' | 'updatedAt'>>> {
+  const qty = Math.min(50, Math.max(1, Math.floor(Number(params.quantity) || 1)));
+  const safeEmail = (params.adminEmail || 'qismatdraw@gmail.com').trim().slice(0, 160);
+  const safeBuyer = (params.buyerDisplayName || 'QA Test Buyer').trim().slice(0, 100);
+  const finalBuyer = safeBuyer.length >= 2 ? safeBuyer : 'QA Test Buyer';
+  const safeNotes = (params.notes || '').trim().slice(0, 300);
+  const configRef = doc(db, 'settings', 'testingConfig');
+
+  try {
+    const created: Array<Omit<TestingTicket, 'createdAt' | 'updatedAt'>> = [];
+    // Uses ONLY settings/testingConfig counter and testingTickets collection.
+    // NEVER reads or writes production prizes, tickets, ticketLocks, payments, or users!
+    await runTransaction(db, async (tx) => {
+      const cfgSnap = await tx.get(configRef);
+      if (!cfgSnap.exists() || !(cfgSnap.data() as Partial<TestingModeSettings>).enabled) {
+        throw new Error('Enable Testing Mode first before generating test tickets.');
+      }
+      const startSeq = Math.max(
+        1,
+        Math.floor(Number((cfgSnap.data() as Partial<TestingModeSettings>).nextTestSequence || 1))
+      );
+
+      for (let i = 0; i < qty; i += 1) {
+        const seq = startSeq + i;
+        const ticketId = generateId('tst');
+        const ticketNumber = formatTestingTicketNumber(params.prize.code, seq);
+        const ticketPayload: Omit<TestingTicket, 'createdAt' | 'updatedAt'> = {
+          id: ticketId,
+          ticketNumber,
+          sequenceNumber: seq,
+          prizeId: params.prize.id,
+          prizeTitle: params.prize.title.slice(0, 140),
+          label: 'TEST TICKET',
+          environment: 'testing',
+          isTesting: true,
+          pricePkr: Math.max(0, Number(params.prize.ticketPricePkr || 0)),
+          buyerDisplayName: finalBuyer,
+          notes: safeNotes,
+          createdByUid: params.adminUid,
+          createdByEmail: safeEmail,
+          status: 'testing',
+        };
+        tx.set(doc(db, TESTING_TICKETS_COLLECTION, ticketId), {
+          ...ticketPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        created.push(ticketPayload);
+      }
+
+      tx.update(configRef, {
+        nextTestSequence: startSeq + qty,
+        updatedByUid: params.adminUid,
+        updatedByEmail: safeEmail,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    const logId = generateId('log');
+    await setDoc(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: params.adminUid,
+      actorEmail: safeEmail.length >= 3 ? safeEmail : 'qismatdraw@gmail.com',
+      action: 'GENERATE_TESTING_TICKETS',
+      targetType: 'testingTicket',
+      targetId: params.prize.id,
+      details: `Generated ${created.length} isolated TEST TICKET(s) for "${params.prize.title}" (${created[0]?.ticketNumber || ''}${created.length > 1 ? `..${created[created.length - 1]?.ticketNumber}` : ''}). Zero production impact.`.slice(
+        0,
+        500
+      ),
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+
+    return created;
+  } catch (err) {
+    if (err instanceof Error && /Enable Testing Mode first/i.test(err.message)) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.CREATE, TESTING_TICKETS_COLLECTION);
+    throw err;
+  }
+}
+
+export interface TestingHistoryCountsResult {
+  totalCount: number;
+  byCollection: Record<string, number>;
+}
+
+/**
+ * Counts all internally tagged Testing Mode records (`isTesting == true`) across
+ * shared Firestore collections plus any legacy `testingTickets` documents.
+ */
+export async function getTestingHistoryCountsByAdmin(): Promise<TestingHistoryCountsResult> {
+  if (!isVerifiedCurrentBootstrappedAdmin()) {
+    throw new Error('Only a verified administrator can inspect testing history counts.');
+  }
+
+  const byCollection: Record<string, number> = {};
+  let totalCount = 0;
+
+  await Promise.all([
+    ...SHARED_TESTING_CLEANUP_COLLECTIONS.map(async (colName) => {
+      try {
+        const snap = await getCountFromServer(
+          query(collection(db, colName), where('isTesting', '==', true))
+        );
+        const count = Number(snap.data().count || 0);
+        byCollection[colName] = count;
+        totalCount += count;
+      } catch {
+        byCollection[colName] = 0;
+      }
+    }),
+    (async () => {
+      try {
+        const snap = await getCountFromServer(collection(db, TESTING_TICKETS_COLLECTION));
+        const count = Number(snap.data().count || 0);
+        byCollection[TESTING_TICKETS_COLLECTION] = count;
+        totalCount += count;
+      } catch {
+        byCollection[TESTING_TICKETS_COLLECTION] = 0;
+      }
+    })(),
+  ]);
+
+  return { totalCount, byCollection };
+}
+
+export async function clearAllTestingHistoryByAdmin(
+  adminUid: string,
+  adminEmail: string
+): Promise<{
+  deletedCount: number;
+  deletedByCollection: Record<string, number>;
+}> {
+  if (!isVerifiedCurrentBootstrappedAdmin({ uid: adminUid, email: adminEmail })) {
+    throw new Error('Only a verified administrator can clear testing history.');
+  }
+
+  const safeEmail = (adminEmail || 'qismatdraw@gmail.com').trim().slice(0, 160);
+  const deletedByCollection: Record<string, number> = {};
+  let deletedCount = 0;
+  // Track ONLY the verified admin's own deleted non-cancelled testing tickets so
+  // customer userPrizeLimits and shared prize counters/serial numbers are NEVER modified.
+  const adminTicketLimitDeltas = new Map<string, number>();
+
+  try {
+    // 1. Delete verified testing records (`isTesting === true`) from all shared collections
+    for (const colName of SHARED_TESTING_CLEANUP_COLLECTIONS) {
+      let colDeleted = 0;
+      for (let loop = 0; loop < 500; loop += 1) {
+        const snap = await getDocs(
+          query(collection(db, colName), where('isTesting', '==', true), limit(400))
+        );
+        if (snap.empty) break;
+
+        // Defense-in-depth: double-check exact boolean `isTesting === true` before deleting any doc
+        const verifiedTestDocs = snap.docs.filter((d) => d.data()?.isTesting === true);
+        if (verifiedTestDocs.length === 0) break;
+
+        if (colName === 'tickets') {
+          for (const tDoc of verifiedTestDocs) {
+            const tData = tDoc.data() as Partial<Ticket>;
+            if (
+              tData.userId === adminUid &&
+              tData.prizeId &&
+              tData.status !== 'cancelled'
+            ) {
+              const key = `${adminUid}_${tData.prizeId}`;
+              adminTicketLimitDeltas.set(key, (adminTicketLimitDeltas.get(key) || 0) + 1);
+            }
+          }
+        }
+
+        await commitBatchedWrites(
+          verifiedTestDocs.map((d) => (b) => b.delete(doc(db, colName, d.id)))
+        );
+        colDeleted += verifiedTestDocs.length;
+        if (snap.size < 400) break;
+      }
+      deletedByCollection[colName] = colDeleted;
+      deletedCount += colDeleted;
+    }
+
+    // 2. Delete all legacy isolated `testingTickets` documents
+    let legacyDeleted = 0;
+    for (let loop = 0; loop < 500; loop += 1) {
+      const snap = await getDocs(
+        query(collection(db, TESTING_TICKETS_COLLECTION), limit(400))
+      );
+      if (snap.empty) break;
+      await commitBatchedWrites(
+        snap.docs.map((d) => (b) => b.delete(doc(db, TESTING_TICKETS_COLLECTION, d.id)))
+      );
+      legacyDeleted += snap.size;
+      if (snap.size < 400) break;
+    }
+    deletedByCollection[TESTING_TICKETS_COLLECTION] = legacyDeleted;
+    deletedCount += legacyDeleted;
+
+    // 3. Safely decrement ONLY the verified admin's own userPrizeLimits entries
+    //    for deleted testing tickets (never touches customer limits or shared prize counters/serials).
+    for (const [limitId, delta] of adminTicketLimitDeltas.entries()) {
+      if (delta <= 0) continue;
+      try {
+        await runTransaction(db, async (tx) => {
+          const limitRef = doc(db, 'userPrizeLimits', limitId);
+          const snap = await tx.get(limitRef);
+          if (!snap.exists()) return;
+          const current = Number(snap.data()?.ticketCount || 0);
+          const nextCount = Math.max(0, current - delta);
+          if (nextCount === 0) {
+            tx.delete(limitRef);
+          } else {
+            tx.update(limitRef, {
+              ticketCount: nextCount,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+      } catch {
+        // Non-fatal: never block testing cleanup if a limit doc was already adjusted
+      }
+    }
+
+    // 4. Reset Testing Mode run pointer and legacy test sequence counter (settings/testingConfig is never deleted)
+    const configRef = doc(db, 'settings', 'testingConfig');
+    const cfgSnap = await getDoc(configRef);
+    if (cfgSnap.exists()) {
+      await updateDoc(configRef, {
+        nextTestSequence: 1,
+        activeTestRunId: '',
+        updatedByUid: adminUid,
+        updatedByEmail: safeEmail,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const summaryParts = Object.entries(deletedByCollection)
+      .filter(([, count]) => count > 0)
+      .map(([col, count]) => `${col}:${count}`)
+      .join(', ');
+
+    const logId = generateId('log');
+    await setDoc(doc(db, 'auditLogs', logId), {
+      id: logId,
+      actorId: adminUid,
+      actorEmail: safeEmail.length >= 3 ? safeEmail : 'qismatdraw@gmail.com',
+      action: 'CLEAR_TESTING_HISTORY',
+      targetType: 'testingHistory',
+      targetId: 'all_testing_history',
+      details: `Cleared ${deletedCount} verified testing record(s)${summaryParts ? ` (${summaryParts})` : ''}. Production records, counters, and serial numbers untouched.`.slice(
+        0,
+        500
+      ),
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+
+    return { deletedCount, deletedByCollection };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'testingHistory');
+    throw err;
   }
 }

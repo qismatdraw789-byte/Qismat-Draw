@@ -39,6 +39,13 @@ import {
 } from './server/paymentWebhookRouter.ts';
 import { createMobileWalletDirectService } from './server/mobileWalletDirect.ts';
 import { AppBuildsOrchestrator } from './server/appBuildsOrchestrator.ts';
+import {
+  TICKET_CLEANUP_DAYS,
+  buildTicketCleanupStatusReport,
+  runScheduledTicketCleanup,
+  tryFetchCloudRunMetadataAccessToken,
+  verifyCleanupCronSecret,
+} from './server/ticketCleanupService.ts';
 
 dotenv.config();
 
@@ -12908,6 +12915,122 @@ async function startServer() {
     const result = mobileWalletDirectService.handleEasypaisaPostBack(body);
     res.setHeader('Cache-Control', 'no-store');
     res.status(result.httpStatus).json(result.body);
+  });
+
+  // 7-Day Automatic Non-Winning Ticket Cleanup Status & Execution (Admin or Cron Secret)
+  const extractBearerIdToken = (req: Request): string => {
+    const authHeader = String(req.headers.authorization || '').trim();
+    return /^Bearer\s+/i.test(authHeader) ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
+  };
+
+  app.get('/api/admin/ticket-cleanup/status', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const adminCheck = await verifyBootstrappedAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ ok: false, error: adminCheck.error });
+      return;
+    }
+    const idToken = extractBearerIdToken(req);
+    if (!idToken || !firebaseClientConfig.projectId || !firebaseClientConfig.apiKey) {
+      res.status(503).json({
+        ok: false,
+        error: 'Firestore configuration or admin bearer token is unavailable.',
+      });
+      return;
+    }
+    try {
+      const report = await buildTicketCleanupStatusReport({
+        projectId: firebaseClientConfig.projectId,
+        databaseId: firebaseClientConfig.databaseId,
+        apiKey: firebaseClientConfig.apiKey,
+        accessToken: idToken,
+      });
+      const cronSecret = String(process.env.TICKET_CLEANUP_CRON_SECRET || '').trim();
+      res.status(200).json({
+        ok: true,
+        ...report,
+        schedulerSecretConfigured: cronSecret.length >= 16,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to load ticket cleanup status.',
+      });
+    }
+  });
+
+  let scheduledTicketCleanupRunning = false;
+  app.post('/api/admin/ticket-cleanup/run', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const configuredCronSecret = String(process.env.TICKET_CLEANUP_CRON_SECRET || '').trim();
+    const providedCronSecret = String(req.headers['x-cleanup-cron-secret'] || '').trim();
+    const isCronAuthorized =
+      Boolean(configuredCronSecret) &&
+      verifyCleanupCronSecret(providedCronSecret, configuredCronSecret);
+
+    let accessToken = '';
+    let triggeredBy: 'admin' | 'scheduler' = 'admin';
+
+    if (isCronAuthorized) {
+      triggeredBy = 'scheduler';
+      const metadataToken = await tryFetchCloudRunMetadataAccessToken();
+      if (!metadataToken) {
+        res.status(503).json({
+          ok: false,
+          error:
+            'Scheduler secret verified, but server-side Firestore IAM access is unavailable in this runtime. Deploy the scheduled Cloud Function or grant roles/datastore.user to your Cloud Run service account.',
+        });
+        return;
+      }
+      accessToken = metadataToken;
+    } else {
+      const adminCheck = await verifyBootstrappedAdminRequest(req);
+      if (!adminCheck.ok) {
+        res.status(adminCheck.status).json({ ok: false, error: adminCheck.error });
+        return;
+      }
+      accessToken = extractBearerIdToken(req);
+      if (!accessToken) {
+        res.status(401).json({ ok: false, error: 'Missing admin Firebase bearer token.' });
+        return;
+      }
+    }
+
+    if (!firebaseClientConfig.projectId || !firebaseClientConfig.apiKey) {
+      res.status(503).json({ ok: false, error: 'Firestore configuration is unavailable.' });
+      return;
+    }
+
+    if (scheduledTicketCleanupRunning) {
+      res.status(409).json({
+        ok: false,
+        error: 'A ticket cleanup run is already in progress. Please retry shortly.',
+      });
+      return;
+    }
+
+    scheduledTicketCleanupRunning = true;
+    try {
+      const summary = await runScheduledTicketCleanup({
+        projectId: firebaseClientConfig.projectId,
+        databaseId: firebaseClientConfig.databaseId,
+        apiKey: firebaseClientConfig.apiKey,
+        accessToken,
+      });
+      res.status(200).json({
+        ok: true,
+        triggeredBy,
+        retentionDays: TICKET_CLEANUP_DAYS,
+        ...summary,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Automatic ticket cleanup failed.';
+      const status = /403|permission/i.test(message) ? 503 : 502;
+      res.status(status).json({ ok: false, error: message });
+    } finally {
+      scheduledTicketCleanupRunning = false;
+    }
   });
 
   app.all('/api/*', (_req: Request, res: Response) => {

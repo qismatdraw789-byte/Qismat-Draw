@@ -102,6 +102,7 @@ import {
   autoRejectGatewayWalletTopup,
   autoReleaseGatewayPayment,
   clearAlertsHistoryByAdmin,
+  clearAuditLogsByAdmin,
   clearAllSoldTicketHistoryByAdmin,
   clearAllUsersHistoryByAdmin,
   clearAllWinnerHistoryByAdmin,
@@ -174,6 +175,7 @@ import {
   type PaymentWebhookAuditSummary,
 } from '../lib/gharKaDastarkhwanClient';
 import { auth, formatUserFriendlyFirebaseError } from '../lib/firebase';
+import { AdminCleanupAndTestingPanel } from './AdminCleanupAndTestingPanel';
 import { AdminWinnerDetailsPanel } from './AdminWinnerDetailsPanel';
 import { CallingNumberInput } from './CallingNumberInput';
 import {
@@ -344,6 +346,7 @@ export function AdminDashboard({
   const [confirmRestoreAllSoldTickets, setConfirmRestoreAllSoldTickets] = useState(false);
   const [confirmClearAllPaymentHistory, setConfirmClearAllPaymentHistory] = useState(false);
   const [confirmClearAllAlertsHistory, setConfirmClearAllAlertsHistory] = useState(false);
+  const [confirmClearAuditTrail, setConfirmClearAuditTrail] = useState(false);
   const [topupRejectReasons, setTopupRejectReasons] = useState<Record<string, string>>({});
   const [adjustTargetUid, setAdjustTargetUid] = useState('');
   const [adjustAction, setAdjustAction] = useState<'credit' | 'debit'>('credit');
@@ -2628,6 +2631,24 @@ export function AdminDashboard({
     }
   };
 
+  const handleClearAuditTrail = async () => {
+    setBusyId('clear_audit_trail');
+    setFeedback('');
+    setConfirmClearAuditTrail(false);
+    try {
+      const res = await clearAuditLogsByAdmin();
+      setFeedback(
+        res.deletedAuditLogsCount > 0
+          ? `Cleared ${res.deletedAuditLogsCount} audit trail record(s).`
+          : 'No audit trail records to clear.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to clear audit trail history.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const handleTogglePrizeCurrency = async () => {
     const nextEnabled = !(gwForm.prizeCurrencyEnabled === true);
     const nextForm = { ...gwForm, prizeCurrencyEnabled: nextEnabled };
@@ -3558,7 +3579,9 @@ export function AdminDashboard({
             )
           : sortedSoldTickets;
 
-        const clearableSoldTickets = soldTickets.filter((t) => isTicketWinnerAnnounced(t));
+        const clearableSoldTickets = soldTickets.filter(
+          (t) => t.status !== 'won' && isTicketWinnerAnnounced(t)
+        );
         const restorableSoldTickets = soldTickets.filter(
           (t) => t.status === 'confirmed' && !isTicketWinnerAnnounced(t)
         );
@@ -3570,6 +3593,12 @@ export function AdminDashboard({
           clearableSoldTickets.length > 0 || clearablePaymentsCount > 0;
 
         return (
+          <div className="space-y-4">
+            <AdminCleanupAndTestingPanel
+              admin={admin}
+              prizes={prizes}
+              draws={draws}
+            />
           <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
             <div className="p-6 border-b border-zinc-200 space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -3578,7 +3607,7 @@ export function AdminDashboard({
                     Sold Ticket History ({soldTickets.length})
                   </h2>
                   <p className="text-xs text-zinc-500 mt-0.5">
-                    Restore active sold tickets back to available inventory at any time, or clear completed ticket history after the prize winner is announced.
+                    Restore active sold tickets back to available inventory at any time, or clear non-winning ticket history after the prize winner is announced. Winning tickets are permanently preserved.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -3725,7 +3754,7 @@ export function AdminDashboard({
                       const issuedIso = t.createdAt?.toMillis?.()
                         ? new Date(t.createdAt.toMillis()).toISOString()
                         : '';
-                      const canDeleteThisTicket = isTicketWinnerAnnounced(t);
+                      const canDeleteThisTicket = t.status !== 'won' && isTicketWinnerAnnounced(t);
                       return (
                         <tr key={t.id} className="hover:bg-zinc-50/70">
                           <td className="py-3 px-4 font-mono-tabular font-bold text-[var(--qd-accent)] whitespace-nowrap">
@@ -3830,6 +3859,7 @@ export function AdminDashboard({
                 </table>
               </div>
             )}
+          </div>
           </div>
         );
       })()}
@@ -8867,10 +8897,47 @@ export function AdminDashboard({
           </div>
 
           <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
-            <div className="p-6 border-b border-zinc-200 flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-emerald-800" />
-              <h2 className="text-base font-bold text-zinc-900">Administrative Audit Trail</h2>
+            <div className="p-6 border-b border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-emerald-800 shrink-0" />
+                <h2 className="text-base font-bold text-zinc-900">Administrative Audit Trail</h2>
+              </div>
+              {auditLogs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyId === 'clear_audit_trail'}
+                  onClick={() => setConfirmClearAuditTrail(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-lg cursor-pointer shrink-0 self-start sm:self-auto"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {busyId === 'clear_audit_trail' ? 'Clearing...' : 'Clear Audit Trail'}
+                </button>
+              )}
             </div>
+            {confirmClearAuditTrail && (
+              <div className="px-6 py-3 bg-rose-50 border-b border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-900">
+                <span>
+                  Permanently clear all {auditLogs.length} administrative audit trail record(s) from history?
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === 'clear_audit_trail'}
+                    onClick={() => void handleClearAuditTrail()}
+                    className="px-3 py-1.5 bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white font-semibold rounded-md cursor-pointer"
+                  >
+                    {busyId === 'clear_audit_trail' ? 'Clearing...' : 'Confirm Clear'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAuditTrail(false)}
+                    className="px-3 py-1.5 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-700 font-semibold rounded-md cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
             {auditLogs.length === 0 ? (
               <div className="p-10 text-center text-sm text-zinc-500">No audit entries yet.</div>
             ) : (

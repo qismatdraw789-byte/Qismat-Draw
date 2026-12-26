@@ -63,6 +63,9 @@ export interface Ticket {
   paymentId: string;
   pricePkr: number;
   status: TicketStatus;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -109,6 +112,9 @@ export interface Payment {
   status: PaymentStatus;
   verifiedBy: string;
   rejectionReason: string;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -120,6 +126,8 @@ export type ClaimStatus =
   | 'processing'
   | 'dispatched'
   | 'delivered';
+
+export type TicketCleanupStatus = 'pending' | 'processing' | 'completed';
 
 export interface DrawResult {
   id: string;
@@ -146,6 +154,44 @@ export interface DrawResult {
   claimStatus: ClaimStatus;
   claimNotes: string;
   status: 'completed';
+  winnerAnnouncedAt?: string;
+  ticketCleanupAt?: string;
+  ticketCleanupStatus?: TicketCleanupStatus;
+  cleanedTicketCount?: number;
+  cleanedAt?: string;
+  winningTicketPreserved?: boolean;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface TestingModeSettings {
+  id: 'testingConfig';
+  enabled: boolean;
+  nextTestSequence: number;
+  activeTestRunId?: string;
+  updatedByUid: string;
+  updatedByEmail: string;
+  updatedAt?: Timestamp;
+}
+
+export interface TestingTicket {
+  id: string;
+  ticketNumber: string;
+  sequenceNumber: number;
+  prizeId: string;
+  prizeTitle: string;
+  label: 'TEST TICKET';
+  environment: 'testing';
+  isTesting: true;
+  pricePkr: number;
+  buyerDisplayName: string;
+  notes: string;
+  createdByUid: string;
+  createdByEmail: string;
+  status: 'testing';
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -174,6 +220,9 @@ export interface AppNotification {
   type: NotificationType;
   prizeId: string;
   read: boolean;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -186,6 +235,9 @@ export interface AuditLogEntry {
   targetType: string;
   targetId: string;
   details: string;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
   createdAt?: Timestamp;
 }
 
@@ -326,6 +378,9 @@ export interface EmailOutboxRecord {
   providerMessageId: string;
   errorMessage: string;
   triggeredBy: string;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -347,6 +402,9 @@ export interface WinnerMediaItem {
   uploaderUid: string;
   uploaderName: string;
   uploaderRole: WinnerMediaUploaderRole;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
   createdAt?: Timestamp;
 }
 
@@ -399,6 +457,9 @@ export interface WalletTransaction {
   referenceId: string;
   description: string;
   actorId: string;
+  isTesting?: boolean;
+  environment?: 'production' | 'testing';
+  testRunId?: string;
   createdAt?: Timestamp;
 }
 
